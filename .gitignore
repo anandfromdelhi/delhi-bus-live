@@ -1,0 +1,17 @@
+# Python / Backend
+.venv/
+.env
+key/
+__pycache__/
+*.pyc
+*.pkl
+.pytest_cache/
+data/*.pkl
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/local.properties
+*.iml

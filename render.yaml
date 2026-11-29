@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: delhi-bus-live-api
+    runtime: python
+    region: singapore
+    plan: free
+    buildCommand: pip install -r requirements.txt && python -m backend.prebuild
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: OTD_API_KEY
+        sync: false
+      - key: GTFS_ZIP_PATH
+        value: data/delhi_buses_gtfs.zip
+      - key: GTFS_CACHE_PATH
+        value: data/gtfs_index.pkl
+      - key: POLL_INTERVAL_SEC
+        value: "10"
+      - key: MAX_STALE_SEC
+        value: "360"
+      - key: MAX_OFF_ROUTE_M
+        value: "450.0"
+      - key: DEFAULT_SPEED_MPS
+        value: "5.0"

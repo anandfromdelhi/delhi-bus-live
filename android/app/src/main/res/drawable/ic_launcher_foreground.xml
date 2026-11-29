@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Vertical road line behind bus -->
+    <path
+        android:fillColor="#FF172033"
+        android:pathData="M50,20h8a4,4 0 0,1 4,4v60a4,4 0 0,1 -4,4h-8a4,4 0 0,1 -4,-4v-60a4,4 0 0,1 4,-4z" />
+    <!-- Dashed center stripe -->
+    <path
+        android:fillColor="#FF90DBF4"
+        android:pathData="M53,24h2v7h-2zM53,77h2v7h-2z" />
+    <!-- Bus body -->
+    <path
+        android:fillColor="#FF172033"
+        android:pathData="M34,34c0,-3.3 2.7,-6 6,-6h28c3.3,0 6,2.7 6,6v30c0,2.8 -1.9,5.1 -4.5,5.8V74a2.5,2.5 0 0,1 -2.5,2.5h-3a2.5,2.5 0 0,1 -2.5,-2.5v-4H46.5v4a2.5,2.5 0 0,1 -2.5,2.5h-3A2.5,2.5 0 0,1 38.5,74v-4.2C35.9,69.1 34,66.8 34,64V34z" />
+    <!-- Windshield -->
+    <path
+        android:fillColor="#FF8EECF5"
+        android:pathData="M39,35h30v17H39z" />
+    <!-- Headlights -->
+    <path
+        android:fillColor="#FFB9FBC0"
+        android:pathData="M42,60a3,3 0 1,1 0,6a3,3 0 1,1 0,-6zM66,60a3,3 0 1,1 0,6a3,3 0 1,1 0,-6z" />
+    <!-- Live beacon ring at bottom stand -->
+    <path
+        android:fillColor="#FFB9FBC0"
+        android:pathData="M54,81a4,4 0 1,1 0,8a4,4 0 1,1 0,-8z" />
+</vector>

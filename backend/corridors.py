@@ -1,0 +1,616 @@
+"""Corridor matching, physical approach-road grouping, and full bus route details."""
+
+from dataclasses import asdict, dataclass
+import re
+
+from backend.gtfs_index import GtfsIndex, RoutePattern, StopInfo
+from backend.realtime import LiveVehicle
+
+# Buses within 150m on the same road corridor are grouped horizontally side-by-side
+CLUSTER_THRESHOLD_KM = 0.15
+# Small buffer past origin stop to tolerate GPS jitter right at the bus shelter
+PASSED_TOLERANCE_M = 50.0
+# Minimum upstream stop overlap ratio to merge two routes onto the same road card
+ROAD_OVERLAP_THRESHOLD = 0.45
+
+_PAREN_RE = re.compile(r"\([^)]*\)")
+_WS_RE = re.compile(r"\s+")
+
+
+def _normalize_stop_name(name: str) -> str:
+    cleaned = _PAREN_RE.sub("", name.lower())
+    cleaned = cleaned.replace("/", " ").replace("-", " ")
+    return _WS_RE.sub(" ", cleaned).strip()
+
+
+@dataclass(frozen=True)
+class StopView:
+    stop_id: str
+    name: str
+    lat: float
+    lon: float
+    towards_label: str
+    distance_from_user_m: float | None = None
+
+
+@dataclass(frozen=True)
+class CorridorStopView:
+    stop_id: str
+    name: str
+    distance_km: float
+
+
+@dataclass(frozen=True)
+class ApproachingBusView:
+    vehicle_id: str
+    route_id: str
+    route_number: str
+    agency_id: str
+    bus_type: str
+    bus_type_label: str
+    is_ac: bool
+    fuel_type: str
+    headsign: str
+    last_stop_name: str
+    destination_stop_name: str
+    distance_km: float
+    eta_minutes: int
+    near_stop: str
+    last_ping_sec: int
+    is_electric: bool
+
+
+@dataclass(frozen=True)
+class BusClusterView:
+    """Horizontal side-by-side group of buses at nearly the same distance."""
+
+    anchor_distance_km: float
+    buses: list[ApproachingBusView]
+
+
+@dataclass(frozen=True)
+class RoadCorridorView:
+    """A single physical incoming road shared by one or more routes."""
+
+    corridor_id: str
+    road_label: str
+    route_numbers: list[str]
+    route_ids: list[str]
+    soonest_eta_min: int | None
+    corridor_stops: list[CorridorStopView]
+    approaching_buses: list[ApproachingBusView]
+    bus_clusters: list[BusClusterView]
+
+
+def _classify_bus_type(
+    vehicle_id: str, agency_id: str, is_electric: bool, route_name: str = ""
+) -> tuple[str, str, bool, str]:
+    vid = vehicle_id.upper()
+    rname = route_name.upper()
+    if vid.startswith("DL51GD"):
+        return "green_devi", "DEVI Electric Mini Bus", True, "Electric"
+    if is_electric or vid.startswith("DL51EV") or vid.startswith("DL1PE"):
+        return "blue_electric", "DTC Electric Bus", True, "Electric"
+    is_ac = "AC" in rname
+    if agency_id.upper() == "DIMTS":
+        return "orange_cluster", "Cluster Orange Bus", is_ac, "CNG"
+    return "green_dtc", "DTC Green CNG Bus", is_ac, "CNG"
+
+
+def _nearest_preceding_stop(
+    index: GtfsIndex, pattern: RoutePattern, dist_along_m: float
+) -> tuple[str, str, int]:
+    """Return (stop_id, stop_name, stop_idx) for the bus's current/last passed stop."""
+    best_idx = 0
+    for idx, (sid, sd) in enumerate(zip(pattern.stop_ids, pattern.stop_dists_m)):
+        if sd <= dist_along_m + 60.0:
+            best_idx = idx
+        else:
+            break
+    if not pattern.stop_ids:
+        return "", "", 0
+    sid = pattern.stop_ids[best_idx]
+    stop = index.stops.get(sid)
+    return sid, (stop.name if stop else ""), best_idx
+
+
+def _cluster_buses(buses: list[ApproachingBusView]) -> list[BusClusterView]:
+    """Group buses sorted furthest->nearest into side-by-side horizontal clusters."""
+    if not buses:
+        return []
+    clusters: list[list[ApproachingBusView]] = [[buses[0]]]
+    for b in buses[1:]:
+        anchor = clusters[-1][0].distance_km
+        if abs(anchor - b.distance_km) <= CLUSTER_THRESHOLD_KM:
+            clusters[-1].append(b)
+        else:
+            clusters.append([b])
+
+    return [
+        BusClusterView(
+            anchor_distance_km=round(sum(x.distance_km for x in grp) / len(grp), 2),
+            buses=grp,
+        )
+        for grp in clusters
+    ]
+
+
+@dataclass
+class _RouteMatchData:
+    pattern: RoutePattern
+    origin_idx: int
+    dest_idx: int
+    route_number: str
+    agency_id: str
+    headsign: str
+    last_stop_name: str
+    dest_stop_name: str
+    upstream_stops: list[CorridorStopView]
+    upstream_norm_names: set[str]
+    near_upstream_norm_names: set[str]
+    approaching: list[ApproachingBusView]
+
+
+def _overlap_score(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    common = len(a & b)
+    return common / min(len(a), len(b))
+
+
+def _merge_corridor_stops(group: list[_RouteMatchData]) -> list[CorridorStopView]:
+    """Merge upstream stops across routes sharing the same physical road, deduplicating close names."""
+    # Start with the route that has the richest upstream stop coverage as the spine
+    ordered = sorted(group, key=lambda g: len(g.upstream_stops), reverse=True)
+    merged: list[CorridorStopView] = []
+    seen_norms: list[tuple[str, float]] = []
+
+    for r in ordered:
+        for s in r.upstream_stops:
+            norm = _normalize_stop_name(s.name)
+            duplicate = any(
+                (prev_norm == norm or norm in prev_norm or prev_norm in norm)
+                and abs(prev_d - s.distance_km) <= 0.35
+                for prev_norm, prev_d in seen_norms
+            )
+            if not duplicate:
+                merged.append(s)
+                seen_norms.append((norm, s.distance_km))
+
+    merged.sort(key=lambda s: s.distance_km, reverse=True)
+    return merged
+
+
+def _build_road_label(stops: list[CorridorStopView], route_numbers: list[str]) -> str:
+    if len(stops) >= 2:
+        # Furthest landmark + closest landmark before user's stand
+        far_name = stops[0].name
+        near_name = stops[-1].name
+        if far_name != near_name:
+            return f"via {far_name} → {near_name}"
+        return f"via {near_name}"
+    if len(stops) == 1:
+        return f"via {stops[0].name}"
+    return f"Originates here ({', '.join(route_numbers[:3])})"
+
+
+def _group_routes_by_physical_road(matches: list[_RouteMatchData]) -> list[RoadCorridorView]:
+    """Merge routes that approach from the same physical road into one track."""
+    if not matches:
+        return []
+
+    # Process routes with longest upstream stop chains first so terminals anchor cleanly
+    sorted_matches = sorted(matches, key=lambda m: len(m.upstream_stops), reverse=True)
+    groups: list[list[_RouteMatchData]] = []
+
+    for m in sorted_matches:
+        best_idx: int | None = None
+        best_score = 0.0
+
+        for idx, grp in enumerate(groups):
+            # Compare against the final ~3 km / last 5 stops approaching the stand
+            grp_near: set[str] = set()
+            for member in grp:
+                grp_near |= member.near_upstream_norm_names
+            score = _overlap_score(m.near_upstream_norm_names, grp_near)
+            if score >= ROAD_OVERLAP_THRESHOLD and score > best_score:
+                best_score = score
+                best_idx = idx
+
+        if best_idx is not None:
+            groups[best_idx].append(m)
+        elif not m.upstream_stops and groups:
+            # Route starts directly at origin/terminal with 0 upstream stops: attach to primary road
+            groups[0].append(m)
+        else:
+            groups.append([m])
+
+    corridors: list[RoadCorridorView] = []
+    for idx, grp in enumerate(groups):
+        merged_stops = _merge_corridor_stops(grp)
+        all_buses: list[ApproachingBusView] = []
+        route_numbers: list[str] = []
+        route_ids: list[str] = []
+        seen_nums: set[str] = set()
+
+        for m in grp:
+            all_buses.extend(m.approaching)
+            route_ids.append(m.pattern.route_id)
+            if m.route_number not in seen_nums:
+                seen_nums.add(m.route_number)
+                route_numbers.append(m.route_number)
+
+        # Furthest at top, nearest at bottom
+        all_buses.sort(key=lambda b: b.distance_km, reverse=True)
+        soonest_eta = min((b.eta_minutes for b in all_buses), default=None)
+
+        corridors.append(
+            RoadCorridorView(
+                corridor_id=f"road_{idx}_{'_'.join(route_ids[:3])}",
+                road_label=_build_road_label(merged_stops, route_numbers),
+                route_numbers=route_numbers,
+                route_ids=route_ids,
+                soonest_eta_min=soonest_eta,
+                corridor_stops=merged_stops,
+                approaching_buses=all_buses,
+                bus_clusters=_cluster_buses(all_buses),
+            )
+        )
+
+    # Sort road cards so the road with the soonest arriving bus appears first
+    corridors.sort(
+        key=lambda c: (
+            0 if c.soonest_eta_min is not None else 1,
+            c.soonest_eta_min if c.soonest_eta_min is not None else 9999,
+            -len(c.route_numbers),
+        )
+    )
+    return corridors
+
+
+def _resolve_origin_and_routes(
+    index: GtfsIndex,
+    dest_stop_ids: set[str],
+    origin_stop_id: str | None,
+    user_lat: float | None,
+    user_lon: float | None,
+    nearby_radius_m: float,
+) -> tuple[StopInfo | None, float | None, list[StopView], list[tuple[RoutePattern, int, int]], str | None]:
+    selected_origin: StopInfo | None = None
+    selected_dist_m: float | None = None
+    alternate_origins: list[StopView] = []
+    matched_routes: list[tuple[RoutePattern, int, int]] = []
+
+    if origin_stop_id:
+        selected_origin = index.stops.get(origin_stop_id)
+        if selected_origin is None:
+            return None, None, [], [], f"Unknown origin_stop_id '{origin_stop_id}'."
+        matched_routes = index.find_matching_routes(origin_stop_id, dest_stop_ids)
+        near = index.nearby_stops(selected_origin.lat, selected_origin.lon, radius_m=300.0, limit=8)
+        for cand_stop, d_m in near:
+            if cand_stop.stop_id == selected_origin.stop_id:
+                continue
+            cand_routes = index.find_matching_routes(cand_stop.stop_id, dest_stop_ids)
+            if cand_routes or cand_stop.name.lower() == selected_origin.name.lower():
+                alternate_origins.append(
+                    StopView(
+                        stop_id=cand_stop.stop_id,
+                        name=cand_stop.name,
+                        lat=cand_stop.lat,
+                        lon=cand_stop.lon,
+                        towards_label=cand_stop.towards_label,
+                        distance_from_user_m=round(d_m, 1),
+                    )
+                )
+        return selected_origin, selected_dist_m, alternate_origins, matched_routes, None
+
+    if user_lat is not None and user_lon is not None:
+        near = index.nearby_stops(user_lat, user_lon, radius_m=nearby_radius_m, limit=12)
+        if not near:
+            return None, None, [], [], f"No bus stops found within {int(nearby_radius_m)}m of your GPS."
+        for cand_stop, d_m in near:
+            cand_routes = index.find_matching_routes(cand_stop.stop_id, dest_stop_ids)
+            if cand_routes:
+                if selected_origin is None:
+                    selected_origin = cand_stop
+                    selected_dist_m = d_m
+                    matched_routes = cand_routes
+                else:
+                    alternate_origins.append(
+                        StopView(
+                            stop_id=cand_stop.stop_id,
+                            name=cand_stop.name,
+                            lat=cand_stop.lat,
+                            lon=cand_stop.lon,
+                            towards_label=cand_stop.towards_label,
+                            distance_from_user_m=round(d_m, 1),
+                        )
+                    )
+        if selected_origin is None:
+            selected_origin, selected_dist_m = near[0]
+            alternate_origins = [
+                StopView(
+                    stop_id=s.stop_id,
+                    name=s.name,
+                    lat=s.lat,
+                    lon=s.lon,
+                    towards_label=s.towards_label,
+                    distance_from_user_m=round(d_m, 1),
+                )
+                for s, d_m in near[1:6]
+            ]
+        return selected_origin, selected_dist_m, alternate_origins, matched_routes, None
+
+    return None, None, [], [], "Provide either origin_stop_id or (lat, lon)."
+
+
+def build_corridors_response(
+    index: GtfsIndex,
+    vehicles_by_route: dict[str, list[LiveVehicle]],
+    dest_query: str,
+    origin_stop_id: str | None = None,
+    user_lat: float | None = None,
+    user_lon: float | None = None,
+    max_km: float = 5.0,
+    nearby_radius_m: float = 500.0,
+) -> dict:
+    """Compute physical road corridors (each merging shared-road routes) for origin -> dest."""
+    dest_stop_ids = index.resolve_destination_stop_ids(dest_query)
+    if not dest_stop_ids:
+        return {
+            "error": f"No destination stops found matching '{dest_query}'.",
+            "origin": None,
+            "alternate_origins": [],
+            "destination_query": dest_query,
+            "max_km": max_km,
+            "total_matching_routes": 0,
+            "corridors": [],
+        }
+
+    selected_origin, selected_dist_m, alternate_origins, matched_routes, err = (
+        _resolve_origin_and_routes(
+            index, dest_stop_ids, origin_stop_id, user_lat, user_lon, nearby_radius_m
+        )
+    )
+    if err or selected_origin is None:
+        return {
+            "error": err,
+            "origin": None,
+            "alternate_origins": [],
+            "destination_query": dest_query,
+            "max_km": max_km,
+            "total_matching_routes": 0,
+            "corridors": [],
+        }
+
+    max_m = max_km * 1000.0
+    route_matches: list[_RouteMatchData] = []
+
+    for pattern, origin_idx, dest_idx in matched_routes:
+        route_info = index.routes.get(pattern.route_id)
+        if route_info is None:
+            continue
+
+        origin_dist_m = pattern.stop_dists_m[origin_idx]
+        min_corridor_m = max(0.0, origin_dist_m - max_m)
+
+        upstream_stops: list[CorridorStopView] = []
+        upstream_norm_names: set[str] = set()
+        for idx in range(origin_idx):
+            sd = pattern.stop_dists_m[idx]
+            if sd < min_corridor_m:
+                continue
+            stop = index.stops.get(pattern.stop_ids[idx])
+            if stop is None:
+                continue
+            upstream_stops.append(
+                CorridorStopView(
+                    stop_id=stop.stop_id,
+                    name=stop.name,
+                    distance_km=round((origin_dist_m - sd) / 1000.0, 2),
+                )
+            )
+            upstream_norm_names.add(_normalize_stop_name(stop.name))
+        upstream_stops.sort(key=lambda s: s.distance_km, reverse=True)
+        near_upstream_norm_names = {
+            _normalize_stop_name(s.name)
+            for s in upstream_stops[-5:]
+            if s.distance_km <= 3.5
+        } or upstream_norm_names
+
+        last_stop = index.stops.get(pattern.stop_ids[-1]) if pattern.stop_ids else None
+        last_stop_name = last_stop.name if last_stop else (route_info.headsign or route_info.desc)
+        dest_stop = index.stops.get(pattern.stop_ids[dest_idx])
+        dest_stop_name = dest_stop.name if dest_stop else dest_query
+
+        approaching: list[ApproachingBusView] = []
+        for lv in vehicles_by_route.get(pattern.route_id, []):
+            if lv.dist_along_m > origin_dist_m + PASSED_TOLERANCE_M:
+                continue
+            remaining_m = max(0.0, origin_dist_m - lv.dist_along_m)
+            if remaining_m > max_m:
+                continue
+            eta_min = (
+                max(1, int(round((remaining_m / lv.speed_mps) / 60.0)))
+                if remaining_m > 40.0
+                else 0
+            )
+            _, near_stop_name, _ = _nearest_preceding_stop(index, pattern, lv.dist_along_m)
+            bus_type, bus_type_label, is_ac, fuel_type = _classify_bus_type(
+                lv.vehicle_id, route_info.agency_id, lv.is_electric, route_info.gtfs_name
+            )
+            approaching.append(
+                ApproachingBusView(
+                    vehicle_id=lv.vehicle_id,
+                    route_id=pattern.route_id,
+                    route_number=route_info.display_number,
+                    agency_id=route_info.agency_id,
+                    bus_type=bus_type,
+                    bus_type_label=bus_type_label,
+                    is_ac=is_ac,
+                    fuel_type=fuel_type,
+                    headsign=route_info.headsign or route_info.desc,
+                    last_stop_name=last_stop_name,
+                    destination_stop_name=dest_stop_name,
+                    distance_km=round(remaining_m / 1000.0, 2),
+                    eta_minutes=eta_min,
+                    near_stop=near_stop_name,
+                    last_ping_sec=lv.age_sec,
+                    is_electric=(fuel_type == "Electric"),
+                )
+            )
+
+        route_matches.append(
+            _RouteMatchData(
+                pattern=pattern,
+                origin_idx=origin_idx,
+                dest_idx=dest_idx,
+                route_number=route_info.display_number,
+                agency_id=route_info.agency_id,
+                headsign=route_info.headsign or route_info.desc,
+                last_stop_name=last_stop_name,
+                dest_stop_name=dest_stop_name,
+                upstream_stops=upstream_stops,
+                upstream_norm_names=upstream_norm_names,
+                near_upstream_norm_names=near_upstream_norm_names,
+                approaching=approaching,
+            )
+        )
+
+    corridors = _group_routes_by_physical_road(route_matches)
+
+    origin_view = StopView(
+        stop_id=selected_origin.stop_id,
+        name=selected_origin.name,
+        lat=selected_origin.lat,
+        lon=selected_origin.lon,
+        towards_label=selected_origin.towards_label,
+        distance_from_user_m=round(selected_dist_m, 1) if selected_dist_m is not None else None,
+    )
+
+    return {
+        "error": None,
+        "origin": asdict(origin_view),
+        "alternate_origins": [asdict(a) for a in alternate_origins],
+        "destination_query": dest_query,
+        "max_km": max_km,
+        "total_matching_routes": len(route_matches),
+        "corridors": [asdict(c) for c in corridors],
+    }
+
+
+def build_bus_details_response(
+    index: GtfsIndex,
+    vehicles_by_route: dict[str, list[LiveVehicle]],
+    route_id: str,
+    vehicle_id: str | None = None,
+    origin_stop_id: str | None = None,
+    dest_query: str | None = None,
+) -> dict:
+    """Return full ordered route stop list, last stop, and bus's current stop position."""
+    pattern = index.patterns.get(route_id)
+    route_info = index.routes.get(route_id)
+    if pattern is None or route_info is None:
+        return {"error": f"Unknown route_id '{route_id}'."}
+
+    live_vehicle: LiveVehicle | None = None
+    if vehicle_id:
+        for lv in vehicles_by_route.get(route_id, []):
+            if lv.vehicle_id == vehicle_id:
+                live_vehicle = lv
+                break
+
+    current_idx: int | None = None
+    current_stop_name = ""
+    if live_vehicle is not None:
+        _, current_stop_name, current_idx = _nearest_preceding_stop(
+            index, pattern, live_vehicle.dist_along_m
+        )
+
+    origin_idx = pattern.stop_index.get(origin_stop_id) if origin_stop_id else None
+    dest_idx: int | None = None
+    if dest_query:
+        dest_ids = index.resolve_destination_stop_ids(dest_query)
+        for did in dest_ids:
+            di = pattern.stop_index.get(did)
+            if di is not None and (origin_idx is None or di > origin_idx):
+                if dest_idx is None or di < dest_idx:
+                    dest_idx = di
+
+    distance_to_origin_km: float | None = None
+    eta_minutes: int | None = None
+    if live_vehicle is not None and origin_idx is not None:
+        rem_m = max(0.0, pattern.stop_dists_m[origin_idx] - live_vehicle.dist_along_m)
+        distance_to_origin_km = round(rem_m / 1000.0, 2)
+        eta_minutes = (
+            max(1, int(round((rem_m / live_vehicle.speed_mps) / 60.0)))
+            if rem_m > 40.0
+            else 0
+        )
+
+    first_stop = index.stops.get(pattern.stop_ids[0]) if pattern.stop_ids else None
+    last_stop = index.stops.get(pattern.stop_ids[-1]) if pattern.stop_ids else None
+
+    stops_out: list[dict] = []
+    total = len(pattern.stop_ids)
+    for idx, (sid, dist_m) in enumerate(zip(pattern.stop_ids, pattern.stop_dists_m)):
+        s = index.stops.get(sid)
+        if s is None:
+            continue
+        if current_idx is not None:
+            if idx < current_idx:
+                state = "passed"
+            elif idx == current_idx:
+                state = "current"
+            else:
+                state = "upcoming"
+        else:
+            state = "upcoming"
+
+        stops_out.append(
+            {
+                "stop_id": sid,
+                "name": s.name,
+                "sequence": idx + 1,
+                "distance_from_start_km": round(dist_m / 1000.0, 2),
+                "state": state,
+                "is_current_stop": idx == current_idx,
+                "is_origin_stop": idx == origin_idx,
+                "is_destination_stop": idx == dest_idx,
+                "is_last_stop": idx == (total - 1),
+            }
+        )
+
+    vehicle_payload = None
+    if live_vehicle is not None:
+        bt, btl, is_ac, fuel_type = _classify_bus_type(
+            live_vehicle.vehicle_id, route_info.agency_id, live_vehicle.is_electric, route_info.gtfs_name
+        )
+        vehicle_payload = {
+            "vehicle_id": live_vehicle.vehicle_id,
+            "is_electric": fuel_type == "Electric",
+            "bus_type": bt,
+            "bus_type_label": btl,
+            "is_ac": is_ac,
+            "fuel_type": fuel_type,
+            "current_stop_name": current_stop_name,
+            "current_stop_sequence": (current_idx + 1) if current_idx is not None else None,
+            "distance_to_origin_km": distance_to_origin_km,
+            "eta_minutes": eta_minutes,
+            "last_ping_sec": live_vehicle.age_sec,
+        }
+
+    return {
+        "error": None,
+        "route_id": route_id,
+        "route_number": route_info.display_number,
+        "gtfs_name": route_info.gtfs_name,
+        "agency_id": route_info.agency_id,
+        "route_desc": route_info.desc,
+        "headsign": route_info.headsign,
+        "first_stop_name": first_stop.name if first_stop else "",
+        "last_stop_name": last_stop.name if last_stop else "",
+        "total_stops": len(stops_out),
+        "vehicle": vehicle_payload,
+        "stops": stops_out,
+    }

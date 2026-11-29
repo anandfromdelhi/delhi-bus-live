@@ -1,0 +1,243 @@
+"""GTFS-Realtime poller, route-snapping, and speed estimation."""
+
+import asyncio
+from collections import defaultdict
+from dataclasses import dataclass
+import logging
+from pathlib import Path
+import time
+
+from google.transit import gtfs_realtime_pb2
+import httpx
+
+from backend.config import Settings
+from backend.geo import project_point_to_polyline
+from backend.gtfs_index import GtfsIndex
+
+logger = logging.getLogger(__name__)
+
+MIN_SPEED_MPS = 2.5   # 9 km/h floor so crawling traffic doesn't produce infinite ETAs
+MAX_SPEED_MPS = 14.0  # 50 km/h cap
+# Keep a previously tracked on-route bus for a brief grace window if OTD misses 1-2 pings
+# or GPS momentarily spikes off-route near a flyover/underpass.
+MISSING_GRACE_SEC = 45.0
+
+
+@dataclass(frozen=True)
+class LiveVehicle:
+    vehicle_id: str
+    route_id: str
+    trip_id: str
+    lat: float
+    lon: float
+    timestamp: int
+    age_sec: int
+    dist_along_m: float
+    perp_dist_m: float
+    speed_mps: float
+    is_electric: bool
+
+
+@dataclass
+class _VehicleHistory:
+    dist_along_m: float
+    timestamp: int
+    smoothed_speed_mps: float
+
+
+class RealtimeTracker:
+    """Polls OTD GTFS-RT VehiclePositions.pb and maintains snapped vehicles in memory."""
+
+    def __init__(self, index: GtfsIndex, settings: Settings) -> None:
+        self.index = index
+        self.settings = settings
+        self.vehicles_by_route: dict[str, list[LiveVehicle]] = {}
+        self.total_raw_entities: int = 0
+        self.total_active_matched: int = 0
+        self.feed_timestamp: int = 0
+        self.last_poll_wall_ts: float = 0.0
+        self.last_error: str | None = None
+        self.source_mode: str = "uninitialized"
+        self._history: dict[str, _VehicleHistory] = {}
+        self._last_good: dict[str, tuple[LiveVehicle, float]] = {}
+        self._task: asyncio.Task[None] | None = None
+        self._stop_event = asyncio.Event()
+
+    async def start(self) -> None:
+        """Start the background polling loop immediately without blocking port binding."""
+        self._stop_event.clear()
+        self._task = asyncio.create_task(self._poll_loop())
+
+    async def stop(self) -> None:
+        """Stop the background polling loop cleanly."""
+        self._stop_event.set()
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+
+    async def _poll_loop(self) -> None:
+        await self.poll_once()
+        while not self._stop_event.is_set():
+            try:
+                await asyncio.wait_for(
+                    self._stop_event.wait(), timeout=self.settings.poll_interval_sec
+                )
+            except asyncio.TimeoutError:
+                await self.poll_once()
+
+    async def poll_once(self) -> None:
+        """Fetch latest VehiclePositions.pb from OTD (or local snapshot) and process."""
+        raw_bytes: bytes | None = None
+        if self.settings.otd_api_key:
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    resp = await client.get(
+                        self.settings.otd_realtime_url,
+                        params={"key": self.settings.otd_api_key},
+                    )
+                    resp.raise_for_status()
+                    raw_bytes = resp.content
+                    self.source_mode = "otd_live"
+                    self.last_error = None
+            except Exception as exc:
+                self.last_error = f"OTD poll failed: {exc}"
+                logger.warning(self.last_error)
+        elif self.settings.local_pb_path and self.settings.local_pb_path.exists():
+            raw_bytes = self.settings.local_pb_path.read_bytes()
+            self.source_mode = f"local_snapshot:{self.settings.local_pb_path}"
+            self.last_error = None
+        else:
+            self.source_mode = "no_api_key"
+            self.last_error = "Set OTD_API_KEY (or LOCAL_PB_PATH) in .env to enable live tracking."
+
+        if raw_bytes:
+            self.ingest_pb_bytes(raw_bytes)
+            self.last_poll_wall_ts = time.time()
+
+    def ingest_pb_bytes(self, raw_bytes: bytes) -> None:
+        """Parse a GTFS-RT FeedMessage payload and update vehicles_by_route."""
+        # Strip accidental HTTP headers if someone captured a snapshot with `curl -i`
+        if raw_bytes.startswith(b"HTTP/") and b"\r\n\r\n" in raw_bytes[:2048]:
+            raw_bytes = raw_bytes.split(b"\r\n\r\n", 1)[1]
+
+        feed = gtfs_realtime_pb2.FeedMessage()
+        feed.ParseFromString(raw_bytes)
+
+        feed_ts = int(feed.header.timestamp) if feed.header.timestamp else int(time.time())
+        self.feed_timestamp = feed_ts
+        self.total_raw_entities = len(feed.entity)
+
+        by_route: dict[str, list[LiveVehicle]] = defaultdict(list)
+        matched_count = 0
+        now_wall = time.time()
+        seen_ids: set[str] = set()
+
+        for entity in feed.entity:
+            if not entity.HasField("vehicle"):
+                continue
+            vp = entity.vehicle
+            route_id = vp.trip.route_id.strip()
+            if not route_id or not vp.HasField("position"):
+                continue
+
+            pattern = self.index.patterns.get(route_id)
+            if pattern is None:
+                continue
+            shape = self.index.shapes.get(pattern.shape_id)
+            if shape is None:
+                continue
+
+            ts = int(vp.timestamp) if vp.timestamp else feed_ts
+            age_sec = max(0, feed_ts - ts)
+            if age_sec > self.settings.max_stale_sec:
+                continue
+
+            lat = float(vp.position.latitude)
+            lon = float(vp.position.longitude)
+            dist_along_m, perp_dist_m = project_point_to_polyline(
+                lat, lon, shape.lats, shape.lons, shape.cum_dist_m
+            )
+            if perp_dist_m > self.settings.max_off_route_m:
+                continue
+
+            vehicle_id = (vp.vehicle.id or vp.vehicle.label or entity.id).strip()
+            speed_mps = self._estimate_speed(vehicle_id, dist_along_m, ts, float(vp.position.speed))
+
+            lv = LiveVehicle(
+                vehicle_id=vehicle_id,
+                route_id=route_id,
+                trip_id=vp.trip.trip_id.strip(),
+                lat=lat,
+                lon=lon,
+                timestamp=ts,
+                age_sec=age_sec,
+                dist_along_m=dist_along_m,
+                perp_dist_m=perp_dist_m,
+                speed_mps=speed_mps,
+                is_electric=("EV" in vehicle_id.upper()),
+            )
+            by_route[route_id].append(lv)
+            self._last_good[vehicle_id] = (lv, now_wall)
+            seen_ids.add(vehicle_id)
+            matched_count += 1
+
+        # Keep recently seen buses during brief GPS spikes / missing snapshots
+        for vid in list(self._last_good.keys()):
+            if vid in seen_ids:
+                continue
+            prev_lv, prev_wall = self._last_good[vid]
+            elapsed = now_wall - prev_wall
+            if elapsed <= MISSING_GRACE_SEC and (prev_lv.age_sec + int(elapsed)) <= self.settings.max_stale_sec:
+                carried = LiveVehicle(
+                    vehicle_id=prev_lv.vehicle_id,
+                    route_id=prev_lv.route_id,
+                    trip_id=prev_lv.trip_id,
+                    lat=prev_lv.lat,
+                    lon=prev_lv.lon,
+                    timestamp=prev_lv.timestamp,
+                    age_sec=prev_lv.age_sec + int(elapsed),
+                    dist_along_m=prev_lv.dist_along_m,
+                    perp_dist_m=prev_lv.perp_dist_m,
+                    speed_mps=prev_lv.speed_mps,
+                    is_electric=prev_lv.is_electric,
+                )
+                by_route[carried.route_id].append(carried)
+                matched_count += 1
+            else:
+                self._last_good.pop(vid, None)
+
+        self.vehicles_by_route = dict(by_route)
+        self.total_active_matched = matched_count
+
+    def _estimate_speed(
+        self, vehicle_id: str, dist_along_m: float, ts: int, reported_speed: float
+    ) -> float:
+        """Estimate bus speed from consecutive pings (OTD feed reports speed=0.0)."""
+        if reported_speed > 0.5:
+            return min(MAX_SPEED_MPS, max(MIN_SPEED_MPS, reported_speed))
+
+        prev = self._history.get(vehicle_id)
+        default_v = self.settings.default_speed_mps
+        if prev is None:
+            self._history[vehicle_id] = _VehicleHistory(dist_along_m, ts, default_v)
+            return default_v
+
+        dt = ts - prev.timestamp
+        dd = dist_along_m - prev.dist_along_m
+        if 5 <= dt <= 180 and 0.0 <= dd <= 3000.0:
+            inst_v = dd / dt
+            if inst_v > 0.3:
+                clamped = min(MAX_SPEED_MPS, max(MIN_SPEED_MPS, inst_v))
+                smoothed = 0.6 * prev.smoothed_speed_mps + 0.4 * clamped
+                self._history[vehicle_id] = _VehicleHistory(dist_along_m, ts, smoothed)
+                return smoothed
+        elif dt > 300 or dd < -200.0:
+            # Reset history if vehicle jumped/restarted a trip
+            self._history[vehicle_id] = _VehicleHistory(dist_along_m, ts, default_v)
+            return default_v
+
+        return prev.smoothed_speed_mps

@@ -1,0 +1,215 @@
+package com.delhibus.live.model
+
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Immutable
+@Serializable
+data class StopDto(
+    @SerialName("stop_id") val stopId: String,
+    @SerialName("stop_code") val stopCode: String = "",
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    @SerialName("towards_label") val towardsLabel: String = "",
+    @SerialName("distance_from_user_m") val distanceFromUserM: Double? = null,
+    @SerialName("distance_m") val distanceM: Double? = null,
+)
+
+@Immutable
+@Serializable
+data class FrequentStopEntry(
+    val stop: StopDto,
+    val count: Int,
+    val lastUsedMs: Long,
+)
+
+@Immutable
+@Serializable
+data class SavedTripPair(
+    val origin: StopDto,
+    val dest: StopDto,
+    val count: Int,
+    val lastUsedMs: Long,
+    val pinned: Boolean = false,
+)
+
+@Immutable
+data class WatchedBusAlarm(
+    val vehicleId: String,
+    val routeId: String,
+    val routeNumber: String,
+    val targetStopName: String,
+    val triggered: Boolean = false,
+)
+
+@Serializable
+data class StopSearchResponse(
+    val query: String,
+    val stops: List<StopDto> = emptyList(),
+)
+
+@Serializable
+data class NearbyStopsResponse(
+    val lat: Double,
+    val lon: Double,
+    val stops: List<StopDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class CorridorStopDto(
+    @SerialName("stop_id") val stopId: String,
+    val name: String,
+    @SerialName("distance_km") val distanceKm: Double,
+)
+
+@Immutable
+@Serializable
+data class ApproachingBusDto(
+    @SerialName("vehicle_id") val vehicleId: String,
+    @SerialName("route_id") val routeId: String,
+    @SerialName("route_number") val routeNumber: String,
+    @SerialName("agency_id") val agencyId: String = "",
+    @SerialName("bus_type") val busType: String = "green_dtc",
+    @SerialName("bus_type_label") val busTypeLabel: String = "",
+    @SerialName("is_ac") val isAc: Boolean = false,
+    @SerialName("fuel_type") val fuelType: String = "CNG",
+    val headsign: String = "",
+    @SerialName("last_stop_name") val lastStopName: String = "",
+    @SerialName("destination_stop_name") val destinationStopName: String = "",
+    @SerialName("distance_km") val distanceKm: Double,
+    @SerialName("eta_minutes") val etaMinutes: Int,
+    @SerialName("near_stop") val nearStop: String = "",
+    @SerialName("last_ping_sec") val lastPingSec: Int = 0,
+    @SerialName("is_electric") val isElectric: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class BusClusterDto(
+    @SerialName("anchor_distance_km") val anchorDistanceKm: Double,
+    val buses: List<ApproachingBusDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class RoadCorridorDto(
+    @SerialName("corridor_id") val corridorId: String,
+    @SerialName("road_label") val roadLabel: String,
+    @SerialName("route_numbers") val routeNumbers: List<String> = emptyList(),
+    @SerialName("route_ids") val routeIds: List<String> = emptyList(),
+    @SerialName("soonest_eta_min") val soonestEtaMin: Int? = null,
+    @SerialName("corridor_stops") val corridorStops: List<CorridorStopDto> = emptyList(),
+    @SerialName("approaching_buses") val approachingBuses: List<ApproachingBusDto> = emptyList(),
+    @SerialName("bus_clusters") val busClusters: List<BusClusterDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class CorridorsResponse(
+    val error: String? = null,
+    val origin: StopDto? = null,
+    @SerialName("alternate_origins") val alternateOrigins: List<StopDto> = emptyList(),
+    @SerialName("destination_query") val destinationQuery: String = "",
+    @SerialName("max_km") val maxKm: Double = 5.0,
+    @SerialName("total_matching_routes") val totalMatchingRoutes: Int = 0,
+    val corridors: List<RoadCorridorDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class RouteStopDetailDto(
+    @SerialName("stop_id") val stopId: String,
+    val name: String,
+    val sequence: Int,
+    @SerialName("distance_from_start_km") val distanceFromStartKm: Double,
+    val state: String = "upcoming",
+    @SerialName("is_current_stop") val isCurrentStop: Boolean = false,
+    @SerialName("is_origin_stop") val isOriginStop: Boolean = false,
+    @SerialName("is_destination_stop") val isDestinationStop: Boolean = false,
+    @SerialName("is_last_stop") val isLastStop: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class VehicleDetailDto(
+    @SerialName("vehicle_id") val vehicleId: String,
+    @SerialName("is_electric") val isElectric: Boolean = false,
+    @SerialName("bus_type") val busType: String = "green_dtc",
+    @SerialName("bus_type_label") val busTypeLabel: String = "",
+    @SerialName("is_ac") val isAc: Boolean = false,
+    @SerialName("fuel_type") val fuelType: String = "CNG",
+    @SerialName("current_stop_name") val currentStopName: String = "",
+    @SerialName("current_stop_sequence") val currentStopSequence: Int? = null,
+    @SerialName("distance_to_origin_km") val distanceToOriginKm: Double? = null,
+    @SerialName("eta_minutes") val etaMinutes: Int? = null,
+    @SerialName("last_ping_sec") val lastPingSec: Int = 0,
+)
+
+@Immutable
+@Serializable
+data class BusDetailsResponse(
+    val error: String? = null,
+    @SerialName("route_id") val routeId: String = "",
+    @SerialName("route_number") val routeNumber: String = "",
+    @SerialName("gtfs_name") val gtfsName: String = "",
+    @SerialName("agency_id") val agencyId: String = "",
+    @SerialName("route_desc") val routeDesc: String = "",
+    val headsign: String = "",
+    @SerialName("first_stop_name") val firstStopName: String = "",
+    @SerialName("last_stop_name") val lastStopName: String = "",
+    @SerialName("total_stops") val totalStops: Int = 0,
+    val vehicle: VehicleDetailDto? = null,
+    val stops: List<RouteStopDetailDto> = emptyList(),
+)
+
+object SampleCorridorData {
+    val previewResponse = CorridorsResponse(
+        origin = StopDto(
+            stopId = "2997",
+            name = "Safdurjung Hospital / AIIMS",
+            lat = 28.56725,
+            lon = 77.20773,
+            towardsLabel = "Towards INA / Kashmere Gate",
+            distanceFromUserM = 34.0,
+        ),
+        alternateOrigins = listOf(
+            StopDto(
+                stopId = "3004",
+                name = "AIIMS / Safdurjung Hospital",
+                lat = 28.56698,
+                lon = 77.20795,
+                towardsLabel = "Towards IIT / Mehrauli",
+                distanceFromUserM = 48.0,
+            )
+        ),
+        destinationQuery = "Kashmere Gate",
+        maxKm = 5.0,
+        totalMatchingRoutes = 3,
+        corridors = listOf(
+            RoadCorridorDto(
+                corridorId = "road_0",
+                roadLabel = "via Mothers Intl School → Yusuf Sarai",
+                routeNumbers = listOf("502", "605"),
+                routeIds = listOf("502DOWN", "605DOWN"),
+                soonestEtaMin = 2,
+                corridorStops = listOf(
+                    CorridorStopDto("s1", "Mothers Intl School", 4.35),
+                    CorridorStopDto("s2", "IIT Gate", 3.25),
+                    CorridorStopDto("s3", "Hauz Khas", 2.30),
+                    CorridorStopDto("s4", "Green Park", 1.35),
+                    CorridorStopDto("s5", "Yusuf Sarai", 0.65),
+                ),
+                approachingBuses = listOf(
+                    ApproachingBusDto("DL51EV3158", "502DOWN", "502", "DTC", "blue_electric", "DTC Electric Bus", true, "Electric", "ISBT Kashmere Gate", "ISBT Kashmere Gate City Bus Terminal", "ISBT Kashmere Gate", 3.10, 11, "IIT Gate", 9, true),
+                    ApproachingBusDto("DL1PD7516", "502DOWN", "502", "DIMTS", "orange_cluster", "Cluster Orange Bus", false, "CNG", "ISBT Kashmere Gate", "ISBT Kashmere Gate City Bus Terminal", "ISBT Kashmere Gate", 1.30, 5, "Green Park", 14, false),
+                    ApproachingBusDto("DL51GD9102", "605DOWN", "605", "DTC", "green_devi", "DEVI Electric Mini Bus", true, "Electric", "ISBT Kashmere Gate", "ISBT Kashmere Gate City Bus Terminal", "ISBT Kashmere Gate", 1.20, 4, "Green Park", 7, true),
+                    ApproachingBusDto("DL51EV2044", "502DOWN", "502", "DTC", "blue_electric", "DTC Electric Bus", true, "Electric", "ISBT Kashmere Gate", "ISBT Kashmere Gate City Bus Terminal", "ISBT Kashmere Gate", 0.35, 2, "Yusuf Sarai", 5, true),
+                ),
+                busClusters = emptyList(),
+            ),
+        ),
+    )
+}
