@@ -76,10 +76,11 @@ data class CorridorUiState(
 
 private const val PREFS_NAME = "delhi_bus_prefs"
 private const val KEY_SERVER_URL = "server_url"
+private const val KEY_MIGRATED_RENDER = "migrated_render_v1"
 private const val KEY_FREQ_ORIGINS = "freq_origins_v1"
 private const val KEY_FREQ_DESTS = "freq_dests_v1"
 private const val KEY_TRIP_PAIRS = "trip_pairs_v1"
-const val DEFAULT_SERVER_URL = "http://192.168.0.104:8000"
+const val DEFAULT_SERVER_URL = "https://delhi-bus-live-api.onrender.com"
 private const val POLL_INTERVAL_MS = 8_000L
 
 class CorridorViewModel(application: Application) : AndroidViewModel(application) {
@@ -94,7 +95,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     private val _uiState = MutableStateFlow(
         buildInitialUiState(
-            serverUrl = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL,
+            serverUrl = resolveInitialServerUrl(),
             hasPermission = LocationHelper.hasLocationPermission(application),
         )
     )
@@ -111,6 +112,18 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 fetchNearbyStopsAround(stop.lat, stop.lon, updateOriginGpsList = false)
             }
         }
+    }
+
+    private fun resolveInitialServerUrl(): String {
+        val saved = prefs.getString(KEY_SERVER_URL, null)
+        if (!prefs.getBoolean(KEY_MIGRATED_RENDER, false)) {
+            prefs.edit().putBoolean(KEY_MIGRATED_RENDER, true).apply()
+            if (saved == null || saved == "http://192.168.0.104:8000") {
+                prefs.edit().putString(KEY_SERVER_URL, DEFAULT_SERVER_URL).apply()
+                return DEFAULT_SERVER_URL
+            }
+        }
+        return saved ?: DEFAULT_SERVER_URL
     }
 
     private fun buildInitialUiState(serverUrl: String, hasPermission: Boolean): CorridorUiState {
