@@ -51,14 +51,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -616,34 +614,20 @@ private fun CompactBusIconPill(
     onClick: () -> Unit,
 ) {
     val isStale = bus.lastPingSec > 90
-    val (bgColor, borderColor, rippleColor) = when (bus.busType) {
-        "blue_electric" -> Triple(ElectricAqua, DeepTealAccent.copy(alpha = 0.55f), DeepTealAccent)
-        "green_devi" -> Triple(Celadon, DeepGreenAccent.copy(alpha = 0.55f), DeepGreenAccent)
-        "orange_cluster" -> Triple(PinkOrchid, DeepOrchidAccent.copy(alpha = 0.55f), DeepOrchidAccent)
-        else -> Triple(SoftCyan, DeepTealAccent.copy(alpha = 0.55f), DeepGreenAccent)
+    val (bgColor, rippleColor) = when (bus.busType) {
+        "blue_electric" -> ElectricAqua to DeepTealAccent
+        "green_devi" -> Celadon to DeepGreenAccent
+        "orange_cluster" -> PinkOrchid to DeepOrchidAccent
+        else -> SoftCyan to DeepGreenAccent
     }
 
     val etaTag = if (bus.etaMinutes == 0) "DUE" else "${bus.etaMinutes}m"
-    val density = LocalDensity.current
-    val cornerRadiusPx = with(density) { 14.dp.toPx() }
-    val strokePx = with(density) { 1.2.dp.toPx() }
 
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
-        modifier = Modifier
-            .alpha(if (isStale) 0.76f else 1f)
-            .drawBehind {
-                drawRoundRect(
-                    color = borderColor,
-                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                    style = Stroke(
-                        width = strokePx,
-                        pathEffect = if (isStale) PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) else null,
-                    ),
-                )
-            },
+        modifier = Modifier.alpha(if (isStale) 0.68f else 1f),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
