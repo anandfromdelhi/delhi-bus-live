@@ -11,7 +11,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -80,6 +79,7 @@ import com.delhibus.live.ui.theme.DeepOrchidAccent
 import com.delhibus.live.ui.theme.DeepTealAccent
 import com.delhibus.live.ui.theme.DelhiBusLiveTheme
 import com.delhibus.live.ui.theme.ElectricAqua
+import com.delhibus.live.ui.theme.LocalIsDarkTheme
 import com.delhibus.live.ui.theme.Periwinkle
 import com.delhibus.live.ui.theme.PinkOrchid
 import com.delhibus.live.ui.theme.SkyBlueLight
@@ -103,7 +103,7 @@ fun VerticalRoadLane(
     onBusClick: (ApproachingBusDto) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val haptic = LocalHapticFeedback.current
     val roadAsphalt = if (isDark) Color(0xFF101020) else Color(0xFF263044)
     val roadStripe = if (isDark) Periwinkle.copy(alpha = 0.65f) else Color(0xFFE6EEFF)

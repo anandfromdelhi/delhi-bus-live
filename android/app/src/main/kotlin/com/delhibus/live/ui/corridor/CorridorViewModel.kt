@@ -16,6 +16,7 @@ import com.delhibus.live.model.StopDto
 import com.delhibus.live.model.WatchedBusAlarm
 import com.delhibus.live.network.DelhiBusApiClient
 import com.delhibus.live.notifications.BusAlarmNotifier
+import com.delhibus.live.ui.theme.AppThemeMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,6 +49,8 @@ data class CorridorUiState(
     val quickTrips: List<SavedTripPair> = emptyList(),
     val reverseLastTrip: SavedTripPair? = null,
     val isFetchingGps: Boolean = false,
+    val isOriginGpsResultsVisible: Boolean = false,
+    val isOriginSearching: Boolean = false,
     val gpsFix: GpsFix? = null,
     val hasLocationPermission: Boolean = false,
     // Step 2 - Destination
@@ -57,6 +60,7 @@ data class CorridorUiState(
     val destSearchResults: List<StopDto> = emptyList(),
     val frequentDestOptions: List<StopDto> = emptyList(),
     val isDestTypingActive: Boolean = false,
+    val isDestSearching: Boolean = false,
     // Step 3 - Main Track & Live Polling
     val maxKm: Float = 7f,
     val corridors: CorridorsResponse? = null,
@@ -65,7 +69,9 @@ data class CorridorUiState(
     val errorMessage: String? = null,
     val lastUpdatedLabel: String = "",
     val lastPollWallMs: Long = 0L,
-    val showSettingsDialog: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val showSettingsScreen: Boolean = false,
+    val showAboutScreen: Boolean = false,
     // Bus Detail Drawer & Arrival Alarm
     val selectedBus: ApproachingBusDto? = null,
     val busDetails: BusDetailsResponse? = null,
@@ -80,6 +86,7 @@ private const val KEY_MIGRATED_RENDER = "migrated_render_v1"
 private const val KEY_FREQ_ORIGINS = "freq_origins_v1"
 private const val KEY_FREQ_DESTS = "freq_dests_v1"
 private const val KEY_TRIP_PAIRS = "trip_pairs_v1"
+private const val KEY_THEME_MODE = "theme_mode_v1"
 const val DEFAULT_SERVER_URL = "https://delhi-bus-live-api.onrender.com"
 private const val POLL_INTERVAL_MS = 8_000L
 
@@ -126,20 +133,20 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         return saved ?: DEFAULT_SERVER_URL
     }
 
+    private fun resolveThemeMode(): AppThemeMode {
+        val raw = prefs.getString(KEY_THEME_MODE, null) ?: return AppThemeMode.SYSTEM
+        return runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.SYSTEM)
+    }
+
     private fun buildInitialUiState(serverUrl: String, hasPermission: Boolean): CorridorUiState {
-        val topOrig = freqOrigins.firstOrNull()?.stop
-        val topDest = freqDests.firstOrNull()?.stop
         return CorridorUiState(
             serverUrl = serverUrl,
             hasLocationPermission = hasPermission,
-            originInputQuery = topOrig?.name.orEmpty(),
-            selectedOriginStop = topOrig,
-            frequentOriginOptions = freqOrigins.drop(1).take(3).map { it.stop },
+            frequentOriginOptions = freqOrigins.take(3).map { it.stop },
             quickTrips = sortedTripPairs(),
             reverseLastTrip = computeReverseTrip(),
-            destQuery = topDest?.name.orEmpty(),
-            selectedDestStop = topDest,
-            frequentDestOptions = freqDests.drop(1).take(3).map { it.stop },
+            frequentDestOptions = freqDests.take(3).map { it.stop },
+            themeMode = resolveThemeMode(),
         )
     }
 
@@ -168,13 +175,19 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun onLocationPermissionResult(granted: Boolean) {
         _uiState.update { it.copy(hasLocationPermission = granted) }
         if (granted) {
-            fetchViaGps(autoSelectIfEmpty = true)
+            fetchViaGps(autoSelectIfEmpty = true, showResults = false)
         }
     }
 
-    fun fetchViaGps(autoSelectIfEmpty: Boolean = false) {
+    fun fetchViaGps(autoSelectIfEmpty: Boolean = false, showResults: Boolean = !autoSelectIfEmpty) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isFetchingGps = true, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isFetchingGps = true,
+                    isOriginGpsResultsVisible = if (showResults) true else it.isOriginGpsResultsVisible,
+                    errorMessage = null,
+                )
+            }
             val ctx = getApplication<Application>()
             val fix = LocationHelper.fetchCurrentLocation(ctx)
             if (fix == null) {
@@ -191,9 +204,13 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 lat = fix.lat,
                 lon = fix.lon,
                 updateOriginGpsList = true,
-                autoSelectOrigin = !autoSelectIfEmpty || _uiState.value.selectedOriginStop == null,
+                autoSelectOrigin = false,
             )
         }
+    }
+
+    fun dismissOriginGpsResults() {
+        _uiState.update { it.copy(isOriginGpsResultsVisible = false, errorMessage = null) }
     }
 
     private fun fetchNearbyStopsAround(
@@ -238,25 +255,39 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onOriginQueryChanged(query: String) {
+        val trimmed = query.trim()
         _uiState.update {
             it.copy(
                 originInputQuery = query,
+                isOriginGpsResultsVisible = false,
                 selectedOriginStop = if (query.isBlank()) null else it.selectedOriginStop,
+                isOriginSearching = trimmed.isNotEmpty(),
+                errorMessage = if (trimmed.isEmpty()) null else it.errorMessage,
             )
         }
         originSearchJob?.cancel()
-        val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(originSearchResults = emptyList()) }
+            _uiState.update { it.copy(originSearchResults = emptyList(), isOriginSearching = false) }
             return
         }
         originSearchJob = viewModelScope.launch {
             delay(200)
             try {
-                val resp = api.searchStops(_uiState.value.serverUrl, trimmed, limit = 15)
-                _uiState.update { it.copy(originSearchResults = resp.stops, errorMessage = null) }
+                val resp = api.searchStops(_uiState.value.serverUrl, trimmed, limit = 20)
+                _uiState.update {
+                    it.copy(
+                        originSearchResults = resp.stops,
+                        isOriginSearching = false,
+                        errorMessage = null,
+                    )
+                }
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Origin search failed: ${e.message}") }
+                _uiState.update {
+                    it.copy(
+                        isOriginSearching = false,
+                        errorMessage = "Origin search failed: ${e.message}",
+                    )
+                }
             }
         }
     }
@@ -267,6 +298,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 selectedOriginStop = stop,
                 originInputQuery = stop.name,
                 originSearchResults = emptyList(),
+                isOriginGpsResultsVisible = false,
+                isOriginSearching = false,
                 errorMessage = null,
             )
         }
@@ -288,7 +321,17 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         if (orig != null && orig.lat != 0.0 && orig.lon != 0.0 && st.nearbyDestStops.isEmpty()) {
             fetchNearbyStopsAround(orig.lat, orig.lon, updateOriginGpsList = false)
         }
-        _uiState.update { it.copy(step = AppStep.DESTINATION_SETUP, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                step = AppStep.DESTINATION_SETUP,
+                destQuery = "",
+                selectedDestStop = null,
+                destSearchResults = emptyList(),
+                isDestTypingActive = false,
+                isDestSearching = false,
+                errorMessage = null,
+            )
+        }
     }
 
     fun backToOriginStep() {
@@ -296,33 +339,57 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 step = AppStep.ORIGIN_SETUP,
+                originInputQuery = "",
+                originSearchResults = emptyList(),
+                isOriginGpsResultsVisible = false,
+                isOriginSearching = false,
                 selectedBus = null,
                 busDetails = null,
+                errorMessage = null,
             )
         }
     }
 
     fun onDestQueryChanged(query: String) {
+        val trimmed = query.trim()
         _uiState.update {
             it.copy(
                 destQuery = query,
                 selectedDestStop = null,
                 isDestTypingActive = query.isNotBlank(),
+                isDestSearching = trimmed.isNotEmpty(),
+                errorMessage = if (trimmed.isEmpty()) null else it.errorMessage,
             )
         }
         destSearchJob?.cancel()
-        val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(destSearchResults = emptyList(), isDestTypingActive = false) }
+            _uiState.update {
+                it.copy(
+                    destSearchResults = emptyList(),
+                    isDestTypingActive = false,
+                    isDestSearching = false,
+                )
+            }
             return
         }
         destSearchJob = viewModelScope.launch {
             delay(200)
             try {
                 val resp = api.searchStops(_uiState.value.serverUrl, trimmed, limit = 25)
-                _uiState.update { it.copy(destSearchResults = resp.stops, errorMessage = null) }
+                _uiState.update {
+                    it.copy(
+                        destSearchResults = resp.stops,
+                        isDestSearching = false,
+                        errorMessage = null,
+                    )
+                }
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Destination search failed: ${e.message}") }
+                _uiState.update {
+                    it.copy(
+                        isDestSearching = false,
+                        errorMessage = "Destination search failed: ${e.message}",
+                    )
+                }
             }
         }
     }
@@ -408,8 +475,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 errorMessage = null,
                 isReconnecting = false,
                 isDestTypingActive = false,
-                frequentOriginOptions = freqOrigins.drop(1).take(3).map { e -> e.stop },
-                frequentDestOptions = freqDests.drop(1).take(3).map { e -> e.stop },
+                frequentOriginOptions = freqOrigins.take(3).map { e -> e.stop },
+                frequentDestOptions = freqDests.take(3).map { e -> e.stop },
                 quickTrips = sortedTripPairs(),
                 reverseLastTrip = computeReverseTrip(),
             )
@@ -422,37 +489,34 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 step = AppStep.DESTINATION_SETUP,
+                destQuery = "",
+                selectedDestStop = null,
+                destSearchResults = emptyList(),
                 isDestTypingActive = false,
+                isDestSearching = false,
                 selectedBus = null,
                 busDetails = null,
-            )
-        }
-    }
-
-    fun updateServerUrl(newUrl: String) {
-        val cleaned = newUrl.trim().trimEnd('/').ifBlank { DEFAULT_SERVER_URL }
-        prefs.edit().putString(KEY_SERVER_URL, cleaned).apply()
-        _uiState.update {
-            it.copy(
-                serverUrl = cleaned,
-                showSettingsDialog = false,
                 errorMessage = null,
             )
         }
-        if (_uiState.value.step == AppStep.MAIN_TRACK && _uiState.value.destQuery.isNotBlank()) {
-            restartPolling()
-        } else {
-            val orig = _uiState.value.selectedOriginStop
-            if (orig != null && orig.lat != 0.0) {
-                fetchNearbyStopsAround(orig.lat, orig.lon, updateOriginGpsList = false)
-            } else if (_uiState.value.gpsFix != null) {
-                fetchViaGps(autoSelectIfEmpty = true)
-            }
+    }
+
+    fun updateThemeMode(mode: AppThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setShowSettingsScreen(show: Boolean) {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = show,
+                showAboutScreen = if (!show) false else it.showAboutScreen,
+            )
         }
     }
 
-    fun setShowSettingsDialog(show: Boolean) {
-        _uiState.update { it.copy(showSettingsDialog = show) }
+    fun setShowAboutScreen(show: Boolean) {
+        _uiState.update { it.copy(showAboutScreen = show) }
     }
 
     fun switchRoadSide(alternate: StopDto) {

@@ -21,7 +21,7 @@ class DelhiBusApiClient {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
+        .readTimeout(70, TimeUnit.SECONDS)
         .build()
 
     suspend fun searchStops(baseUrl: String, query: String, limit: Int = 20): StopSearchResponse {
