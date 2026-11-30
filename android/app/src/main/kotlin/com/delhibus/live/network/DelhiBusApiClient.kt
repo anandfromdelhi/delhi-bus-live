@@ -3,6 +3,7 @@ package com.delhibus.live.network
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
 import com.delhibus.live.model.NearbyStopsResponse
+import com.delhibus.live.model.ReachableStopsResponse
 import com.delhibus.live.model.StopSearchResponse
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -24,9 +25,29 @@ class DelhiBusApiClient {
         .readTimeout(70, TimeUnit.SECONDS)
         .build()
 
-    suspend fun searchStops(baseUrl: String, query: String, limit: Int = 20): StopSearchResponse {
+    suspend fun searchStops(
+        baseUrl: String,
+        query: String,
+        limit: Int = 20,
+        originStopId: String? = null,
+    ): StopSearchResponse {
         val url = buildUrl(baseUrl, "api/stops/search") {
             addQueryParameter("q", query)
+            addQueryParameter("limit", limit.toString())
+            if (!originStopId.isNullOrBlank()) {
+                addQueryParameter("origin_stop_id", originStopId)
+            }
+        }
+        return executeGet(url)
+    }
+
+    suspend fun reachableStops(
+        baseUrl: String,
+        originStopId: String,
+        limit: Int = 50,
+    ): ReachableStopsResponse {
+        val url = buildUrl(baseUrl, "api/stops/reachable") {
+            addQueryParameter("origin_stop_id", originStopId)
             addQueryParameter("limit", limit.toString())
         }
         return executeGet(url)

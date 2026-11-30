@@ -22,6 +22,6 @@ services:
       - key: MAX_STALE_SEC
         value: "360"
       - key: MAX_OFF_ROUTE_M
-        value: "450.0"
+        value: "1000.0"
       - key: DEFAULT_SPEED_MPS
         value: "5.0"

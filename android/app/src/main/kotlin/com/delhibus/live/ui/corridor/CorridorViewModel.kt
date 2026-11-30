@@ -57,6 +57,8 @@ data class CorridorUiState(
     val destQuery: String = "",
     val selectedDestStop: StopDto? = null,
     val nearbyDestStops: List<StopDto> = emptyList(),
+    val reachableDestStops: List<StopDto> = emptyList(),
+    val isLoadingReachableDests: Boolean = false,
     val destSearchResults: List<StopDto> = emptyList(),
     val frequentDestOptions: List<StopDto> = emptyList(),
     val isDestTypingActive: Boolean = false,
@@ -111,6 +113,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     private var pollingJob: Job? = null
     private var originSearchJob: Job? = null
     private var destSearchJob: Job? = null
+    private var reachableDestJob: Job? = null
     private var detailsJob: Job? = null
 
     init {
@@ -243,6 +246,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         originInputQuery = if (autoSelectOrigin && newOrigin != null) newOrigin.name else state.originInputQuery,
                     )
                 }
+                if (autoSelectOrigin) {
+                    _uiState.value.selectedOriginStop?.let { fetchReachableDestinationsFor(it.stopId) }
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -300,14 +306,41 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 originSearchResults = emptyList(),
                 isOriginGpsResultsVisible = false,
                 isOriginSearching = false,
+                reachableDestStops = emptyList(),
                 errorMessage = null,
             )
         }
+        fetchReachableDestinationsFor(stop.stopId)
         if (stop.lat != 0.0 && stop.lon != 0.0) {
             fetchNearbyStopsAround(stop.lat, stop.lon, updateOriginGpsList = false)
         }
         if (advanceToDestination) {
             goToDestinationStep()
+        }
+    }
+
+    private fun fetchReachableDestinationsFor(originStopId: String) {
+        if (originStopId.isBlank() || originStopId.startsWith("q_")) return
+        reachableDestJob?.cancel()
+        _uiState.update { it.copy(isLoadingReachableDests = true) }
+        reachableDestJob = viewModelScope.launch {
+            try {
+                val resp = api.reachableStops(
+                    baseUrl = _uiState.value.serverUrl,
+                    originStopId = originStopId,
+                    limit = 80,
+                )
+                if (_uiState.value.selectedOriginStop?.stopId == originStopId) {
+                    _uiState.update {
+                        it.copy(
+                            reachableDestStops = resp.stops,
+                            isLoadingReachableDests = false,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isLoadingReachableDests = false) }
+            }
         }
     }
 
@@ -318,8 +351,13 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val orig = st.selectedOriginStop
-        if (orig != null && orig.lat != 0.0 && orig.lon != 0.0 && st.nearbyDestStops.isEmpty()) {
-            fetchNearbyStopsAround(orig.lat, orig.lon, updateOriginGpsList = false)
+        if (orig != null) {
+            if (orig.lat != 0.0 && orig.lon != 0.0 && st.nearbyDestStops.isEmpty()) {
+                fetchNearbyStopsAround(orig.lat, orig.lon, updateOriginGpsList = false)
+            }
+            if (st.reachableDestStops.isEmpty() && !st.isLoadingReachableDests) {
+                fetchReachableDestinationsFor(orig.stopId)
+            }
         }
         _uiState.update {
             it.copy(
@@ -375,7 +413,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         destSearchJob = viewModelScope.launch {
             delay(200)
             try {
-                val resp = api.searchStops(_uiState.value.serverUrl, trimmed, limit = 25)
+                val originId = _uiState.value.selectedOriginStop?.stopId
+                    ?.takeIf { it.isNotBlank() && !it.startsWith("q_") }
+                val resp = api.searchStops(
+                    baseUrl = _uiState.value.serverUrl,
+                    query = trimmed,
+                    limit = 25,
+                    originStopId = originId,
+                )
                 _uiState.update {
                     it.copy(
                         destSearchResults = resp.stops,
@@ -486,6 +531,10 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun backToDestinationStep() {
         pollingJob?.cancel()
+        val orig = _uiState.value.selectedOriginStop
+        if (orig != null && _uiState.value.reachableDestStops.isEmpty() && !_uiState.value.isLoadingReachableDests) {
+            fetchReachableDestinationsFor(orig.stopId)
+        }
         _uiState.update {
             it.copy(
                 step = AppStep.DESTINATION_SETUP,
@@ -520,7 +569,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun switchRoadSide(alternate: StopDto) {
-        _uiState.update { it.copy(selectedOriginStop = alternate, originInputQuery = alternate.name) }
+        _uiState.update {
+            it.copy(
+                selectedOriginStop = alternate,
+                originInputQuery = alternate.name,
+                reachableDestStops = emptyList(),
+            )
+        }
+        fetchReachableDestinationsFor(alternate.stopId)
         restartPolling()
     }
 

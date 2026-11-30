@@ -36,6 +36,7 @@ class LiveVehicle:
     perp_dist_m: float
     speed_mps: float
     is_electric: bool
+    shape_id: str = ""
 
 
 @dataclass
@@ -54,6 +55,9 @@ class RealtimeTracker:
         self.vehicles_by_route: dict[str, list[LiveVehicle]] = {}
         self.total_raw_entities: int = 0
         self.total_active_matched: int = 0
+        self.unmatched_counts: dict[str, int] = {}
+        self.unknown_route_ids_count: int = 0
+        self.unknown_route_ids_sample: list[str] = []
         self.feed_timestamp: int = 0
         self.last_poll_wall_ts: float = 0.0
         self.last_error: str | None = None
@@ -93,18 +97,26 @@ class RealtimeTracker:
         """Fetch latest VehiclePositions.pb from OTD (or local snapshot) and process."""
         raw_bytes: bytes | None = None
         if self.settings.otd_api_key:
-            try:
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    resp = await client.get(
-                        self.settings.otd_realtime_url,
-                        params={"key": self.settings.otd_api_key},
-                    )
-                    resp.raise_for_status()
-                    raw_bytes = resp.content
-                    self.source_mode = "otd_live"
-                    self.last_error = None
-            except Exception as exc:
-                self.last_error = f"OTD poll failed: {exc}"
+            last_exc: Exception | None = None
+            for attempt in range(2):
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        resp = await client.get(
+                            self.settings.otd_realtime_url,
+                            params={"key": self.settings.otd_api_key},
+                        )
+                        resp.raise_for_status()
+                        raw_bytes = resp.content
+                        self.source_mode = "otd_live"
+                        self.last_error = None
+                        last_exc = None
+                        break
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        await asyncio.sleep(0.5)
+            if last_exc is not None:
+                self.last_error = f"OTD poll failed: {last_exc}"
                 logger.warning(self.last_error)
         elif self.settings.local_pb_path and self.settings.local_pb_path.exists():
             raw_bytes = self.settings.local_pb_path.read_bytes()
@@ -135,50 +147,93 @@ class RealtimeTracker:
         matched_count = 0
         now_wall = time.time()
         seen_ids: set[str] = set()
+        unmatched: dict[str, int] = defaultdict(int)
+        unknown_rids: set[str] = set()
 
         for entity in feed.entity:
             if not entity.HasField("vehicle"):
+                unmatched["no_vehicle"] += 1
                 continue
             vp = entity.vehicle
             route_id = vp.trip.route_id.strip()
             if not route_id or not vp.HasField("position"):
+                unmatched["missing_route_or_pos"] += 1
                 continue
 
-            pattern = self.index.patterns.get(route_id)
-            if pattern is None:
-                continue
-            shape = self.index.shapes.get(pattern.shape_id)
-            if shape is None:
+            variants = self.index.route_variants.get(route_id)
+            if not variants:
+                canon = self.index.patterns.get(route_id)
+                variants = [canon] if canon is not None else []
+            if not variants:
+                unmatched["unknown_route_id"] += 1
+                unknown_rids.add(route_id)
                 continue
 
             ts = int(vp.timestamp) if vp.timestamp else feed_ts
             age_sec = max(0, feed_ts - ts)
             if age_sec > self.settings.max_stale_sec:
+                unmatched["stale"] += 1
                 continue
 
             lat = float(vp.position.latitude)
             lon = float(vp.position.longitude)
-            dist_along_m, perp_dist_m = project_point_to_polyline(
-                lat, lon, shape.lats, shape.lons, shape.cum_dist_m
-            )
-            if perp_dist_m > self.settings.max_off_route_m:
+            trip_id = vp.trip.trip_id.strip()
+            preferred_shid = self.index.trip_to_shape.get(trip_id)
+
+            best_shape_id = ""
+            best_dist_along_m = 0.0
+            best_perp_dist_m = float("inf")
+
+            if preferred_shid:
+                pref_shape = self.index.shapes.get(preferred_shid)
+                if pref_shape is not None:
+                    d_along, p_dist = project_point_to_polyline(
+                        lat, lon, pref_shape.lats, pref_shape.lons, pref_shape.cum_dist_m
+                    )
+                    best_shape_id = preferred_shid
+                    best_dist_along_m = d_along
+                    best_perp_dist_m = p_dist
+
+            if best_perp_dist_m > self.settings.max_off_route_m:
+                for pat in variants:
+                    if pat.shape_id == preferred_shid:
+                        continue
+                    shape = self.index.shapes.get(pat.shape_id)
+                    if shape is None:
+                        continue
+                    d_along, p_dist = project_point_to_polyline(
+                        lat, lon, shape.lats, shape.lons, shape.cum_dist_m
+                    )
+                    if p_dist < best_perp_dist_m:
+                        best_shape_id = pat.shape_id
+                        best_dist_along_m = d_along
+                        best_perp_dist_m = p_dist
+
+            if not best_shape_id:
+                unmatched["missing_shape"] += 1
+                continue
+            if best_perp_dist_m > self.settings.max_off_route_m:
+                unmatched["off_route"] += 1
                 continue
 
             vehicle_id = (vp.vehicle.id or vp.vehicle.label or entity.id).strip()
-            speed_mps = self._estimate_speed(vehicle_id, dist_along_m, ts, float(vp.position.speed))
+            speed_mps = self._estimate_speed(
+                vehicle_id, best_dist_along_m, ts, float(vp.position.speed)
+            )
 
             lv = LiveVehicle(
                 vehicle_id=vehicle_id,
                 route_id=route_id,
-                trip_id=vp.trip.trip_id.strip(),
+                trip_id=trip_id,
                 lat=lat,
                 lon=lon,
                 timestamp=ts,
                 age_sec=age_sec,
-                dist_along_m=dist_along_m,
-                perp_dist_m=perp_dist_m,
+                dist_along_m=best_dist_along_m,
+                perp_dist_m=best_perp_dist_m,
                 speed_mps=speed_mps,
                 is_electric=("EV" in vehicle_id.upper()),
+                shape_id=best_shape_id,
             )
             by_route[route_id].append(lv)
             self._last_good[vehicle_id] = (lv, now_wall)
@@ -204,6 +259,7 @@ class RealtimeTracker:
                     perp_dist_m=prev_lv.perp_dist_m,
                     speed_mps=prev_lv.speed_mps,
                     is_electric=prev_lv.is_electric,
+                    shape_id=prev_lv.shape_id,
                 )
                 by_route[carried.route_id].append(carried)
                 matched_count += 1
@@ -212,6 +268,9 @@ class RealtimeTracker:
 
         self.vehicles_by_route = dict(by_route)
         self.total_active_matched = matched_count
+        self.unmatched_counts = dict(unmatched)
+        self.unknown_route_ids_count = len(unknown_rids)
+        self.unknown_route_ids_sample = sorted(unknown_rids)[:15]
 
     def _estimate_speed(
         self, vehicle_id: str, dist_along_m: float, ts: int, reported_speed: float

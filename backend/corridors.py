@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass
 import re
 
-from backend.gtfs_index import GtfsIndex, RoutePattern, StopInfo
+from backend.gtfs_index import GtfsIndex, RoutePattern, StopInfo, _meaningful_stop_tokens
 from backend.realtime import LiveVehicle
 
 # Buses within 150m on the same road corridor are grouped horizontally side-by-side
@@ -268,6 +268,83 @@ def _group_routes_by_physical_road(matches: list[_RouteMatchData]) -> list[RoadC
     return corridors
 
 
+def _expand_sibling_origin_routes(
+    index: GtfsIndex,
+    selected_origin: StopInfo,
+    dest_stop_ids: set[str],
+    base_matches: list[tuple[RoutePattern, int, int]],
+) -> tuple[list[tuple[RoutePattern, int, int]], set[str]]:
+    """Include routes from nearby same-junction bays that also reach dest_stop_ids."""
+    seen_routes = {pat.route_id for pat, _, _ in base_matches}
+    combined = list(base_matches)
+    absorbed_ids: set[str] = set()
+
+    same_dir_ids = set(index.get_same_direction_origin_ids(selected_origin.stop_id))
+    orig_tokens = _meaningful_stop_tokens(selected_origin.name)
+
+    for cand, dist_m in index.nearby_stops(
+        selected_origin.lat, selected_origin.lon, radius_m=220.0, limit=15
+    ):
+        if cand.stop_id == selected_origin.stop_id:
+            continue
+        is_same_dir = cand.stop_id in same_dir_ids
+        if not is_same_dir:
+            cand_tokens = _meaningful_stop_tokens(cand.name)
+            if dist_m > 100.0 and not (orig_tokens & cand_tokens):
+                continue
+        for pat, oi, di in index.find_matching_routes(cand.stop_id, dest_stop_ids):
+            if pat.route_id not in seen_routes:
+                combined.append((pat, oi, di))
+                seen_routes.add(pat.route_id)
+                absorbed_ids.add(cand.stop_id)
+        if is_same_dir:
+            absorbed_ids.add(cand.stop_id)
+
+    return combined, absorbed_ids
+
+
+def _build_alternate_origins(
+    index: GtfsIndex,
+    selected_origin: StopInfo,
+    dest_stop_ids: set[str],
+    absorbed_ids: set[str],
+) -> list[StopView]:
+    """Return opposite-side / alternate stands sorted with same-name opposite stops first."""
+    sel_norm = _normalize_stop_name(selected_origin.name)
+    sel_tokens = _meaningful_stop_tokens(selected_origin.name)
+    near = index.nearby_stops(selected_origin.lat, selected_origin.lon, radius_m=300.0, limit=14)
+    ranked: list[tuple[int, float, StopView]] = []
+
+    for cand_stop, d_m in near:
+        if cand_stop.stop_id == selected_origin.stop_id or cand_stop.stop_id in absorbed_ids:
+            continue
+        cand_norm = _normalize_stop_name(cand_stop.name)
+        cand_tokens = _meaningful_stop_tokens(cand_stop.name)
+        same_name = cand_norm == sel_norm
+        shares_name = bool(sel_tokens & cand_tokens)
+        cand_routes = index.find_matching_routes(cand_stop.stop_id, dest_stop_ids)
+        if not cand_routes and not same_name and not shares_name:
+            continue
+        priority = 0 if same_name else (1 if shares_name else 2)
+        ranked.append(
+            (
+                priority,
+                d_m,
+                StopView(
+                    stop_id=cand_stop.stop_id,
+                    name=cand_stop.name,
+                    lat=cand_stop.lat,
+                    lon=cand_stop.lon,
+                    towards_label=cand_stop.towards_label,
+                    distance_from_user_m=round(d_m, 1),
+                ),
+            )
+        )
+
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in ranked]
+
+
 def _resolve_origin_and_routes(
     index: GtfsIndex,
     dest_stop_ids: set[str],
@@ -285,23 +362,13 @@ def _resolve_origin_and_routes(
         selected_origin = index.stops.get(origin_stop_id)
         if selected_origin is None:
             return None, None, [], [], f"Unknown origin_stop_id '{origin_stop_id}'."
-        matched_routes = index.find_matching_routes(origin_stop_id, dest_stop_ids)
-        near = index.nearby_stops(selected_origin.lat, selected_origin.lon, radius_m=300.0, limit=8)
-        for cand_stop, d_m in near:
-            if cand_stop.stop_id == selected_origin.stop_id:
-                continue
-            cand_routes = index.find_matching_routes(cand_stop.stop_id, dest_stop_ids)
-            if cand_routes or cand_stop.name.lower() == selected_origin.name.lower():
-                alternate_origins.append(
-                    StopView(
-                        stop_id=cand_stop.stop_id,
-                        name=cand_stop.name,
-                        lat=cand_stop.lat,
-                        lon=cand_stop.lon,
-                        towards_label=cand_stop.towards_label,
-                        distance_from_user_m=round(d_m, 1),
-                    )
-                )
+        base_matches = index.find_matching_routes(origin_stop_id, dest_stop_ids)
+        matched_routes, absorbed_ids = _expand_sibling_origin_routes(
+            index, selected_origin, dest_stop_ids, base_matches
+        )
+        alternate_origins = _build_alternate_origins(
+            index, selected_origin, dest_stop_ids, absorbed_ids
+        )
         return selected_origin, selected_dist_m, alternate_origins, matched_routes, None
 
     if user_lat is not None and user_lon is not None:
@@ -311,21 +378,15 @@ def _resolve_origin_and_routes(
         for cand_stop, d_m in near:
             cand_routes = index.find_matching_routes(cand_stop.stop_id, dest_stop_ids)
             if cand_routes:
-                if selected_origin is None:
-                    selected_origin = cand_stop
-                    selected_dist_m = d_m
-                    matched_routes = cand_routes
-                else:
-                    alternate_origins.append(
-                        StopView(
-                            stop_id=cand_stop.stop_id,
-                            name=cand_stop.name,
-                            lat=cand_stop.lat,
-                            lon=cand_stop.lon,
-                            towards_label=cand_stop.towards_label,
-                            distance_from_user_m=round(d_m, 1),
-                        )
-                    )
+                selected_origin = cand_stop
+                selected_dist_m = d_m
+                matched_routes, absorbed_ids = _expand_sibling_origin_routes(
+                    index, selected_origin, dest_stop_ids, cand_routes
+                )
+                alternate_origins = _build_alternate_origins(
+                    index, selected_origin, dest_stop_ids, absorbed_ids
+                )
+                break
         if selected_origin is None:
             selected_origin, selected_dist_m = near[0]
             alternate_origins = [
@@ -423,11 +484,25 @@ def build_corridors_response(
         dest_stop = index.stops.get(pattern.stop_ids[dest_idx])
         dest_stop_name = dest_stop.name if dest_stop else dest_query
 
+        matched_origin_sid = pattern.stop_ids[origin_idx]
         approaching: list[ApproachingBusView] = []
         for lv in vehicles_by_route.get(pattern.route_id, []):
-            if lv.dist_along_m > origin_dist_m + PASSED_TOLERANCE_M:
+            veh_pattern = pattern
+            veh_origin_dist_m = origin_dist_m
+            if lv.shape_id and lv.shape_id != pattern.shape_id:
+                alt_pat = index.pattern_by_route_shape.get((pattern.route_id, lv.shape_id))
+                if alt_pat is not None:
+                    alt_oidx = alt_pat.stop_index.get(matched_origin_sid)
+                    if alt_oidx is None and selected_origin is not None:
+                        alt_oidx = alt_pat.stop_index.get(selected_origin.stop_id)
+                    if alt_oidx is None:
+                        continue
+                    veh_pattern = alt_pat
+                    veh_origin_dist_m = alt_pat.stop_dists_m[alt_oidx]
+
+            if lv.dist_along_m > veh_origin_dist_m + PASSED_TOLERANCE_M:
                 continue
-            remaining_m = max(0.0, origin_dist_m - lv.dist_along_m)
+            remaining_m = max(0.0, veh_origin_dist_m - lv.dist_along_m)
             if remaining_m > max_m:
                 continue
             eta_min = (
@@ -435,7 +510,7 @@ def build_corridors_response(
                 if remaining_m > 40.0
                 else 0
             )
-            _, near_stop_name, _ = _nearest_preceding_stop(index, pattern, lv.dist_along_m)
+            _, near_stop_name, _ = _nearest_preceding_stop(index, veh_pattern, lv.dist_along_m)
             bus_type, bus_type_label, is_ac, fuel_type = _classify_bus_type(
                 lv.vehicle_id, route_info.agency_id, lv.is_electric, route_info.gtfs_name
             )
@@ -519,6 +594,9 @@ def build_bus_details_response(
             if lv.vehicle_id == vehicle_id:
                 live_vehicle = lv
                 break
+
+    if live_vehicle is not None and live_vehicle.shape_id and live_vehicle.shape_id != pattern.shape_id:
+        pattern = index.pattern_by_route_shape.get((route_id, live_vehicle.shape_id)) or pattern
 
     current_idx: int | None = None
     current_stop_name = ""

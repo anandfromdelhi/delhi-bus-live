@@ -77,6 +77,9 @@ def health() -> dict:
             "source_mode": state.tracker.source_mode,
             "raw_entities": state.tracker.total_raw_entities,
             "active_matched_buses": state.tracker.total_active_matched,
+            "unmatched": state.tracker.unmatched_counts,
+            "unknown_route_ids_count": state.tracker.unknown_route_ids_count,
+            "unknown_route_ids_sample": state.tracker.unknown_route_ids_sample,
             "feed_timestamp": state.tracker.feed_timestamp,
             "last_error": state.tracker.last_error,
         },
@@ -87,9 +90,39 @@ def health() -> dict:
 def search_stops(
     q: str = Query(..., min_length=1, description="Stop name search query"),
     limit: int = Query(20, ge=1, le=50),
+    origin_stop_id: str | None = Query(
+        None,
+        description="Optional starting stop_id to restrict results to stops on the journey side of the road",
+    ),
 ) -> dict:
+    if origin_stop_id and origin_stop_id in state.index.stops:
+        matches = state.index.get_reachable_stops(origin_stop_id, query=q, limit=limit)
+        return {
+            "query": q,
+            "stops": [
+                {**asdict(stop), "distance_m": round(dist_m, 1)}
+                for stop, _, dist_m in matches
+            ],
+        }
     stops = state.index.search_stops(q, limit=limit)
     return {"query": q, "stops": [asdict(s) for s in stops]}
+
+
+@app.get("/api/stops/reachable")
+def reachable_stops(
+    origin_stop_id: str = Query(..., min_length=1, description="Starting stop_id"),
+    limit: int = Query(50, ge=1, le=100),
+) -> dict:
+    if origin_stop_id not in state.index.stops:
+        return {"origin_stop_id": origin_stop_id, "stops": []}
+    matches = state.index.get_reachable_stops(origin_stop_id, query="", limit=limit)
+    return {
+        "origin_stop_id": origin_stop_id,
+        "stops": [
+            {**asdict(stop), "distance_m": round(dist_m, 1)}
+            for stop, _, dist_m in matches
+        ],
+    }
 
 
 @app.get("/api/stops/nearby")

@@ -57,6 +57,12 @@ data class NearbyStopsResponse(
     val stops: List<StopDto> = emptyList(),
 )
 
+@Serializable
+data class ReachableStopsResponse(
+    @SerialName("origin_stop_id") val originStopId: String = "",
+    val stops: List<StopDto> = emptyList(),
+)
+
 @Immutable
 @Serializable
 data class CorridorStopDto(

@@ -34,6 +34,6 @@ def load_settings() -> Settings:
         local_pb_path=Path(local_pb_raw) if local_pb_raw else None,
         poll_interval_sec=int(os.getenv("POLL_INTERVAL_SEC", "10")),
         max_stale_sec=int(os.getenv("MAX_STALE_SEC", "360")),
-        max_off_route_m=float(os.getenv("MAX_OFF_ROUTE_M", "450.0")),
+        max_off_route_m=float(os.getenv("MAX_OFF_ROUTE_M", "1000.0")),
         default_speed_mps=float(os.getenv("DEFAULT_SPEED_MPS", "5.0")),
     )

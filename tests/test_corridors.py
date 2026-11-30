@@ -161,3 +161,75 @@ def test_fastapi_endpoints() -> None:
         )
         assert r_det.status_code == 200
         assert r_det.json()["total_stops"] >= 2
+
+        r_reach = client.get("/api/stops/reachable", params={"origin_stop_id": "1472", "limit": 40})
+        assert r_reach.status_code == 200
+        assert len(r_reach.json()["stops"]) >= 10
+
+        r_dest_search = client.get(
+            "/api/stops/search",
+            params={"q": "Kashmere Gate", "origin_stop_id": "1472", "limit": 20},
+        )
+        assert r_dest_search.status_code == 200
+        kg_ids = {s["stop_id"] for s in r_dest_search.json()["stops"]}
+        assert "1072" in kg_ids
+        assert len(kg_ids) < 12  # opposite-side stops excluded
+
+
+def test_sibling_origin_bays_and_side_filtered_destinations(gtfs_index: GtfsIndex) -> None:
+    # Wazirabad Crossing GT Road (1472) -> Kashmere Gate should pick up routes from sibling bays (644, 9735)
+    resp = build_corridors_response(
+        index=gtfs_index,
+        vehicles_by_route={},
+        dest_query="Kashmere Gate",
+        origin_stop_id="1472",
+        max_km=7.0,
+    )
+    assert resp["error"] is None
+    all_route_nums = {rn for c in resp["corridors"] for rn in c["route_numbers"]}
+    assert "188LINKSTL" in all_route_nums  # on 1472 directly
+    assert "261" in all_route_nums  # on sibling bay 644
+
+    # Destination stops from 1472 should exclude opposite-side / behind-origin stops like Burari
+    burari_from_1472 = gtfs_index.get_reachable_stops("1472", query="Burari", limit=20)
+    assert burari_from_1472 == []
+
+    # From opposite-side 1516, Burari IS reachable
+    burari_from_1516 = gtfs_index.get_reachable_stops("1516", query="Burari", limit=20)
+    assert len(burari_from_1516) >= 1
+
+
+def test_multi_shape_variant_snapping(gtfs_index: GtfsIndex) -> None:
+    # Find a route with >1 shape variant and test snapping a vehicle onto its non-canonical shape
+    multi = [(rid, vars_list) for rid, vars_list in gtfs_index.route_variants.items() if len(vars_list) > 1]
+    assert multi
+    rid, variants = multi[0]
+    canon_pat, alt_pat = variants[0], variants[1]
+    shape = gtfs_index.shapes[alt_pat.shape_id]
+    mid_idx = len(shape.lats) // 2
+
+    now = 1_795_936_200
+    feed = gtfs_realtime_pb2.FeedMessage()
+    feed.header.gtfs_realtime_version = "2.0"
+    feed.header.timestamp = now
+    ent = feed.entity.add()
+    ent.id = "DL1PD_VAR"
+    ent.vehicle.trip.route_id = rid
+    ent.vehicle.vehicle.id = "DL1PD_VAR"
+    ent.vehicle.position.latitude = shape.lats[mid_idx]
+    ent.vehicle.position.longitude = shape.lons[mid_idx]
+    ent.vehicle.timestamp = now - 5
+
+    settings = Settings(
+        otd_api_key="",
+        gtfs_zip_path=BASE_DIR / "data" / "delhi_buses_gtfs.zip",
+        gtfs_cache_path=BASE_DIR / "data" / "gtfs_index.pkl",
+        local_pb_path=None,
+        poll_interval_sec=10,
+        max_stale_sec=360,
+        max_off_route_m=1000.0,
+        default_speed_mps=5.0,
+    )
+    tracker = RealtimeTracker(gtfs_index, settings)
+    tracker.ingest_pb_bytes(feed.SerializeToString())
+    assert len(tracker.vehicles_by_route.get(rid, [])) == 1

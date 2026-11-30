@@ -383,16 +383,36 @@ private fun DestinationSetupScreen(
     onGoToMainScreen: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val reachableIds = remember(state.reachableDestStops) {
+        state.reachableDestStops.mapTo(HashSet()) { it.stopId }
+    }
+    val reachableNames = remember(state.reachableDestStops) {
+        state.reachableDestStops.mapTo(HashSet()) { it.name.trim().lowercase() }
+    }
+    val filteredFrequentDests = remember(state.frequentDestOptions, reachableIds, reachableNames) {
+        if (reachableIds.isEmpty()) {
+            state.frequentDestOptions.take(3)
+        } else {
+            state.frequentDestOptions.filter { stop ->
+                stop.stopId in reachableIds || stop.name.trim().lowercase() in reachableNames
+            }.take(3)
+        }
+    }
+
     StopSelectionScreen(
         query = state.destQuery,
-        placeholder = "Search destination bus stop",
+        placeholder = "Search destination on this side of road",
         onQueryChanged = onDestQueryChanged,
-        frequentStops = state.frequentDestOptions.take(3),
+        frequentStops = filteredFrequentDests,
         frequentTitle = "Frequent destinations",
-        emptyFrequentHint = "Your top 3 destination stops will appear here.",
+        emptyFrequentHint = if (state.reachableDestStops.isNotEmpty() && state.frequentDestOptions.isNotEmpty()) {
+            "No recent destinations on this side of the road."
+        } else {
+            "Your top 3 destination stops will appear here."
+        },
         showGpsResults = false,
         isSearching = state.isDestSearching,
-        resultsTitle = "Matching destination stops",
+        resultsTitle = "Stops on this side of the road",
         results = state.destSearchResults,
         selectedStopId = state.selectedDestStop?.stopId,
         errorMessage = state.errorMessage,
@@ -403,6 +423,10 @@ private fun DestinationSetupScreen(
                 onGoToMainScreen()
             }
         },
+        idleBottomTitle = "Bus stops on this side of the road (${state.reachableDestStops.size})",
+        idleBottomStops = state.reachableDestStops,
+        isIdleBottomLoading = state.isLoadingReachableDests,
+        emptySearchText = "No stops on this side of the road match your search.",
         headerContent = {
             Row(
                 modifier = Modifier
@@ -461,6 +485,10 @@ private fun StopSelectionScreen(
     onSubmitKeyboardSearch: (() -> Unit)?,
     headerContent: @Composable () -> Unit,
     gpsOptionContent: (@Composable () -> Unit)?,
+    idleBottomTitle: String? = null,
+    idleBottomStops: List<StopDto> = emptyList(),
+    isIdleBottomLoading: Boolean = false,
+    emptySearchText: String? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
@@ -477,6 +505,11 @@ private fun StopSelectionScreen(
             .safeDrawingPadding(),
     ) {
         val maxIdleOptionsHeight = (maxHeight * 0.50f - 128.dp).coerceAtLeast(110.dp)
+        val idleTopMaxHeight = if (idleBottomTitle != null) {
+            (maxHeight * 0.30f).coerceAtLeast(96.dp)
+        } else {
+            maxIdleOptionsHeight
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -536,11 +569,11 @@ private fun StopSelectionScreen(
             )
 
             if (!isExpanded) {
-                // Idle view stays within the top 50% of screen height; lower half stays empty.
+                // Idle view keeps frequent stops compact at the top; destination screen lists stops on this side below.
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = maxIdleOptionsHeight)
+                        .heightIn(max = idleTopMaxHeight)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -585,7 +618,60 @@ private fun StopSelectionScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
+                if (idleBottomTitle == null) {
+                    Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    if (isIdleBottomLoading) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        text = idleBottomTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    if (idleBottomStops.isEmpty() && !isIdleBottomLoading) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Text(
+                                text = "No downstream stops found from this stand.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 16.dp),
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(idleBottomStops, key = { "side_${it.stopId}" }) { stop ->
+                                StopOptionRow(
+                                    stop = stop,
+                                    selected = selectedStopId == stop.stopId,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        focusManager.clearFocus()
+                                        onSelectStop(stop)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
                 if (isSearching) {
                     LinearProgressIndicator(
@@ -635,7 +721,7 @@ private fun StopSelectionScreen(
                                 text = if (showGpsResults) {
                                     "No nearby bus stops found from GPS."
                                 } else {
-                                    "No matching bus stops found."
+                                    emptySearchText ?: "No matching bus stops found."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

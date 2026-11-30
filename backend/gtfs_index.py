@@ -14,6 +14,22 @@ import zipfile
 from backend.geo import approx_dist_m, haversine_m, project_point_to_polyline
 
 _DIR_SUFFIX_RE = re.compile(r"(?:UP|DOWN)$", re.IGNORECASE)
+_PAREN_RE = re.compile(r"\([^)]*\)")
+_WS_RE = re.compile(r"\s+")
+_GENERIC_STOP_TOKENS = frozenset(
+    {
+        "road", "marg", "gate", "stop", "stand", "bus", "depot", "metro",
+        "station", "sector", "sec", "block", "phase", "chowk", "more", "mod",
+        "crossing", "terminal", "ext", "extension", "opp", "near", "gt", "orr",
+    }
+)
+
+
+def _meaningful_stop_tokens(name: str) -> set[str]:
+    cleaned = _PAREN_RE.sub("", name.lower()).replace("/", " ").replace("-", " ")
+    tokens = [t for t in _WS_RE.sub(" ", cleaned).strip().split() if len(t) >= 3]
+    meaningful = {t for t in tokens if t not in _GENERIC_STOP_TOKENS}
+    return meaningful or set(tokens)
 
 
 @dataclass(frozen=True)
@@ -64,12 +80,32 @@ class GtfsIndex:
         shapes: dict[str, ShapePolyline],
         patterns: dict[str, RoutePattern],
         stop_to_routes: dict[str, list[tuple[str, int]]],
+        route_variants: dict[str, list[RoutePattern]] | None = None,
+        pattern_by_route_shape: dict[tuple[str, str], RoutePattern] | None = None,
+        stop_to_variants: dict[str, list[tuple[str, str, int]]] | None = None,
+        trip_to_shape: dict[str, str] | None = None,
     ) -> None:
         self.stops = stops
         self.routes = routes
         self.shapes = shapes
         self.patterns = patterns
         self.stop_to_routes = stop_to_routes
+        self.route_variants = route_variants or {rid: [pat] for rid, pat in patterns.items()}
+        self.pattern_by_route_shape = pattern_by_route_shape or {
+            (pat.route_id, pat.shape_id): pat for pat in patterns.values()
+        }
+        if stop_to_variants is not None:
+            self.stop_to_variants = stop_to_variants
+        else:
+            self.stop_to_variants = {
+                sid: [
+                    (rid, patterns[rid].shape_id, idx)
+                    for rid, idx in entries
+                    if rid in patterns
+                ]
+                for sid, entries in stop_to_routes.items()
+            }
+        self.trip_to_shape = trip_to_shape or {}
         self._stop_list = list(stops.values())
         self._stops_by_lower_name: dict[str, list[StopInfo]] = defaultdict(list)
         for s in self._stop_list:
@@ -142,8 +178,11 @@ class GtfsIndex:
     ) -> list[tuple[RoutePattern, int, int]]:
         """Return (pattern, origin_idx, dest_idx) where origin precedes destination."""
         matches: list[tuple[RoutePattern, int, int]] = []
-        for route_id, origin_idx in self.stop_to_routes.get(origin_stop_id, []):
-            pattern = self.patterns.get(route_id)
+        seen_routes: set[str] = set()
+        for route_id, shape_id, origin_idx in self.stop_to_variants.get(origin_stop_id, []):
+            if route_id in seen_routes:
+                continue
+            pattern = self.pattern_by_route_shape.get((route_id, shape_id))
             if pattern is None:
                 continue
             best_dest_idx: int | None = None
@@ -154,7 +193,113 @@ class GtfsIndex:
                         best_dest_idx = d_idx
             if best_dest_idx is not None:
                 matches.append((pattern, origin_idx, best_dest_idx))
+                seen_routes.add(route_id)
         return matches
+
+    def _stop_direction_sets(self, stop_id: str) -> tuple[set[str], set[str]]:
+        down: set[str] = set()
+        up: set[str] = set()
+        for route_id, shape_id, o_idx in self.stop_to_variants.get(stop_id, []):
+            pat = self.pattern_by_route_shape.get((route_id, shape_id))
+            if pat is None:
+                continue
+            down.update(pat.stop_ids[o_idx + 1 :])
+            up.update(pat.stop_ids[:o_idx])
+        return down, up
+
+    def get_same_direction_origin_ids(
+        self, origin_stop_id: str, max_dist_m: float = 220.0
+    ) -> list[str]:
+        """Return origin_stop_id plus nearby same-direction sibling bays at the same junction."""
+        origin = self.stops.get(origin_stop_id)
+        if origin is None:
+            return []
+        result = [origin_stop_id]
+        base_down, base_up = self._stop_direction_sets(origin_stop_id)
+        if not base_down:
+            return result
+
+        orig_tokens = _meaningful_stop_tokens(origin.name)
+        is_terminal = len(base_up) <= 3
+        for cand, dist_m in self.nearby_stops(origin.lat, origin.lon, radius_m=max_dist_m, limit=15):
+            if cand.stop_id == origin_stop_id:
+                continue
+            cand_tokens = _meaningful_stop_tokens(cand.name)
+            if dist_m > 100.0 and not (orig_tokens & cand_tokens):
+                continue
+            cand_down, _ = self._stop_direction_sets(cand.stop_id)
+            if not cand_down:
+                continue
+            down_overlap = len(base_down & cand_down)
+            down_vs_up = len(base_up & cand_down)
+            if is_terminal:
+                if down_overlap >= 8 and down_overlap >= down_vs_up:
+                    result.append(cand.stop_id)
+            elif down_overlap >= 5 and down_overlap > down_vs_up:
+                result.append(cand.stop_id)
+        return result
+
+    def get_reachable_stops(
+        self, origin_stop_id: str, query: str = "", limit: int = 40
+    ) -> list[tuple[StopInfo, int, float]]:
+        """Return downstream stops on the journey's side of the road as (StopInfo, route_count, min_dist_m)."""
+        origin_ids = self.get_same_direction_origin_ids(origin_stop_id)
+        if not origin_ids:
+            return []
+        origin_id_set = set(origin_ids)
+        stop_routes: dict[str, set[str]] = defaultdict(set)
+        min_dist_by_stop: dict[str, float] = {}
+
+        for oid in origin_ids:
+            for route_id, shape_id, o_idx in self.stop_to_variants.get(oid, []):
+                pat = self.pattern_by_route_shape.get((route_id, shape_id))
+                if pat is None:
+                    continue
+                origin_dist_m = pat.stop_dists_m[o_idx]
+                for i in range(o_idx + 1, len(pat.stop_ids)):
+                    sid = pat.stop_ids[i]
+                    if sid in origin_id_set:
+                        continue
+                    dist_m = max(0.0, pat.stop_dists_m[i] - origin_dist_m)
+                    if dist_m < 30.0:
+                        continue
+                    stop_routes[sid].add(route_id)
+                    if sid not in min_dist_by_stop or dist_m < min_dist_by_stop[sid]:
+                        min_dist_by_stop[sid] = dist_m
+
+        q = query.strip().lower()
+        tokens = [t for t in q.split() if t] if q else []
+
+        if not q:
+            items = [
+                (self.stops[sid], len(rids), min_dist_by_stop[sid])
+                for sid, rids in stop_routes.items()
+                if sid in self.stops
+            ]
+            items.sort(key=lambda item: (item[2], -item[1], item[0].name))
+            return items[:limit]
+
+        exact: list[tuple[StopInfo, int, float]] = []
+        prefix: list[tuple[StopInfo, int, float]] = []
+        contains: list[tuple[StopInfo, int, float]] = []
+        for sid, rids in stop_routes.items():
+            stop = self.stops.get(sid)
+            if stop is None:
+                continue
+            name_l = stop.name.lower()
+            entry = (stop, len(rids), min_dist_by_stop[sid])
+            if name_l == q:
+                exact.append(entry)
+            elif name_l.startswith(q):
+                prefix.append(entry)
+            elif all(tok in name_l for tok in tokens):
+                contains.append(entry)
+
+        key_fn = lambda item: (-item[1], item[2], item[0].name)
+        exact.sort(key=key_fn)
+        prefix.sort(key=key_fn)
+        contains.sort(key=key_fn)
+        return (exact + prefix + contains)[:limit]
 
 
 def _clean_route_number(gtfs_name: str) -> str:
@@ -260,6 +405,7 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
         route_shape_counts: dict[str, Counter[str]] = defaultdict(Counter)
         rep_trip_for_route_shape: dict[tuple[str, str], str] = {}
         route_headsigns: dict[str, Counter[str]] = defaultdict(Counter)
+        all_trip_shapes: dict[str, tuple[str, str]] = {}
 
         with z.open("trips.txt") as f:
             for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8")):
@@ -268,6 +414,8 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
                 tid = row["trip_id"].strip()
                 hs = row.get("trip_headsign", "").strip()
                 route_shape_counts[rid][shid] += 1
+                if shid:
+                    all_trip_shapes[tid] = (rid, shid)
                 if (rid, shid) not in rep_trip_for_route_shape:
                     rep_trip_for_route_shape[(rid, shid)] = tid
                 if hs:
@@ -302,13 +450,16 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
                     headsign=top_hs,
                 )
 
-    # 6. Pick canonical pattern per route_id (longest stop sequence, tie-broken by trip count)
+    # 6. Build all (route_id, shape_id) variants; pick canonical pattern per route_id (longest, then trip count)
     patterns: dict[str, RoutePattern] = {}
+    route_variants: dict[str, list[RoutePattern]] = {}
+    pattern_by_route_shape: dict[tuple[str, str], RoutePattern] = {}
     stop_to_routes: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    stop_to_variants: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
     stop_downstream_counter: dict[str, Counter[str]] = defaultdict(Counter)
 
     for rid, shape_counter in route_shape_counts.items():
-        best_choice: tuple[int, int, str, list[str]] | None = None
+        choices: list[tuple[int, int, str, list[str]]] = []
         for shid, trip_cnt in shape_counter.items():
             seq = rep_stop_seqs.get((rid, shid))
             if not seq:
@@ -317,34 +468,43 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
             stop_ids = [sid for _, sid in seq if sid in raw_stops]
             if len(stop_ids) < 2:
                 continue
-            score = (len(stop_ids), trip_cnt)
-            if best_choice is None or score > (best_choice[0], best_choice[1]):
-                best_choice = (len(stop_ids), trip_cnt, shid, stop_ids)
+            choices.append((len(stop_ids), trip_cnt, shid, stop_ids))
 
-        if best_choice is None:
+        if not choices:
             continue
 
-        _, _, best_shid, stop_ids = best_choice
-        shape = shapes.get(best_shid)
-        stop_dists = _project_stops_monotonically(stop_ids, raw_stops, shape)
-        stop_index: dict[str, int] = {}
-        for idx, sid in enumerate(stop_ids):
-            if sid not in stop_index:
-                stop_index[sid] = idx
-            stop_to_routes[sid].append((rid, idx))
+        choices.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        variants_for_route: list[RoutePattern] = []
 
-        patterns[rid] = RoutePattern(
-            route_id=rid,
-            shape_id=best_shid,
-            stop_ids=tuple(stop_ids),
-            stop_dists_m=stop_dists,
-            stop_index=stop_index,
-        )
+        for var_idx, (_, _, shid, stop_ids) in enumerate(choices):
+            shape = shapes.get(shid)
+            stop_dists = _project_stops_monotonically(stop_ids, raw_stops, shape)
+            stop_index: dict[str, int] = {}
+            for idx, sid in enumerate(stop_ids):
+                if sid not in stop_index:
+                    stop_index[sid] = idx
+            pat = RoutePattern(
+                route_id=rid,
+                shape_id=shid,
+                stop_ids=tuple(stop_ids),
+                stop_dists_m=stop_dists,
+                stop_index=stop_index,
+            )
+            variants_for_route.append(pat)
+            pattern_by_route_shape[(rid, shid)] = pat
+            for sid, first_idx in stop_index.items():
+                stop_to_variants[sid].append((rid, shid, first_idx))
+                if var_idx == 0:
+                    stop_to_routes[sid].append((rid, first_idx))
 
-        # Accumulate "Towards ..." labels from next stops/terminal
-        terminal_name = raw_stops[stop_ids[-1]].name if stop_ids[-1] in raw_stops else ""
-        for idx, sid in enumerate(stop_ids[:-1]):
-            next_name = raw_stops[stop_ids[min(idx + 2, len(stop_ids) - 1)]].name
+        route_variants[rid] = variants_for_route
+        patterns[rid] = variants_for_route[0]
+
+        # Accumulate "Towards ..." labels from canonical pattern's next stops/terminal
+        canon_stop_ids = variants_for_route[0].stop_ids
+        terminal_name = raw_stops[canon_stop_ids[-1]].name if canon_stop_ids[-1] in raw_stops else ""
+        for idx, sid in enumerate(canon_stop_ids[:-1]):
+            next_name = raw_stops[canon_stop_ids[min(idx + 2, len(canon_stop_ids) - 1)]].name
             label_target = terminal_name or next_name
             if label_target and label_target != raw_stops[sid].name:
                 stop_downstream_counter[sid][label_target] += 1
@@ -365,8 +525,14 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
 
     used_shapes = {
         pat.shape_id: shapes[pat.shape_id]
-        for pat in patterns.values()
+        for variants in route_variants.values()
+        for pat in variants
         if pat.shape_id in shapes
+    }
+    trip_to_shape = {
+        tid: shid
+        for tid, (rid, shid) in all_trip_shapes.items()
+        if rid in patterns and shid != patterns[rid].shape_id and (rid, shid) in pattern_by_route_shape
     }
 
     return GtfsIndex(
@@ -375,10 +541,14 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
         shapes=used_shapes,
         patterns=patterns,
         stop_to_routes=dict(stop_to_routes),
+        route_variants=route_variants,
+        pattern_by_route_shape=pattern_by_route_shape,
+        stop_to_variants=dict(stop_to_variants),
+        trip_to_shape=trip_to_shape,
     )
 
 
-_CACHE_FORMAT_VERSION = 2
+_CACHE_FORMAT_VERSION = 3
 
 
 def load_or_build_gtfs_index(zip_path: Path, cache_path: Path) -> GtfsIndex:
