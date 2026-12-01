@@ -1,5 +1,7 @@
 """Fast geospatial helpers optimized for Delhi coordinates."""
 
+from array import array
+from dataclasses import dataclass
 import math
 from typing import Sequence
 
@@ -27,6 +29,106 @@ def approx_dist_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return math.hypot(dx, dy)
 
 
+@dataclass(frozen=True)
+class PreparedPolyline:
+    """Pre-scaled planar meter polyline with bounding box for fast repeated snapping."""
+
+    xs: array
+    ys: array
+    cum_dist_m: Sequence[float]
+    min_x: float
+    max_x: float
+    min_y: float
+    max_y: float
+
+
+def prepare_polyline(
+    lats: Sequence[float],
+    lons: Sequence[float],
+    cum_dist_m: Sequence[float],
+) -> PreparedPolyline:
+    """Pre-scale WGS84 polyline coordinates to local Delhi planar meters."""
+    xs = array("d", (lon * METERS_PER_DEG_LON_DELHI for lon in lons))
+    ys = array("d", (lat * METERS_PER_DEG_LAT for lat in lats))
+    if not xs:
+        return PreparedPolyline(xs, ys, cum_dist_m, 0.0, -1.0, 0.0, -1.0)
+    return PreparedPolyline(
+        xs=xs,
+        ys=ys,
+        cum_dist_m=cum_dist_m,
+        min_x=min(xs),
+        max_x=max(xs),
+        min_y=min(ys),
+        max_y=max(ys),
+    )
+
+
+def _project_planar(
+    px: float,
+    py: float,
+    xs: Sequence[float],
+    ys: Sequence[float],
+    cum_dist_m: Sequence[float],
+) -> tuple[float, float]:
+    """Project planar point (px, py) onto planar polyline (xs, ys) and return (along_m, perp_m)."""
+    n = len(xs)
+    if n == 0:
+        return 0.0, float("inf")
+    if n == 1:
+        return cum_dist_m[0], math.hypot(px - xs[0], py - ys[0])
+
+    best_dist_sq = float("inf")
+    best_along_m = 0.0
+
+    for i in range(n - 1):
+        ax = xs[i]
+        ay = ys[i]
+        abx = xs[i + 1] - ax
+        aby = ys[i + 1] - ay
+        ab_len_sq = abx * abx + aby * aby
+        if ab_len_sq <= 1e-6:
+            t = 0.0
+            cx, cy = ax, ay
+        else:
+            t = ((px - ax) * abx + (py - ay) * aby) / ab_len_sq
+            if t < 0.0:
+                t = 0.0
+            elif t > 1.0:
+                t = 1.0
+            cx = ax + t * abx
+            cy = ay + t * aby
+
+        dx = px - cx
+        dy = py - cy
+        d_sq = dx * dx + dy * dy
+        if d_sq < best_dist_sq:
+            best_dist_sq = d_sq
+            best_along_m = cum_dist_m[i] + t * (cum_dist_m[i + 1] - cum_dist_m[i])
+
+    return best_along_m, math.sqrt(best_dist_sq)
+
+
+def project_point_to_prepared(
+    lat: float,
+    lon: float,
+    prepared: PreparedPolyline,
+    max_perp_m: float = float("inf"),
+) -> tuple[float, float]:
+    """Project (lat, lon) onto a pre-scaled PreparedPolyline with O(1) bbox rejection."""
+    if not prepared.xs:
+        return 0.0, float("inf")
+    px = lon * METERS_PER_DEG_LON_DELHI
+    py = lat * METERS_PER_DEG_LAT
+    if (
+        px < prepared.min_x - max_perp_m
+        or px > prepared.max_x + max_perp_m
+        or py < prepared.min_y - max_perp_m
+        or py > prepared.max_y + max_perp_m
+    ):
+        return 0.0, float("inf")
+    return _project_planar(px, py, prepared.xs, prepared.ys, prepared.cum_dist_m)
+
+
 def project_point_to_polyline(
     lat: float,
     lon: float,
@@ -46,37 +148,6 @@ def project_point_to_polyline(
 
     px = lon * METERS_PER_DEG_LON_DELHI
     py = lat * METERS_PER_DEG_LAT
-
-    best_dist_sq = float("inf")
-    best_along_m = 0.0
-
-    for i in range(n - 1):
-        ax = lons[i] * METERS_PER_DEG_LON_DELHI
-        ay = lats[i] * METERS_PER_DEG_LAT
-        bx = lons[i + 1] * METERS_PER_DEG_LON_DELHI
-        by = lats[i + 1] * METERS_PER_DEG_LAT
-
-        abx = bx - ax
-        aby = by - ay
-        ab_len_sq = abx * abx + aby * aby
-        if ab_len_sq <= 1e-6:
-            t = 0.0
-            cx, cy = ax, ay
-        else:
-            t = ((px - ax) * abx + (py - ay) * aby) / ab_len_sq
-            if t < 0.0:
-                t = 0.0
-            elif t > 1.0:
-                t = 1.0
-            cx = ax + t * abx
-            cy = ay + t * aby
-
-        dx = px - cx
-        dy = py - cy
-        d_sq = dx * dx + dy * dy
-        if d_sq < best_dist_sq:
-            best_dist_sq = d_sq
-            seg_len_m = cum_dist_m[i + 1] - cum_dist_m[i]
-            best_along_m = cum_dist_m[i] + t * seg_len_m
-
-    return best_along_m, math.sqrt(best_dist_sq)
+    xs = [lon_v * METERS_PER_DEG_LON_DELHI for lon_v in lons]
+    ys = [lat_v * METERS_PER_DEG_LAT for lat_v in lats]
+    return _project_planar(px, py, xs, ys, cum_dist_m)

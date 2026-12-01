@@ -145,6 +145,18 @@ def test_fastapi_endpoints() -> None:
         r_health = client.get("/health")
         assert r_health.status_code == 200
 
+        r_health_head = client.head("/health")
+        assert r_health_head.status_code == 200
+        assert r_health_head.content == b""
+
+        r_ping_get = client.get("/ping")
+        assert r_ping_get.status_code == 200
+        assert r_ping_get.json() == {"status": "ok"}
+
+        r_ping_head = client.head("/ping")
+        assert r_ping_head.status_code == 200
+        assert r_ping_head.content == b""
+
         r_corr = client.get(
             "/api/corridors",
             params={"lat": 28.56725, "lon": 77.20773, "dest_q": "Kashmere Gate", "max_km": 5.0},
@@ -233,3 +245,59 @@ def test_multi_shape_variant_snapping(gtfs_index: GtfsIndex) -> None:
     tracker = RealtimeTracker(gtfs_index, settings)
     tracker.ingest_pb_bytes(feed.SerializeToString())
     assert len(tracker.vehicles_by_route.get(rid, [])) == 1
+
+
+def test_prepared_polyline_and_async_ingest_consistency(gtfs_index: GtfsIndex) -> None:
+    import asyncio
+    from backend.geo import prepare_polyline, project_point_to_polyline, project_point_to_prepared
+
+    multi = [(rid, vars_list) for rid, vars_list in gtfs_index.route_variants.items() if len(vars_list) > 1]
+    rid, variants = multi[0]
+    shape = gtfs_index.shapes[variants[0].shape_id]
+    mid_idx = len(shape.lats) // 2
+    lat, lon = shape.lats[mid_idx], shape.lons[mid_idx]
+
+    prep = prepare_polyline(shape.lats, shape.lons, shape.cum_dist_m)
+    d1, p1 = project_point_to_polyline(lat, lon, shape.lats, shape.lons, shape.cum_dist_m)
+    d2, p2 = project_point_to_prepared(lat, lon, prep, max_perp_m=1000.0)
+    assert d1 == pytest.approx(d2, abs=1e-6)
+    assert p1 == pytest.approx(p2, abs=1e-6)
+
+    # Point far outside Delhi bbox should be rejected immediately with inf
+    _, p_far = project_point_to_prepared(0.0, 0.0, prep, max_perp_m=1000.0)
+    assert p_far == float("inf")
+
+    # Verify async chunked ingestion produces identical results and yields cleanly
+    now = 1_795_936_200
+    feed = gtfs_realtime_pb2.FeedMessage()
+    feed.header.gtfs_realtime_version = "2.0"
+    feed.header.timestamp = now
+    for idx in range(15):
+        ent = feed.entity.add()
+        ent.id = f"BUS_{idx}"
+        ent.vehicle.trip.route_id = rid
+        ent.vehicle.vehicle.id = f"DL1PD{idx:04d}"
+        ent.vehicle.position.latitude = lat
+        ent.vehicle.position.longitude = lon
+        ent.vehicle.timestamp = now - 5
+
+    raw = feed.SerializeToString()
+    settings = Settings(
+        otd_api_key="",
+        gtfs_zip_path=BASE_DIR / "data" / "delhi_buses_gtfs.zip",
+        gtfs_cache_path=BASE_DIR / "data" / "gtfs_index.pkl",
+        local_pb_path=None,
+        poll_interval_sec=15,
+        max_stale_sec=360,
+        max_off_route_m=1000.0,
+        default_speed_mps=5.0,
+    )
+    sync_tracker = RealtimeTracker(gtfs_index, settings)
+    sync_tracker.ingest_pb_bytes(raw)
+
+    async_tracker = RealtimeTracker(gtfs_index, settings)
+    asyncio.run(async_tracker.ingest_pb_bytes_async(raw, chunk_size=5))
+
+    assert sync_tracker.total_active_matched == 15
+    assert async_tracker.total_active_matched == 15
+    assert async_tracker.vehicles_by_route == sync_tracker.vehicles_by_route

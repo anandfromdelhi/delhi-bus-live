@@ -11,7 +11,7 @@ from google.transit import gtfs_realtime_pb2
 import httpx
 
 from backend.config import Settings
-from backend.geo import project_point_to_polyline
+from backend.geo import PreparedPolyline, prepare_polyline, project_point_to_prepared
 from backend.gtfs_index import GtfsIndex
 
 logger = logging.getLogger(__name__)
@@ -64,8 +64,21 @@ class RealtimeTracker:
         self.source_mode: str = "uninitialized"
         self._history: dict[str, _VehicleHistory] = {}
         self._last_good: dict[str, tuple[LiveVehicle, float]] = {}
+        self._prepared_shapes: dict[str, PreparedPolyline] = {}
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+
+    def _get_prepared_shape(self, shape_id: str) -> PreparedPolyline | None:
+        """Lazily build and cache pre-scaled planar coordinates for a GTFS shape."""
+        prep = self._prepared_shapes.get(shape_id)
+        if prep is not None:
+            return prep
+        shape = self.index.shapes.get(shape_id)
+        if shape is None:
+            return None
+        prep = prepare_polyline(shape.lats, shape.lons, shape.cum_dist_m)
+        self._prepared_shapes[shape_id] = prep
+        return prep
 
     async def start(self) -> None:
         """Start the background polling loop immediately without blocking port binding."""
@@ -127,119 +140,136 @@ class RealtimeTracker:
             self.last_error = "Set OTD_API_KEY (or LOCAL_PB_PATH) in .env to enable live tracking."
 
         if raw_bytes:
-            self.ingest_pb_bytes(raw_bytes)
+            await self.ingest_pb_bytes_async(raw_bytes)
             self.last_poll_wall_ts = time.time()
 
-    def ingest_pb_bytes(self, raw_bytes: bytes) -> None:
-        """Parse a GTFS-RT FeedMessage payload and update vehicles_by_route."""
+    @staticmethod
+    def _parse_feed(raw_bytes: bytes) -> tuple[gtfs_realtime_pb2.FeedMessage, int]:
         # Strip accidental HTTP headers if someone captured a snapshot with `curl -i`
         if raw_bytes.startswith(b"HTTP/") and b"\r\n\r\n" in raw_bytes[:2048]:
             raw_bytes = raw_bytes.split(b"\r\n\r\n", 1)[1]
 
         feed = gtfs_realtime_pb2.FeedMessage()
         feed.ParseFromString(raw_bytes)
-
         feed_ts = int(feed.header.timestamp) if feed.header.timestamp else int(time.time())
-        self.feed_timestamp = feed_ts
-        self.total_raw_entities = len(feed.entity)
+        return feed, feed_ts
 
-        by_route: dict[str, list[LiveVehicle]] = defaultdict(list)
-        matched_count = 0
-        now_wall = time.time()
-        seen_ids: set[str] = set()
-        unmatched: dict[str, int] = defaultdict(int)
-        unknown_rids: set[str] = set()
+    def _process_entity(
+        self,
+        entity: gtfs_realtime_pb2.FeedEntity,
+        feed_ts: int,
+        now_wall: float,
+        by_route: dict[str, list[LiveVehicle]],
+        seen_ids: set[str],
+        unmatched: dict[str, int],
+        unknown_rids: set[str],
+    ) -> int:
+        """Snap a single GTFS-RT entity onto its route shape; returns 1 if matched else 0."""
+        if not entity.HasField("vehicle"):
+            unmatched["no_vehicle"] += 1
+            return 0
+        vp = entity.vehicle
+        route_id = vp.trip.route_id.strip()
+        if not route_id or not vp.HasField("position"):
+            unmatched["missing_route_or_pos"] += 1
+            return 0
 
-        for entity in feed.entity:
-            if not entity.HasField("vehicle"):
-                unmatched["no_vehicle"] += 1
-                continue
-            vp = entity.vehicle
-            route_id = vp.trip.route_id.strip()
-            if not route_id or not vp.HasField("position"):
-                unmatched["missing_route_or_pos"] += 1
-                continue
+        variants = self.index.route_variants.get(route_id)
+        if not variants:
+            canon = self.index.patterns.get(route_id)
+            variants = [canon] if canon is not None else []
+        if not variants:
+            unmatched["unknown_route_id"] += 1
+            unknown_rids.add(route_id)
+            return 0
 
-            variants = self.index.route_variants.get(route_id)
-            if not variants:
-                canon = self.index.patterns.get(route_id)
-                variants = [canon] if canon is not None else []
-            if not variants:
-                unmatched["unknown_route_id"] += 1
-                unknown_rids.add(route_id)
-                continue
+        ts = int(vp.timestamp) if vp.timestamp else feed_ts
+        age_sec = max(0, feed_ts - ts)
+        if age_sec > self.settings.max_stale_sec:
+            unmatched["stale"] += 1
+            return 0
 
-            ts = int(vp.timestamp) if vp.timestamp else feed_ts
-            age_sec = max(0, feed_ts - ts)
-            if age_sec > self.settings.max_stale_sec:
-                unmatched["stale"] += 1
-                continue
+        lat = float(vp.position.latitude)
+        lon = float(vp.position.longitude)
+        trip_id = vp.trip.trip_id.strip()
+        preferred_shid = self.index.trip_to_shape.get(trip_id)
 
-            lat = float(vp.position.latitude)
-            lon = float(vp.position.longitude)
-            trip_id = vp.trip.trip_id.strip()
-            preferred_shid = self.index.trip_to_shape.get(trip_id)
+        best_shape_id = ""
+        best_dist_along_m = 0.0
+        best_perp_dist_m = float("inf")
+        saw_shape = False
+        max_off_route_m = self.settings.max_off_route_m
 
-            best_shape_id = ""
-            best_dist_along_m = 0.0
-            best_perp_dist_m = float("inf")
-
-            if preferred_shid:
-                pref_shape = self.index.shapes.get(preferred_shid)
-                if pref_shape is not None:
-                    d_along, p_dist = project_point_to_polyline(
-                        lat, lon, pref_shape.lats, pref_shape.lons, pref_shape.cum_dist_m
-                    )
+        if preferred_shid:
+            pref_prep = self._get_prepared_shape(preferred_shid)
+            if pref_prep is not None:
+                saw_shape = True
+                d_along, p_dist = project_point_to_prepared(
+                    lat, lon, pref_prep, max_perp_m=max_off_route_m
+                )
+                if p_dist <= max_off_route_m:
                     best_shape_id = preferred_shid
                     best_dist_along_m = d_along
                     best_perp_dist_m = p_dist
 
-            if best_perp_dist_m > self.settings.max_off_route_m:
-                for pat in variants:
-                    if pat.shape_id == preferred_shid:
-                        continue
-                    shape = self.index.shapes.get(pat.shape_id)
-                    if shape is None:
-                        continue
-                    d_along, p_dist = project_point_to_polyline(
-                        lat, lon, shape.lats, shape.lons, shape.cum_dist_m
-                    )
-                    if p_dist < best_perp_dist_m:
-                        best_shape_id = pat.shape_id
-                        best_dist_along_m = d_along
-                        best_perp_dist_m = p_dist
+        if best_perp_dist_m > max_off_route_m:
+            for pat in variants:
+                if pat.shape_id == preferred_shid:
+                    continue
+                prep = self._get_prepared_shape(pat.shape_id)
+                if prep is None:
+                    continue
+                saw_shape = True
+                d_along, p_dist = project_point_to_prepared(
+                    lat, lon, prep, max_perp_m=max_off_route_m
+                )
+                if p_dist < best_perp_dist_m:
+                    best_shape_id = pat.shape_id
+                    best_dist_along_m = d_along
+                    best_perp_dist_m = p_dist
 
-            if not best_shape_id:
-                unmatched["missing_shape"] += 1
-                continue
-            if best_perp_dist_m > self.settings.max_off_route_m:
-                unmatched["off_route"] += 1
-                continue
+        if not saw_shape:
+            unmatched["missing_shape"] += 1
+            return 0
+        if not best_shape_id or best_perp_dist_m > max_off_route_m:
+            unmatched["off_route"] += 1
+            return 0
 
-            vehicle_id = (vp.vehicle.id or vp.vehicle.label or entity.id).strip()
-            speed_mps = self._estimate_speed(
-                vehicle_id, best_dist_along_m, ts, float(vp.position.speed)
-            )
+        vehicle_id = (vp.vehicle.id or vp.vehicle.label or entity.id).strip()
+        speed_mps = self._estimate_speed(
+            vehicle_id, best_dist_along_m, ts, float(vp.position.speed)
+        )
 
-            lv = LiveVehicle(
-                vehicle_id=vehicle_id,
-                route_id=route_id,
-                trip_id=trip_id,
-                lat=lat,
-                lon=lon,
-                timestamp=ts,
-                age_sec=age_sec,
-                dist_along_m=best_dist_along_m,
-                perp_dist_m=best_perp_dist_m,
-                speed_mps=speed_mps,
-                is_electric=("EV" in vehicle_id.upper()),
-                shape_id=best_shape_id,
-            )
-            by_route[route_id].append(lv)
-            self._last_good[vehicle_id] = (lv, now_wall)
-            seen_ids.add(vehicle_id)
-            matched_count += 1
+        lv = LiveVehicle(
+            vehicle_id=vehicle_id,
+            route_id=route_id,
+            trip_id=trip_id,
+            lat=lat,
+            lon=lon,
+            timestamp=ts,
+            age_sec=age_sec,
+            dist_along_m=best_dist_along_m,
+            perp_dist_m=best_perp_dist_m,
+            speed_mps=speed_mps,
+            is_electric=("EV" in vehicle_id.upper()),
+            shape_id=best_shape_id,
+        )
+        by_route[route_id].append(lv)
+        self._last_good[vehicle_id] = (lv, now_wall)
+        seen_ids.add(vehicle_id)
+        return 1
 
+    def _finalize_ingest(
+        self,
+        feed_ts: int,
+        raw_entities_count: int,
+        now_wall: float,
+        matched_count: int,
+        by_route: dict[str, list[LiveVehicle]],
+        seen_ids: set[str],
+        unmatched: dict[str, int],
+        unknown_rids: set[str],
+    ) -> None:
         # Keep recently seen buses during brief GPS spikes / missing snapshots
         for vid in list(self._last_good.keys()):
             if vid in seen_ids:
@@ -266,11 +296,54 @@ class RealtimeTracker:
             else:
                 self._last_good.pop(vid, None)
 
+        self.feed_timestamp = feed_ts
+        self.total_raw_entities = raw_entities_count
         self.vehicles_by_route = dict(by_route)
         self.total_active_matched = matched_count
         self.unmatched_counts = dict(unmatched)
         self.unknown_route_ids_count = len(unknown_rids)
         self.unknown_route_ids_sample = sorted(unknown_rids)[:15]
+
+    def ingest_pb_bytes(self, raw_bytes: bytes) -> None:
+        """Parse a GTFS-RT FeedMessage payload and update vehicles_by_route synchronously."""
+        feed, feed_ts = self._parse_feed(raw_bytes)
+        by_route: dict[str, list[LiveVehicle]] = defaultdict(list)
+        matched_count = 0
+        now_wall = time.time()
+        seen_ids: set[str] = set()
+        unmatched: dict[str, int] = defaultdict(int)
+        unknown_rids: set[str] = set()
+
+        for entity in feed.entity:
+            matched_count += self._process_entity(
+                entity, feed_ts, now_wall, by_route, seen_ids, unmatched, unknown_rids
+            )
+
+        self._finalize_ingest(
+            feed_ts, len(feed.entity), now_wall, matched_count, by_route, seen_ids, unmatched, unknown_rids
+        )
+
+    async def ingest_pb_bytes_async(self, raw_bytes: bytes, chunk_size: int = 30) -> None:
+        """Parse GTFS-RT payload while yielding periodically so HTTP health checks never stall."""
+        feed, feed_ts = self._parse_feed(raw_bytes)
+        await asyncio.sleep(0)
+        by_route: dict[str, list[LiveVehicle]] = defaultdict(list)
+        matched_count = 0
+        now_wall = time.time()
+        seen_ids: set[str] = set()
+        unmatched: dict[str, int] = defaultdict(int)
+        unknown_rids: set[str] = set()
+
+        for idx, entity in enumerate(feed.entity, start=1):
+            matched_count += self._process_entity(
+                entity, feed_ts, now_wall, by_route, seen_ids, unmatched, unknown_rids
+            )
+            if idx % chunk_size == 0:
+                await asyncio.sleep(0)
+
+        self._finalize_ingest(
+            feed_ts, len(feed.entity), now_wall, matched_count, by_route, seen_ids, unmatched, unknown_rids
+        )
 
     def _estimate_speed(
         self, vehicle_id: str, dist_along_m: float, ts: int, reported_speed: float

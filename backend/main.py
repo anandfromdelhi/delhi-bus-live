@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 import logging
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.config import load_settings
@@ -13,6 +13,9 @@ from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
 from backend.realtime import RealtimeTracker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# Prevent httpx from logging the OTD_API_KEY query parameter on every poll
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
@@ -52,7 +55,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "HEAD"],
     allow_headers=["*"],
 )
 
@@ -64,6 +67,18 @@ def root() -> dict:
         "status": "ok",
         "health": "/health",
     }
+
+
+@app.api_route("/ping", methods=["GET", "HEAD"])
+def ping() -> dict[str, str]:
+    """Minimal keep-alive endpoint for external cron monitors."""
+    return {"status": "ok"}
+
+
+@app.head("/health")
+def health_head() -> Response:
+    """Zero-body health check for external cron monitors."""
+    return Response(status_code=200)
 
 
 @app.get("/health")

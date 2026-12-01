@@ -18,7 +18,7 @@ services:
       - key: GTFS_CACHE_PATH
         value: data/gtfs_index.pkl
       - key: POLL_INTERVAL_SEC
-        value: "10"
+        value: "15"
       - key: MAX_STALE_SEC
         value: "360"
       - key: MAX_OFF_ROUTE_M
