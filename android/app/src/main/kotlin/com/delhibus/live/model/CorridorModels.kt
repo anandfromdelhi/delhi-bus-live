@@ -171,6 +171,94 @@ data class BusDetailsResponse(
     val stops: List<RouteStopDetailDto> = emptyList(),
 )
 
+@Immutable
+@Serializable
+data class JourneyStopDto(
+    @SerialName("stop_id") val stopId: String,
+    val name: String,
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    val sequence: Int = 0,
+    @SerialName("distance_from_origin_m") val distanceFromOriginM: Double = 0.0,
+)
+
+@Immutable
+@Serializable
+data class JourneyPolylinePointDto(
+    val lat: Double,
+    val lon: Double,
+    @SerialName("dist_m") val distM: Double,
+)
+
+@Immutable
+@Serializable
+data class JourneyRouteOptionDto(
+    @SerialName("route_id") val routeId: String,
+    @SerialName("route_number") val routeNumber: String,
+    val headsign: String = "",
+    @SerialName("total_distance_m") val totalDistanceM: Double = 0.0,
+    val stops: List<JourneyStopDto> = emptyList(),
+    val polyline: List<JourneyPolylinePointDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class JourneyRouteResponse(
+    val error: String? = null,
+    @SerialName("origin_stop_id") val originStopId: String = "",
+    @SerialName("destination_query") val destinationQuery: String = "",
+    val routes: List<JourneyRouteOptionDto> = emptyList(),
+)
+
+enum class JourneyPositionSource {
+    GPS,
+    CELL_TOWER,
+    DEAD_RECKONING,
+    UNAVAILABLE,
+}
+
+@Immutable
+data class JourneySummaryData(
+    val routeNumber: String,
+    val originName: String,
+    val destinationName: String,
+    val durationSec: Long,
+    val distanceTraveledM: Double,
+    val stopsCompleted: Int,
+    val totalStops: Int,
+    val arrivedAtDestination: Boolean,
+    val towersMappedThisTrip: Int,
+    val totalStoredTowers: Int,
+    val cellStoreSizeBytes: Long,
+)
+
+@Serializable
+data class CellTowerSyncDto(
+    val key: String,
+    @SerialName("mean_lat") val meanLat: Double,
+    @SerialName("mean_lon") val meanLon: Double,
+    @SerialName("spread_radius_m") val spreadRadiusM: Double = 250.0,
+    @SerialName("sample_count") val sampleCount: Int = 1,
+    @SerialName("last_seen_ms") val lastSeenMs: Long = 0L,
+    @SerialName("stop_ids") val stopIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class CellTowerUploadRequest(
+    val records: List<CellTowerSyncDto> = emptyList(),
+)
+
+@Serializable
+data class CellTowerUploadResponse(
+    val accepted: Int = 0,
+    val rejected: Int = 0,
+)
+
+@Serializable
+data class CellTowerByStopsResponse(
+    val records: List<CellTowerSyncDto> = emptyList(),
+)
+
 object SampleCorridorData {
     val previewResponse = CorridorsResponse(
         origin = StopDto(

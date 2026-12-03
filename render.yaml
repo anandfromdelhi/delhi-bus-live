@@ -13,6 +13,8 @@ services:
         value: 3.12.3
       - key: OTD_API_KEY
         sync: false
+      - key: DATABASE_URL
+        sync: false
       - key: GTFS_ZIP_PATH
         value: data/delhi_buses_gtfs.zip
       - key: GTFS_CACHE_PATH

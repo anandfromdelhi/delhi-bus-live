@@ -692,3 +692,179 @@ def build_bus_details_response(
         "vehicle": vehicle_payload,
         "stops": stops_out,
     }
+
+
+def _interpolate_shape_point(
+    lats: object,
+    lons: object,
+    cum_dist_m: object,
+    target_m: float,
+) -> tuple[float, float]:
+    """Interpolate (lat, lon) along a polyline at cumulative distance target_m."""
+    n = len(cum_dist_m)  # type: ignore[arg-type]
+    if n == 0:
+        return 0.0, 0.0
+    if target_m <= cum_dist_m[0]:  # type: ignore[index]
+        return float(lats[0]), float(lons[0])  # type: ignore[index]
+    if target_m >= cum_dist_m[-1]:  # type: ignore[index]
+        return float(lats[-1]), float(lons[-1])  # type: ignore[index]
+    for i in range(n - 1):
+        d0 = float(cum_dist_m[i])  # type: ignore[index]
+        d1 = float(cum_dist_m[i + 1])  # type: ignore[index]
+        if d0 <= target_m <= d1:
+            span = d1 - d0
+            t = ((target_m - d0) / span) if span > 1e-6 else 0.0
+            lat = float(lats[i]) + t * (float(lats[i + 1]) - float(lats[i]))  # type: ignore[index]
+            lon = float(lons[i]) + t * (float(lons[i + 1]) - float(lons[i]))  # type: ignore[index]
+            return lat, lon
+    return float(lats[-1]), float(lons[-1])  # type: ignore[index]
+
+
+def _clip_route_polyline(
+    index: GtfsIndex,
+    shape_id: str,
+    start_m: float,
+    end_m: float,
+    fallback_stops: list[dict],
+    min_spacing_m: float = 20.0,
+) -> list[dict]:
+    """Return clipped polyline points from start_m..end_m shifted to 0..total_m."""
+    shape = index.shapes.get(shape_id)
+    if shape is None or len(shape.lats) < 2 or end_m <= start_m:
+        return [
+            {
+                "lat": round(s["lat"], 6),
+                "lon": round(s["lon"], 6),
+                "dist_m": round(s["distance_from_origin_m"], 1),
+            }
+            for s in fallback_stops
+        ]
+
+    start_lat, start_lon = _interpolate_shape_point(shape.lats, shape.lons, shape.cum_dist_m, start_m)
+    points: list[dict] = [{"lat": round(start_lat, 6), "lon": round(start_lon, 6), "dist_m": 0.0}]
+    last_kept_m = start_m
+
+    for lat, lon, cd in zip(shape.lats, shape.lons, shape.cum_dist_m):
+        if cd <= start_m or cd >= end_m:
+            continue
+        if (cd - last_kept_m) < min_spacing_m:
+            continue
+        points.append(
+            {
+                "lat": round(float(lat), 6),
+                "lon": round(float(lon), 6),
+                "dist_m": round(float(cd - start_m), 1),
+            }
+        )
+        last_kept_m = float(cd)
+
+    end_lat, end_lon = _interpolate_shape_point(shape.lats, shape.lons, shape.cum_dist_m, end_m)
+    points.append(
+        {
+            "lat": round(end_lat, 6),
+            "lon": round(end_lon, 6),
+            "dist_m": round(float(end_m - start_m), 1),
+        }
+    )
+    return points
+
+
+def build_journey_route_response(
+    index: GtfsIndex,
+    origin_stop_id: str,
+    dest_query: str = "",
+    dest_stop_id: str | None = None,
+    route_ids: list[str] | None = None,
+) -> dict:
+    """Return ordered downstream stops (with lat/lon) and clipped polyline for live journey tracking."""
+    if origin_stop_id not in index.stops:
+        return {"error": f"Unknown origin_stop_id '{origin_stop_id}'.", "routes": []}
+
+    dest_stop_ids: set[str] = set()
+    if dest_stop_id and dest_stop_id in index.stops:
+        dest_stop_ids.add(dest_stop_id)
+    if dest_query.strip():
+        dest_stop_ids |= index.resolve_destination_stop_ids(dest_query)
+    if not dest_stop_ids:
+        return {"error": "No matching destination stop found.", "routes": []}
+
+    origin_ids = index.get_same_direction_origin_ids(origin_stop_id) or [origin_stop_id]
+    matches: list[tuple[RoutePattern, int, int]] = []
+    seen_route_ids: set[str] = set()
+    for oid in origin_ids:
+        for pat, oi, di in index.find_matching_routes(oid, dest_stop_ids):
+            if pat.route_id not in seen_route_ids:
+                # Prefer exact dest_stop_id if it appears downstream of oi on this pattern
+                best_di = di
+                if dest_stop_id and dest_stop_id in pat.stop_index:
+                    exact_di = pat.stop_index[dest_stop_id]
+                    if exact_di > oi:
+                        best_di = exact_di
+                matches.append((pat, oi, best_di))
+                seen_route_ids.add(pat.route_id)
+
+    if not matches:
+        return {"error": "No direct route found between selected stops.", "routes": []}
+
+    requested_order = {rid: idx for idx, rid in enumerate(route_ids or [])}
+    if requested_order:
+        filtered = [m for m in matches if m[0].route_id in requested_order]
+        if filtered:
+            matches = filtered
+        matches.sort(key=lambda m: (requested_order.get(m[0].route_id, 9999), m[2] - m[1]))
+    else:
+        matches.sort(key=lambda m: m[2] - m[1])
+
+    routes_out: list[dict] = []
+    for pat, oi, di in matches[:6]:
+        route_info = index.routes.get(pat.route_id)
+        if route_info is None:
+            continue
+        origin_dist_m = pat.stop_dists_m[oi]
+        dest_dist_m = pat.stop_dists_m[di]
+        stops_out: list[dict] = []
+        for seq_idx, idx in enumerate(range(oi, di + 1)):
+            sid = pat.stop_ids[idx]
+            stop = index.stops.get(sid)
+            if stop is None:
+                continue
+            stops_out.append(
+                {
+                    "stop_id": sid,
+                    "name": stop.name,
+                    "lat": round(stop.lat, 6),
+                    "lon": round(stop.lon, 6),
+                    "sequence": seq_idx + 1,
+                    "distance_from_origin_m": round(max(0.0, pat.stop_dists_m[idx] - origin_dist_m), 1),
+                }
+            )
+        if len(stops_out) < 2:
+            continue
+
+        polyline = _clip_route_polyline(
+            index=index,
+            shape_id=pat.shape_id,
+            start_m=origin_dist_m,
+            end_m=dest_dist_m,
+            fallback_stops=stops_out,
+        )
+        routes_out.append(
+            {
+                "route_id": pat.route_id,
+                "route_number": route_info.display_number,
+                "headsign": route_info.headsign or route_info.desc,
+                "total_distance_m": round(max(0.0, dest_dist_m - origin_dist_m), 1),
+                "stops": stops_out,
+                "polyline": polyline,
+            }
+        )
+
+    if not routes_out:
+        return {"error": "No valid downstream stops found for journey.", "routes": []}
+
+    return {
+        "error": None,
+        "origin_stop_id": origin_stop_id,
+        "destination_query": dest_query,
+        "routes": routes_out,
+    }

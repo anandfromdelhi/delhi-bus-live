@@ -3,8 +3,10 @@ package com.delhibus.live.ui.corridor
 import android.Manifest
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -58,7 +60,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Update
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +78,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -101,13 +106,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.delhibus.live.R
+import com.delhibus.live.location.LocationHelper
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
+import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.RouteStopDetailDto
 import com.delhibus.live.model.SampleCorridorData
 import com.delhibus.live.model.StopDto
 import com.delhibus.live.model.WatchedBusAlarm
+import com.delhibus.live.ui.journey.JourneyEndScreen
+import com.delhibus.live.ui.journey.JourneyTrackScreen
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
+import com.google.android.gms.location.Priority
 import com.delhibus.live.ui.theme.AppThemeMode
 import com.delhibus.live.ui.theme.BabyBlueIce
 import com.delhibus.live.ui.theme.Celadon
@@ -132,8 +146,61 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingGpsUserTap by remember { mutableStateOf(false) }
+    var pendingJourneyRouteIds by remember { mutableStateOf<List<String>?>(null) }
+    var showBatterySaverDialog by remember { mutableStateOf(false) }
+    var batterySaverTargetRouteIds by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    fun proceedBatteryCheckOrStart(routeIds: List<String>) {
+        if (LocationHelper.isBatterySaverEnabled(context)) {
+            batterySaverTargetRouteIds = routeIds
+            showBatterySaverDialog = true
+        } else {
+            viewModel.startJourney(routeIds)
+        }
+    }
+
+    val gpsSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) {
+        val routeIds = pendingJourneyRouteIds
+        pendingJourneyRouteIds = null
+        if (routeIds != null) {
+            proceedBatteryCheckOrStart(routeIds)
+        }
+    }
+
+    fun checkGpsAndStartJourney(routeIds: List<String>) {
+        val req = LocationSettingsRequest.Builder()
+            .addLocationRequest(
+                LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2_500L).build()
+            )
+            .setAlwaysShow(true)
+            .build()
+
+        LocationServices.getSettingsClient(context)
+            .checkLocationSettings(req)
+            .addOnSuccessListener {
+                proceedBatteryCheckOrStart(routeIds)
+            }
+            .addOnFailureListener { exc ->
+                if (exc is ResolvableApiException) {
+                    pendingJourneyRouteIds = routeIds
+                    runCatching {
+                        gpsSettingsLauncher.launch(
+                            IntentSenderRequest.Builder(exc.resolution).build()
+                        )
+                    }.onFailure {
+                        pendingJourneyRouteIds = null
+                        proceedBatteryCheckOrStart(routeIds)
+                    }
+                } else {
+                    proceedBatteryCheckOrStart(routeIds)
+                }
+            }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -141,10 +208,15 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         val ok = (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
             (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
         val fromTap = pendingGpsUserTap
+        val journeyRoutes = pendingJourneyRouteIds
         pendingGpsUserTap = false
         viewModel.onLocationPermissionResult(ok)
         if (ok && fromTap) {
             viewModel.fetchViaGps(autoSelectIfEmpty = false, showResults = true)
+        }
+        if (journeyRoutes != null) {
+            pendingJourneyRouteIds = null
+            checkGpsAndStartJourney(journeyRoutes)
         }
     }
 
@@ -158,11 +230,49 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         }
     }
 
+    if (showBatterySaverDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatterySaverDialog = false },
+            title = { Text("Turn Off Battery Saver") },
+            text = {
+                Text(
+                    "Battery Saver is currently ON. It can restrict GPS and stop alerts during your journey. " +
+                        "Turn it off for accurate live tracking."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBatterySaverDialog = false
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+                        }
+                        viewModel.startJourney(batterySaverTargetRouteIds)
+                    }
+                ) {
+                    Text("Battery Saver Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBatterySaverDialog = false
+                        viewModel.startJourney(batterySaverTargetRouteIds)
+                    }
+                ) {
+                    Text("Continue Anyway")
+                }
+            },
+        )
+    }
+
     if (!state.showSettingsScreen && !state.showAboutScreen) {
         when (state.step) {
             AppStep.ORIGIN_SETUP -> Unit
             AppStep.DESTINATION_SETUP -> BackHandler { viewModel.backToOriginStep() }
             AppStep.MAIN_TRACK -> BackHandler { viewModel.backToDestinationStep() }
+            AppStep.JOURNEY_TRACK -> Unit
+            AppStep.JOURNEY_END -> Unit
         }
     }
 
@@ -191,11 +301,15 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onBackToSetup = viewModel::backToOriginStep,
         onSwitchRoad = viewModel::switchRoadSide,
         onRefreshNow = viewModel::refreshNow,
-        onOpenSettings = { viewModel.setShowSettingsScreen(true) },
+        onOpenSettings = {
+            viewModel.refreshCellStoreStats()
+            viewModel.setShowSettingsScreen(true)
+        },
         onCloseSettings = { viewModel.setShowSettingsScreen(false) },
         onOpenAbout = { viewModel.setShowAboutScreen(true) },
         onCloseAbout = { viewModel.setShowAboutScreen(false) },
         onSelectThemeMode = viewModel::updateThemeMode,
+        onClearCellStore = viewModel::clearCellTowerData,
         onBusClick = viewModel::onBusClicked,
         onDismissBusDetails = viewModel::onDismissBusDetails,
         onToggleBusAlarm = { bus ->
@@ -205,6 +319,27 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
             viewModel.toggleBusAlarm(bus)
         },
         onClearWatchedAlarm = viewModel::clearWatchedAlarm,
+        onStartJourney = { routeIds ->
+            val perms = buildList {
+                if (!LocationHelper.hasFineLocationPermission(context)) {
+                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            if (perms.isNotEmpty()) {
+                pendingJourneyRouteIds = routeIds
+                permissionLauncher.launch(perms.toTypedArray())
+            } else {
+                checkGpsAndStartJourney(routeIds)
+            }
+        },
+        onSelectJourneyRouteOption = viewModel::selectJourneyRouteOption,
+        onEndJourney = viewModel::endJourney,
+        onCloseJourneySummary = viewModel::closeJourneySummaryToTracker,
+        onPlanReturnJourney = viewModel::startReturnTripFromSummary,
     )
 }
 
@@ -228,10 +363,16 @@ fun CorridorScreen(
     onOpenAbout: () -> Unit,
     onCloseAbout: () -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
+    onClearCellStore: () -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
     onToggleBusAlarm: (ApproachingBusDto) -> Unit,
     onClearWatchedAlarm: () -> Unit,
+    onStartJourney: (List<String>) -> Unit,
+    onSelectJourneyRouteOption: (JourneyRouteOptionDto) -> Unit,
+    onEndJourney: () -> Unit,
+    onCloseJourneySummary: () -> Unit,
+    onPlanReturnJourney: () -> Unit,
 ) {
     when {
         state.showAboutScreen -> {
@@ -240,7 +381,9 @@ fun CorridorScreen(
         state.showSettingsScreen -> {
             SettingsScreen(
                 themeMode = state.themeMode,
+                cellStoreStats = state.cellStoreStats,
                 onSelectThemeMode = onSelectThemeMode,
+                onClearCellStore = onClearCellStore,
                 onOpenAbout = onOpenAbout,
                 onBack = onCloseSettings,
             )
@@ -274,7 +417,31 @@ fun CorridorScreen(
                 onOpenSettings = onOpenSettings,
                 onBusClick = onBusClick,
                 onClearWatchedAlarm = onClearWatchedAlarm,
+                onStartJourney = onStartJourney,
             )
+        }
+        state.step == AppStep.JOURNEY_TRACK -> {
+            JourneyTrackScreen(
+                routeOptions = state.journeyRouteOptions,
+                selectedRouteId = state.selectedJourneyRouteId,
+                isLoading = state.isLoadingJourneyRoute,
+                error = state.journeyError,
+                session = state.activeJourneySession,
+                onSelectRouteOption = onSelectJourneyRouteOption,
+                onEndJourney = onEndJourney,
+            )
+        }
+        state.step == AppStep.JOURNEY_END -> {
+            val summary = state.journeySummary
+            if (summary != null) {
+                JourneyEndScreen(
+                    summary = summary,
+                    onBackToTracker = onCloseJourneySummary,
+                    onPlanReturnJourney = onPlanReturnJourney,
+                )
+            } else {
+                onCloseJourneySummary()
+            }
         }
     }
 
@@ -942,6 +1109,7 @@ private fun MainTrackScreen(
     onOpenSettings: () -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     onClearWatchedAlarm: () -> Unit,
+    onStartJourney: (List<String>) -> Unit,
 ) {
     val originDisplay = state.corridors?.origin?.name
         ?: state.selectedOriginStop?.name
@@ -1162,6 +1330,7 @@ private fun MainTrackScreen(
                         watchedVehicleId = state.watchedAlarm?.vehicleId,
                         onSwitchRoad = onSwitchRoad,
                         onBusClick = onBusClick,
+                        onStartJourney = onStartJourney,
                     )
                 }
             }
@@ -1175,6 +1344,7 @@ private fun MultiRoadPagerContent(
     watchedVehicleId: String?,
     onSwitchRoad: (StopDto) -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
+    onStartJourney: (List<String>) -> Unit,
 ) {
     val roads = corridors.corridors
     val originName = corridors.origin?.name ?: "Your Stop"
@@ -1185,17 +1355,23 @@ private fun MultiRoadPagerContent(
     }
 
     if (roads.size == 1) {
-        VerticalRoadLane(
-            corridor = roads.first(),
-            originName = originName,
-            hasAlternateOrigin = alternates.isNotEmpty(),
-            watchedVehicleId = watchedVehicleId,
-            onSwitchRoad = onSwitchAction,
-            onBusClick = onBusClick,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        )
+        Column(modifier = Modifier.fillMaxSize()) {
+            VerticalRoadLane(
+                corridor = roads.first(),
+                originName = originName,
+                hasAlternateOrigin = alternates.isNotEmpty(),
+                watchedVehicleId = watchedVehicleId,
+                onSwitchRoad = onSwitchAction,
+                onBusClick = onBusClick,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+            StartJourneyFooter(
+                onClick = { onStartJourney(roads.first().routeIds) },
+            )
+        }
         return
     }
 
@@ -1244,6 +1420,59 @@ private fun MultiRoadPagerContent(
                 onBusClick = onBusClick,
             )
         }
+
+        StartJourneyFooter(
+            onClick = {
+                val activeRoad = roads.getOrNull(pagerState.currentPage) ?: roads.first()
+                onStartJourney(activeRoad.routeIds)
+            },
+        )
+    }
+}
+
+@Composable
+private fun StartJourneyFooter(
+    onClick: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Button(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = DeepGreenAccent,
+                contentColor = Color.White,
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.DirectionsBus,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Start Journey",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = "tap after getting on bus",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1711,6 +1940,12 @@ private fun SetupScreenPreview() {
             onDismissBusDetails = {},
             onToggleBusAlarm = {},
             onClearWatchedAlarm = {},
+            onClearCellStore = {},
+            onStartJourney = {},
+            onSelectJourneyRouteOption = {},
+            onEndJourney = {},
+            onCloseJourneySummary = {},
+            onPlanReturnJourney = {},
         )
     }
 }

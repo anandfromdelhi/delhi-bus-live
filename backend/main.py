@@ -7,9 +7,15 @@ import logging
 
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
+from backend.cell_towers import CellTowerPayload, CellTowerRepository
 from backend.config import load_settings
-from backend.corridors import build_bus_details_response, build_corridors_response
+from backend.corridors import (
+    build_bus_details_response,
+    build_corridors_response,
+    build_journey_route_response,
+)
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
 from backend.realtime import RealtimeTracker
 
@@ -23,6 +29,7 @@ logger = logging.getLogger(__name__)
 class AppState:
     index: GtfsIndex | None = None
     tracker: RealtimeTracker | None = None
+    cell_repo: CellTowerRepository | None = None
     ready_event: asyncio.Event | None = None
     init_error: str | None = None
     init_task: asyncio.Task[None] | None = None
@@ -49,8 +56,12 @@ async def _initialize_app() -> None:
         )
         tracker = RealtimeTracker(index, settings)
         await tracker.start()
+        cell_repo = await asyncio.to_thread(
+            CellTowerRepository, settings.database_url, settings.cell_db_path
+        )
         state.index = index
         state.tracker = tracker
+        state.cell_repo = cell_repo
         state.init_error = None
     except asyncio.CancelledError:
         raise
@@ -78,6 +89,7 @@ async def _require_ready() -> tuple[GtfsIndex, RealtimeTracker]:
 async def lifespan(app: FastAPI):
     state.index = None
     state.tracker = None
+    state.cell_repo = None
     state.init_error = None
     state.ready_event = asyncio.Event()
     state.init_task = asyncio.create_task(_initialize_app())
@@ -92,6 +104,8 @@ async def lifespan(app: FastAPI):
                 pass
         if state.tracker is not None:
             await state.tracker.stop()
+        if state.cell_repo is not None:
+            state.cell_repo.close()
 
 
 app = FastAPI(
@@ -103,7 +117,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET", "HEAD"],
+    allow_methods=["GET", "POST", "HEAD"],
     allow_headers=["*"],
 )
 
@@ -260,3 +274,141 @@ async def get_bus_details(
     if res.get("error"):
         raise HTTPException(status_code=404, detail=res["error"])
     return res
+
+
+class CellTowerRecordIn(BaseModel):
+    key: str
+    mean_lat: float
+    mean_lon: float
+    spread_radius_m: float = 250.0
+    sample_count: int = 1
+    last_seen_ms: int = 0
+    stop_ids: list[str] = Field(default_factory=list)
+
+
+class CellTowerUploadRequest(BaseModel):
+    records: list[CellTowerRecordIn] = Field(default_factory=list, max_length=250)
+
+
+@app.post("/api/cell-towers/upload")
+async def upload_cell_towers(body: CellTowerUploadRequest) -> dict:
+    index, _ = await _require_ready()
+    if state.cell_repo is None:
+        raise HTTPException(status_code=503, detail="Cell tower store unavailable.")
+    payloads = [
+        CellTowerPayload(
+            key=r.key,
+            mean_lat=r.mean_lat,
+            mean_lon=r.mean_lon,
+            spread_radius_m=r.spread_radius_m,
+            sample_count=r.sample_count,
+            last_seen_ms=r.last_seen_ms,
+            stop_ids=r.stop_ids,
+        )
+        for r in body.records
+    ]
+    accepted, rejected = await asyncio.to_thread(
+        state.cell_repo.merge_observations,
+        payloads,
+        set(index.stops.keys()),
+    )
+    return {
+        "accepted": accepted,
+        "rejected": rejected,
+        "backend": state.cell_repo.backend_name,
+    }
+
+
+@app.get("/api/cell-towers/by-stops")
+async def get_cell_towers_by_stops(
+    stop_ids: str = Query(..., min_length=1, description="Comma-separated stop_ids along the route"),
+    limit: int = Query(250, ge=1, le=500),
+) -> dict:
+    await _require_ready()
+    if state.cell_repo is None:
+        return {"records": []}
+    parsed_ids = [s.strip() for s in stop_ids.split(",") if s.strip()]
+    records = await asyncio.to_thread(state.cell_repo.get_towers_for_stops, parsed_ids, limit)
+    return {"records": records}
+
+
+@app.get("/api/journey-route")
+async def get_journey_route(
+    origin_stop_id: str = Query(..., min_length=1),
+    dest_q: str = Query("", description="Destination stop name or query"),
+    dest_stop_id: str | None = Query(None, description="Optional exact destination stop_id"),
+    route_ids: str | None = Query(None, description="Optional comma-separated route_ids from selected road card"),
+) -> dict:
+    if not dest_q.strip() and not dest_stop_id:
+        raise HTTPException(status_code=400, detail="Provide dest_q or dest_stop_id.")
+    index, _ = await _require_ready()
+    parsed_route_ids = (
+        [r.strip() for r in route_ids.split(",") if r.strip()] if route_ids else None
+    )
+    res = await asyncio.to_thread(
+        build_journey_route_response,
+        index=index,
+        origin_stop_id=origin_stop_id,
+        dest_query=dest_q,
+        dest_stop_id=dest_stop_id,
+        route_ids=parsed_route_ids,
+    )
+    if res.get("error"):
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+class CellTowerRecordIn(BaseModel):
+    key: str
+    mean_lat: float
+    mean_lon: float
+    spread_radius_m: float = 250.0
+    sample_count: int = 1
+    last_seen_ms: int = 0
+    stop_ids: list[str] = Field(default_factory=list)
+
+
+class CellTowerUploadRequest(BaseModel):
+    records: list[CellTowerRecordIn] = Field(default_factory=list, max_length=250)
+
+
+@app.post("/api/cell-towers/upload")
+async def upload_cell_towers(body: CellTowerUploadRequest) -> dict:
+    index, _ = await _require_ready()
+    if state.cell_repo is None:
+        raise HTTPException(status_code=503, detail="Cell tower store unavailable.")
+    payloads = [
+        CellTowerPayload(
+            key=r.key,
+            mean_lat=r.mean_lat,
+            mean_lon=r.mean_lon,
+            spread_radius_m=r.spread_radius_m,
+            sample_count=r.sample_count,
+            last_seen_ms=r.last_seen_ms,
+            stop_ids=r.stop_ids,
+        )
+        for r in body.records
+    ]
+    accepted, rejected = await asyncio.to_thread(
+        state.cell_repo.merge_observations,
+        payloads,
+        set(index.stops.keys()),
+    )
+    return {
+        "accepted": accepted,
+        "rejected": rejected,
+        "backend": state.cell_repo.backend_name,
+    }
+
+
+@app.get("/api/cell-towers/by-stops")
+async def get_cell_towers_by_stops(
+    stop_ids: str = Query(..., min_length=1, description="Comma-separated stop_ids along the route"),
+    limit: int = Query(250, ge=1, le=500),
+) -> dict:
+    await _require_ready()
+    if state.cell_repo is None:
+        return {"records": []}
+    parsed_ids = [s.strip() for s in stop_ids.split(",") if s.strip()]
+    records = await asyncio.to_thread(state.cell_repo.get_towers_for_stops, parsed_ids, limit)
+    return {"records": records}

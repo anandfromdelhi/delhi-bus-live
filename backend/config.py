@@ -21,12 +21,15 @@ class Settings:
     max_stale_sec: int
     max_off_route_m: float
     default_speed_mps: float
+    database_url: str = ""
+    cell_db_path: Path = BASE_DIR / "data" / "cell_towers.db"
     otd_realtime_url: str = "https://otd.delhi.gov.in/api/realtime/VehiclePositions.pb"
 
 
 def load_settings() -> Settings:
     """Build Settings from environment variables with sensible defaults."""
     local_pb_raw = os.getenv("LOCAL_PB_PATH", "").strip()
+    cell_db_raw = os.getenv("CELL_DB_PATH", "").strip()
     return Settings(
         otd_api_key=os.getenv("OTD_API_KEY", "").strip(),
         gtfs_zip_path=BASE_DIR / os.getenv("GTFS_ZIP_PATH", "data/delhi_buses_gtfs.zip"),
@@ -36,4 +39,6 @@ def load_settings() -> Settings:
         max_stale_sec=int(os.getenv("MAX_STALE_SEC", "360")),
         max_off_route_m=float(os.getenv("MAX_OFF_ROUTE_M", "1000.0")),
         default_speed_mps=float(os.getenv("DEFAULT_SPEED_MPS", "5.0")),
+        database_url=os.getenv("DATABASE_URL", "").strip(),
+        cell_db_path=Path(cell_db_raw) if cell_db_raw else (BASE_DIR / "data" / "cell_towers.db"),
     )

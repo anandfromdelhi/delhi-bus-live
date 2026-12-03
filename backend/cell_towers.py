@@ -1,0 +1,395 @@
+"""Crowdsourced cell-tower storage backed by external PostgreSQL (or SQLite fallback)."""
+
+from dataclasses import dataclass
+import logging
+from pathlib import Path
+import sqlite3
+import threading
+import time
+from typing import Iterable
+
+from backend.geo import approx_dist_m
+
+logger = logging.getLogger(__name__)
+
+_VALID_KEY_PREFIXES = ("LTE:", "NR:", "WCDMA:", "GSM:")
+# Delhi NCR bounding box to reject corrupted/out-of-region coordinates
+_MIN_LAT, _MAX_LAT = 28.20, 29.05
+_MIN_LON, _MAX_LON = 76.75, 77.65
+_MAX_SPREAD_M = 2500.0
+_MIN_SPREAD_M = 100.0
+_MAX_OUTLIER_SHIFT_M = 2500.0
+_MAX_STOPS_PER_TOWER = 10
+
+
+@dataclass(frozen=True)
+class CellTowerPayload:
+    key: str
+    mean_lat: float
+    mean_lon: float
+    spread_radius_m: float
+    sample_count: int
+    last_seen_ms: int
+    stop_ids: list[str]
+
+
+def _is_valid_cell_record(rec: CellTowerPayload) -> bool:
+    if not rec.key or len(rec.key) > 64 or not rec.key.startswith(_VALID_KEY_PREFIXES):
+        return False
+    if not (_MIN_LAT <= rec.mean_lat <= _MAX_LAT and _MIN_LON <= rec.mean_lon <= _MAX_LON):
+        return False
+    if rec.spread_radius_m <= 0.0 or rec.spread_radius_m > 10_000.0:
+        return False
+    return True
+
+
+class CellTowerRepository:
+    """Thread-safe repository storing crowdsourced cell-tower centroids and stop links."""
+
+    def __init__(self, database_url: str = "", sqlite_path: Path | None = None) -> None:
+        self._database_url = database_url.strip()
+        self._is_postgres = self._database_url.startswith(("postgres://", "postgresql://"))
+        self._sqlite_path = sqlite_path or Path("data/cell_towers.db")
+        self._lock = threading.Lock()
+        self._pg_conn = None
+        self._sqlite_conn: sqlite3.Connection | None = None
+        self._init_storage()
+
+    @property
+    def backend_name(self) -> str:
+        return "postgres" if self._is_postgres else "sqlite"
+
+    def _init_storage(self) -> None:
+        if self._is_postgres:
+            try:
+                import psycopg
+
+                # Normalize legacy postgres:// scheme if supplied by host
+                dsn = self._database_url
+                if dsn.startswith("postgres://"):
+                    dsn = "postgresql://" + dsn[len("postgres://") :]
+                self._pg_conn = psycopg.connect(dsn, autocommit=True)
+                with self._pg_conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS cell_towers (
+                            cell_key TEXT PRIMARY KEY,
+                            mean_lat DOUBLE PRECISION NOT NULL,
+                            mean_lon DOUBLE PRECISION NOT NULL,
+                            spread_radius_m DOUBLE PRECISION NOT NULL,
+                            sample_count INTEGER NOT NULL,
+                            updated_at BIGINT NOT NULL
+                        )
+                        """
+                    )
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS cell_tower_stops (
+                            cell_key TEXT NOT NULL REFERENCES cell_towers(cell_key) ON DELETE CASCADE,
+                            stop_id TEXT NOT NULL,
+                            PRIMARY KEY (cell_key, stop_id)
+                        )
+                        """
+                    )
+                    cur.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_cell_tower_stops_stop_id ON cell_tower_stops(stop_id)"
+                    )
+                logger.info("CellTowerRepository connected to external PostgreSQL database.")
+                return
+            except Exception as exc:
+                logger.exception(
+                    "Failed to connect to external PostgreSQL (%s); falling back to SQLite.", exc
+                )
+                self._is_postgres = False
+                self._pg_conn = None
+
+        self._sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+        self._sqlite_conn = sqlite3.connect(str(self._sqlite_path), check_same_thread=False)
+        self._sqlite_conn.execute("PRAGMA journal_mode=WAL")
+        self._sqlite_conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS cell_towers (
+                cell_key TEXT PRIMARY KEY,
+                mean_lat REAL NOT NULL,
+                mean_lon REAL NOT NULL,
+                spread_radius_m REAL NOT NULL,
+                sample_count INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        self._sqlite_conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS cell_tower_stops (
+                cell_key TEXT NOT NULL,
+                stop_id TEXT NOT NULL,
+                PRIMARY KEY (cell_key, stop_id)
+            )
+            """
+        )
+        self._sqlite_conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_cell_tower_stops_stop_id ON cell_tower_stops(stop_id)"
+        )
+        self._sqlite_conn.commit()
+        logger.info("CellTowerRepository using local SQLite at %s", self._sqlite_path)
+
+    def _ensure_pg_conn(self) -> None:
+        if not self._is_postgres:
+            return
+        if self._pg_conn is None or self._pg_conn.closed:
+            import psycopg
+
+            dsn = self._database_url
+            if dsn.startswith("postgres://"):
+                dsn = "postgresql://" + dsn[len("postgres://") :]
+            self._pg_conn = psycopg.connect(dsn, autocommit=True)
+
+    def merge_observations(
+        self,
+        records: Iterable[CellTowerPayload],
+        valid_stop_ids: set[str] | frozenset[str] | None = None,
+    ) -> tuple[int, int]:
+        """Validate and merge crowdsourced cell-tower observations. Returns (accepted, rejected)."""
+        accepted = 0
+        rejected = 0
+        now_ms = int(time.time() * 1000)
+
+        with self._lock:
+            for rec in records:
+                if not _is_valid_cell_record(rec):
+                    rejected += 1
+                    continue
+
+                filtered_stops = [
+                    sid
+                    for sid in dict.fromkeys(rec.stop_ids)
+                    if sid and (valid_stop_ids is None or sid in valid_stop_ids)
+                ][:_MAX_STOPS_PER_TOWER]
+
+                clamped_spread = max(_MIN_SPREAD_M, min(_MAX_SPREAD_M, rec.spread_radius_m))
+                upload_weight = max(1, min(10, rec.sample_count))
+
+                existing = self._get_tower_locked(rec.key)
+                if existing is None:
+                    self._upsert_tower_locked(
+                        cell_key=rec.key,
+                        mean_lat=rec.mean_lat,
+                        mean_lon=rec.mean_lon,
+                        spread_radius_m=clamped_spread,
+                        sample_count=upload_weight,
+                        updated_at=now_ms,
+                        stop_ids=filtered_stops,
+                    )
+                    accepted += 1
+                    continue
+
+                ex_lat, ex_lon, ex_spread, ex_count, ex_stops = existing
+                shift_m = approx_dist_m(ex_lat, ex_lon, rec.mean_lat, rec.mean_lon)
+                if ex_count >= 5 and shift_m > _MAX_OUTLIER_SHIFT_M:
+                    rejected += 1
+                    continue
+
+                eff_n = float(min(ex_count, 100))
+                w = float(upload_weight)
+                new_lat = (ex_lat * eff_n + rec.mean_lat * w) / (eff_n + w)
+                new_lon = (ex_lon * eff_n + rec.mean_lon * w) / (eff_n + w)
+                new_spread = max(
+                    _MIN_SPREAD_M,
+                    min(_MAX_SPREAD_M, (ex_spread * eff_n + max(clamped_spread, shift_m) * w) / (eff_n + w)),
+                )
+                merged_stops = list(dict.fromkeys(ex_stops + filtered_stops))[:_MAX_STOPS_PER_TOWER]
+
+                self._upsert_tower_locked(
+                    cell_key=rec.key,
+                    mean_lat=new_lat,
+                    mean_lon=new_lon,
+                    spread_radius_m=new_spread,
+                    sample_count=min(100_000, ex_count + upload_weight),
+                    updated_at=now_ms,
+                    stop_ids=merged_stops,
+                )
+                accepted += 1
+
+            if self._sqlite_conn is not None:
+                self._sqlite_conn.commit()
+
+        return accepted, rejected
+
+    def get_towers_for_stops(self, stop_ids: list[str], limit: int = 250) -> list[dict]:
+        """Fetch cell towers linked to any of the given route stop_ids."""
+        clean_ids = list(dict.fromkeys(s.strip() for s in stop_ids if s.strip()))[:120]
+        if not clean_ids:
+            return []
+
+        with self._lock:
+            if self._is_postgres:
+                self._ensure_pg_conn()
+                assert self._pg_conn is not None
+                with self._pg_conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT t.cell_key, t.mean_lat, t.mean_lon, t.spread_radius_m, t.sample_count, t.updated_at
+                        FROM cell_towers t
+                        WHERE t.cell_key IN (
+                            SELECT DISTINCT cell_key FROM cell_tower_stops WHERE stop_id = ANY(%s)
+                        )
+                        ORDER BY t.sample_count DESC, t.updated_at DESC
+                        LIMIT %s
+                        """,
+                        (clean_ids, limit),
+                    )
+                    rows = cur.fetchall()
+                    if not rows:
+                        return []
+                    keys = [r[0] for r in rows]
+                    cur.execute(
+                        "SELECT cell_key, stop_id FROM cell_tower_stops WHERE cell_key = ANY(%s)",
+                        (keys,),
+                    )
+                    stop_map: dict[str, list[str]] = {}
+                    for ck, sid in cur.fetchall():
+                        stop_map.setdefault(ck, []).append(sid)
+            else:
+                assert self._sqlite_conn is not None
+                placeholders = ",".join("?" for _ in clean_ids)
+                rows = self._sqlite_conn.execute(
+                    f"""
+                    SELECT t.cell_key, t.mean_lat, t.mean_lon, t.spread_radius_m, t.sample_count, t.updated_at
+                    FROM cell_towers t
+                    WHERE t.cell_key IN (
+                        SELECT DISTINCT cell_key FROM cell_tower_stops WHERE stop_id IN ({placeholders})
+                    )
+                    ORDER BY t.sample_count DESC, t.updated_at DESC
+                    LIMIT ?
+                    """,
+                    (*clean_ids, limit),
+                ).fetchall()
+                if not rows:
+                    return []
+                keys = [r[0] for r in rows]
+                k_ph = ",".join("?" for _ in keys)
+                stop_map = {}
+                for ck, sid in self._sqlite_conn.execute(
+                    f"SELECT cell_key, stop_id FROM cell_tower_stops WHERE cell_key IN ({k_ph})",
+                    tuple(keys),
+                ).fetchall():
+                    stop_map.setdefault(ck, []).append(sid)
+
+            return [
+                {
+                    "key": r[0],
+                    "mean_lat": round(float(r[1]), 6),
+                    "mean_lon": round(float(r[2]), 6),
+                    "spread_radius_m": round(float(r[3]), 1),
+                    "sample_count": int(r[4]),
+                    "last_seen_ms": int(r[5]),
+                    "stop_ids": stop_map.get(r[0], []),
+                }
+                for r in rows
+            ]
+
+    def _get_tower_locked(
+        self, cell_key: str
+    ) -> tuple[float, float, float, int, list[str]] | None:
+        if self._is_postgres:
+            self._ensure_pg_conn()
+            assert self._pg_conn is not None
+            with self._pg_conn.cursor() as cur:
+                cur.execute(
+                    "SELECT mean_lat, mean_lon, spread_radius_m, sample_count FROM cell_towers WHERE cell_key = %s",
+                    (cell_key,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    return None
+                cur.execute("SELECT stop_id FROM cell_tower_stops WHERE cell_key = %s", (cell_key,))
+                stops = [s[0] for s in cur.fetchall()]
+                return float(row[0]), float(row[1]), float(row[2]), int(row[3]), stops
+
+        assert self._sqlite_conn is not None
+        row = self._sqlite_conn.execute(
+            "SELECT mean_lat, mean_lon, spread_radius_m, sample_count FROM cell_towers WHERE cell_key = ?",
+            (cell_key,),
+        ).fetchone()
+        if row is None:
+            return None
+        stops = [
+            s[0]
+            for s in self._sqlite_conn.execute(
+                "SELECT stop_id FROM cell_tower_stops WHERE cell_key = ?", (cell_key,)
+            ).fetchall()
+        ]
+        return float(row[0]), float(row[1]), float(row[2]), int(row[3]), stops
+
+    def _upsert_tower_locked(
+        self,
+        cell_key: str,
+        mean_lat: float,
+        mean_lon: float,
+        spread_radius_m: float,
+        sample_count: int,
+        updated_at: int,
+        stop_ids: list[str],
+    ) -> None:
+        if self._is_postgres:
+            self._ensure_pg_conn()
+            assert self._pg_conn is not None
+            with self._pg_conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO cell_towers (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (cell_key) DO UPDATE SET
+                        mean_lat = EXCLUDED.mean_lat,
+                        mean_lon = EXCLUDED.mean_lon,
+                        spread_radius_m = EXCLUDED.spread_radius_m,
+                        sample_count = EXCLUDED.sample_count,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at),
+                )
+                for sid in stop_ids:
+                    cur.execute(
+                        """
+                        INSERT INTO cell_tower_stops (cell_key, stop_id)
+                        VALUES (%s, %s)
+                        ON CONFLICT (cell_key, stop_id) DO NOTHING
+                        """,
+                        (cell_key, sid),
+                    )
+            return
+
+        assert self._sqlite_conn is not None
+        self._sqlite_conn.execute(
+            """
+            INSERT INTO cell_towers (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(cell_key) DO UPDATE SET
+                mean_lat = excluded.mean_lat,
+                mean_lon = excluded.mean_lon,
+                spread_radius_m = excluded.spread_radius_m,
+                sample_count = excluded.sample_count,
+                updated_at = excluded.updated_at
+            """,
+            (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at),
+        )
+        for sid in stop_ids:
+            self._sqlite_conn.execute(
+                "INSERT OR IGNORE INTO cell_tower_stops (cell_key, stop_id) VALUES (?, ?)",
+                (cell_key, sid),
+            )
+
+    def close(self) -> None:
+        with self._lock:
+            if self._pg_conn is not None:
+                try:
+                    self._pg_conn.close()
+                except Exception:
+                    pass
+                self._pg_conn = None
+            if self._sqlite_conn is not None:
+                try:
+                    self._sqlite_conn.close()
+                except Exception:
+                    pass
+                self._sqlite_conn = None

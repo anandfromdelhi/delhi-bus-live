@@ -7,6 +7,7 @@ __pycache__/
 *.pkl
 .pytest_cache/
 data/*.pkl
+data/*.db*
 
 # Android / Gradle
 android/.gradle/

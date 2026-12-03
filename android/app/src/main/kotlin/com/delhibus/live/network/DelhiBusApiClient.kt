@@ -1,7 +1,15 @@
 package com.delhibus.live.network
 
 import com.delhibus.live.model.BusDetailsResponse
+import com.delhibus.live.model.CellTowerByStopsResponse
+import com.delhibus.live.model.CellTowerSyncDto
+import com.delhibus.live.model.CellTowerUploadRequest
+import com.delhibus.live.model.CellTowerUploadResponse
 import com.delhibus.live.model.CorridorsResponse
+import com.delhibus.live.model.JourneyPolylinePointDto
+import com.delhibus.live.model.JourneyRouteOptionDto
+import com.delhibus.live.model.JourneyRouteResponse
+import com.delhibus.live.model.JourneyStopDto
 import com.delhibus.live.model.NearbyStopsResponse
 import com.delhibus.live.model.ReachableStopsResponse
 import com.delhibus.live.model.StopSearchResponse
@@ -11,8 +19,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 class DelhiBusApiClient {
     private val json = Json {
@@ -106,6 +116,114 @@ class DelhiBusApiClient {
         return executeGet(url)
     }
 
+    suspend fun getJourneyRoute(
+        baseUrl: String,
+        originStopId: String,
+        destQuery: String,
+        destStopId: String? = null,
+        routeIds: List<String> = emptyList(),
+    ): JourneyRouteResponse {
+        val url = buildUrl(baseUrl, "api/journey-route") {
+            addQueryParameter("origin_stop_id", originStopId)
+            addQueryParameter("dest_q", destQuery)
+            if (!destStopId.isNullOrBlank()) {
+                addQueryParameter("dest_stop_id", destStopId)
+            }
+            if (routeIds.isNotEmpty()) {
+                addQueryParameter("route_ids", routeIds.joinToString(","))
+            }
+        }
+        return try {
+            executeGet(url)
+        } catch (e: IOException) {
+            // Fallback for servers that do not yet expose /api/journey-route
+            if (e.message?.startsWith("HTTP 404") == true && routeIds.isNotEmpty()) {
+                buildJourneyFallbackFromBusDetails(
+                    baseUrl = baseUrl,
+                    originStopId = originStopId,
+                    destQuery = destQuery,
+                    routeIds = routeIds,
+                )
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private suspend fun buildJourneyFallbackFromBusDetails(
+        baseUrl: String,
+        originStopId: String,
+        destQuery: String,
+        routeIds: List<String>,
+    ): JourneyRouteResponse {
+        val options = mutableListOf<JourneyRouteOptionDto>()
+        for (rid in routeIds.take(3)) {
+            val details = runCatching {
+                getBusDetails(
+                    baseUrl = baseUrl,
+                    routeId = rid,
+                    vehicleId = null,
+                    originStopId = originStopId,
+                    destQuery = destQuery,
+                )
+            }.getOrNull() ?: continue
+            val stops = details.stops
+            val oi = stops.indexOfFirst { it.isOriginStop || it.stopId == originStopId }
+            val di = stops.indexOfFirst { it.isDestinationStop }
+            if (oi >= 0 && di > oi) {
+                val baseKm = stops[oi].distanceFromStartKm
+                val journeyStops = stops.subList(oi, di + 1).mapIndexed { idx, s ->
+                    JourneyStopDto(
+                        stopId = s.stopId,
+                        name = s.name,
+                        sequence = idx + 1,
+                        distanceFromOriginM = ((s.distanceFromStartKm - baseKm) * 1000.0).coerceAtLeast(0.0),
+                    )
+                }
+                val totalM = journeyStops.lastOrNull()?.distanceFromOriginM ?: 0.0
+                options.add(
+                    JourneyRouteOptionDto(
+                        routeId = details.routeId,
+                        routeNumber = details.routeNumber,
+                        headsign = details.headsign,
+                        totalDistanceM = totalM,
+                        stops = journeyStops,
+                        polyline = emptyList<JourneyPolylinePointDto>(),
+                    )
+                )
+            }
+        }
+        return JourneyRouteResponse(
+            error = if (options.isEmpty()) "Could not load downstream stops for journey." else null,
+            originStopId = originStopId,
+            destinationQuery = destQuery,
+            routes = options,
+        )
+    }
+
+    suspend fun uploadCellTowers(
+        baseUrl: String,
+        records: List<CellTowerSyncDto>,
+    ): CellTowerUploadResponse {
+        val url = buildUrl(baseUrl, "api/cell-towers/upload") {}
+        val bodyJson = json.encodeToString(CellTowerUploadRequest(records = records))
+        return executePost(url, bodyJson)
+    }
+
+    suspend fun fetchCellTowersByStops(
+        baseUrl: String,
+        stopIds: List<String>,
+        limit: Int = 250,
+    ): CellTowerByStopsResponse {
+        val clean = stopIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(120)
+        if (clean.isEmpty()) return CellTowerByStopsResponse()
+        val url = buildUrl(baseUrl, "api/cell-towers/by-stops") {
+            addQueryParameter("stop_ids", clean.joinToString(","))
+            addQueryParameter("limit", limit.toString())
+        }
+        return executeGet(url)
+    }
+
     private inline fun buildUrl(
         baseUrl: String,
         path: String,
@@ -131,4 +249,20 @@ class DelhiBusApiClient {
             json.decodeFromString<T>(bodyStr)
         }
     }
+
+    private suspend inline fun <reified T> executePost(url: String, jsonBody: String): T =
+        withContext(Dispatchers.IO) {
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            val req = Request.Builder()
+                .url(url)
+                .post(jsonBody.toRequestBody(mediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
+                }
+                json.decodeFromString<T>(bodyStr)
+            }
+        }
 }

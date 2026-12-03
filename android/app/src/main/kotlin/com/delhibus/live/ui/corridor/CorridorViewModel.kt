@@ -2,20 +2,30 @@ package com.delhibus.live.ui.corridor
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.delhibus.live.location.CellStoreStats
+import com.delhibus.live.location.CellTowerStore
+import com.delhibus.live.location.CellTowerSyncWorker
 import com.delhibus.live.location.GpsFix
 import com.delhibus.live.location.LocationHelper
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
 import com.delhibus.live.model.FrequentStopEntry
+import com.delhibus.live.model.JourneyRouteOptionDto
+import com.delhibus.live.model.JourneySummaryData
 import com.delhibus.live.model.SavedTripPair
 import com.delhibus.live.model.StopDto
 import com.delhibus.live.model.WatchedBusAlarm
 import com.delhibus.live.network.DelhiBusApiClient
+import com.delhibus.live.notifications.ActiveJourneySession
 import com.delhibus.live.notifications.BusAlarmNotifier
+import com.delhibus.live.notifications.JourneySessionBridge
+import com.delhibus.live.notifications.JourneyTrackingService
 import com.delhibus.live.ui.theme.AppThemeMode
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,6 +44,8 @@ enum class AppStep {
     ORIGIN_SETUP,
     DESTINATION_SETUP,
     MAIN_TRACK,
+    JOURNEY_TRACK,
+    JOURNEY_END,
 }
 
 @Immutable
@@ -80,6 +92,14 @@ data class CorridorUiState(
     val isLoadingBusDetails: Boolean = false,
     val busDetailsError: String? = null,
     val watchedAlarm: WatchedBusAlarm? = null,
+    // Step 4 & 5 - Live Journey Mode & End Summary
+    val journeyRouteOptions: List<JourneyRouteOptionDto> = emptyList(),
+    val selectedJourneyRouteId: String? = null,
+    val isLoadingJourneyRoute: Boolean = false,
+    val journeyError: String? = null,
+    val activeJourneySession: ActiveJourneySession? = null,
+    val journeySummary: JourneySummaryData? = null,
+    val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
 )
 
 private const val PREFS_NAME = "delhi_bus_prefs"
@@ -115,11 +135,45 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     private var destSearchJob: Job? = null
     private var reachableDestJob: Job? = null
     private var detailsJob: Job? = null
+    private var journeyLoadJob: Job? = null
 
     init {
         _uiState.value.selectedOriginStop?.let { stop ->
             if (stop.lat != 0.0 && stop.lon != 0.0) {
                 fetchNearbyStopsAround(stop.lat, stop.lon, updateOriginGpsList = false)
+            }
+        }
+        refreshCellStoreStats()
+        runCatching { CellTowerSyncWorker.ensureDailySchedule(application) }
+
+        viewModelScope.launch {
+            JourneySessionBridge.activeSession.collect { session ->
+                _uiState.update { state ->
+                    val nextStep = if (session != null && state.step == AppStep.MAIN_TRACK) {
+                        AppStep.JOURNEY_TRACK
+                    } else {
+                        state.step
+                    }
+                    state.copy(
+                        activeJourneySession = session,
+                        step = nextStep,
+                        cellStoreStats = session?.cellStoreStats ?: state.cellStoreStats,
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            JourneySessionBridge.completedSummary.collect { summary ->
+                if (summary != null) {
+                    _uiState.update {
+                        it.copy(
+                            journeySummary = summary,
+                            step = AppStep.JOURNEY_END,
+                            cellStoreStats = CellStoreStats(summary.totalStoredTowers, summary.cellStoreSizeBytes),
+                        )
+                    }
+                }
             }
         }
     }
@@ -814,5 +868,163 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             body = "${bus.vehicleId} is near ${bus.nearStop.ifBlank { alarm.targetStopName }} (~${bus.etaMinutes} min).",
         )
         _uiState.update { it.copy(watchedAlarm = alarm.copy(triggered = true)) }
+    }
+
+    fun startJourney(routeIds: List<String>) {
+        val state = _uiState.value
+        val origin = state.corridors?.origin ?: state.selectedOriginStop
+        val destQ = state.destQuery.trim()
+        if (origin == null || destQ.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Select origin and destination before starting journey.") }
+            return
+        }
+
+        pollingJob?.cancel()
+        journeyLoadJob?.cancel()
+        JourneySessionBridge.clearCompletedSummary()
+
+        _uiState.update {
+            it.copy(
+                step = AppStep.JOURNEY_TRACK,
+                isLoadingJourneyRoute = true,
+                journeyError = null,
+                journeyRouteOptions = emptyList(),
+                selectedJourneyRouteId = null,
+                journeySummary = null,
+            )
+        }
+
+        journeyLoadJob = viewModelScope.launch {
+            try {
+                val resp = api.getJourneyRoute(
+                    baseUrl = state.serverUrl,
+                    originStopId = origin.stopId,
+                    destQuery = destQ,
+                    destStopId = state.selectedDestStop?.stopId?.takeIf { !it.startsWith("q_") },
+                    routeIds = routeIds,
+                )
+                val routes = resp.routes
+                if (routes.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingJourneyRoute = false,
+                            journeyError = resp.error ?: "No route stops found for this journey.",
+                        )
+                    }
+                    return@launch
+                }
+                val chosen = routes.first()
+                _uiState.update {
+                    it.copy(
+                        isLoadingJourneyRoute = false,
+                        journeyRouteOptions = routes,
+                        selectedJourneyRouteId = chosen.routeId,
+                        journeyError = null,
+                    )
+                }
+                launchJourneyService(chosen, origin.name, chosen.stops.lastOrNull()?.name ?: destQ)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingJourneyRoute = false,
+                        journeyError = "Could not load journey stops: ${e.message}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectJourneyRouteOption(route: JourneyRouteOptionDto) {
+        val state = _uiState.value
+        val originName = state.corridors?.origin?.name ?: state.selectedOriginStop?.name ?: "Start"
+        val destName = route.stops.lastOrNull()?.name ?: state.destQuery.ifBlank { "Destination" }
+        _uiState.update { it.copy(selectedJourneyRouteId = route.routeId) }
+        launchJourneyService(route, originName, destName)
+    }
+
+    private fun launchJourneyService(
+        route: JourneyRouteOptionDto,
+        originName: String,
+        destName: String,
+    ) {
+        val ctx = getApplication<Application>()
+        JourneySessionBridge.configureSession(
+            route = route,
+            originName = originName,
+            destinationName = destName,
+            serverUrl = _uiState.value.serverUrl,
+        )
+        val intent = Intent(ctx, JourneyTrackingService::class.java)
+        ContextCompat.startForegroundService(ctx, intent)
+    }
+
+    fun endJourney() {
+        val ctx = getApplication<Application>()
+        if (JourneySessionBridge.activeSession.value != null) {
+            val intent = Intent(ctx, JourneyTrackingService::class.java).apply {
+                action = JourneyTrackingService.ACTION_END_JOURNEY
+            }
+            ctx.startService(intent)
+        } else {
+            JourneySessionBridge.clearCompletedSummary()
+            _uiState.update {
+                it.copy(
+                    step = AppStep.MAIN_TRACK,
+                    isLoadingJourneyRoute = false,
+                    journeyError = null,
+                )
+            }
+            restartPolling()
+        }
+    }
+
+    fun closeJourneySummaryToTracker() {
+        JourneySessionBridge.clearCompletedSummary()
+        _uiState.update {
+            it.copy(
+                journeySummary = null,
+                step = AppStep.MAIN_TRACK,
+            )
+        }
+        restartPolling()
+    }
+
+    fun startReturnTripFromSummary() {
+        val state = _uiState.value
+        val oldOrigin = state.corridors?.origin ?: state.selectedOriginStop
+        val oldDest = state.selectedDestStop
+            ?: state.activeJourneySession?.route?.stops?.lastOrNull()?.let {
+                StopDto(stopId = it.stopId, name = it.name, lat = it.lat, lon = it.lon)
+            }
+            ?: state.journeySummary?.let {
+                StopDto(stopId = "q_${it.destinationName.lowercase()}", name = it.destinationName, lat = 0.0, lon = 0.0)
+            }
+        JourneySessionBridge.clearCompletedSummary()
+        if (oldOrigin != null && oldDest != null) {
+            launchTripPair(
+                SavedTripPair(
+                    origin = oldDest,
+                    dest = oldOrigin,
+                    count = 1,
+                    lastUsedMs = System.currentTimeMillis(),
+                )
+            )
+        } else {
+            _uiState.update { it.copy(journeySummary = null, step = AppStep.ORIGIN_SETUP) }
+        }
+    }
+
+    fun refreshCellStoreStats() {
+        viewModelScope.launch {
+            val store = CellTowerStore(JourneySessionBridge.cellStoreFile(getApplication()))
+            store.load()
+            _uiState.update { it.copy(cellStoreStats = store.stats()) }
+        }
+    }
+
+    fun clearCellTowerData() {
+        val store = CellTowerStore(JourneySessionBridge.cellStoreFile(getApplication()))
+        store.clear()
+        _uiState.update { it.copy(cellStoreStats = CellStoreStats(0, 0L)) }
     }
 }

@@ -187,6 +187,30 @@ def test_fastapi_endpoints() -> None:
         assert "1072" in kg_ids
         assert len(kg_ids) < 12  # opposite-side stops excluded
 
+        r_journey = client.get(
+            "/api/journey-route",
+            params={
+                "origin_stop_id": body["origin"]["stop_id"],
+                "dest_q": "Kashmere Gate",
+                "route_ids": ",".join(body["corridors"][0]["route_ids"]),
+            },
+        )
+        assert r_journey.status_code == 200
+        j_data = r_journey.json()
+        assert j_data["error"] is None
+        assert len(j_data["routes"]) >= 1
+        first_route = j_data["routes"][0]
+        stops = first_route["stops"]
+        assert len(stops) >= 2
+        assert stops[0]["distance_from_origin_m"] == 0.0
+        assert stops[-1]["distance_from_origin_m"] > 0.0
+        assert all(
+            stops[i]["distance_from_origin_m"] <= stops[i + 1]["distance_from_origin_m"]
+            for i in range(len(stops) - 1)
+        )
+        assert len(first_route["polyline"]) >= 2
+        assert first_route["polyline"][0]["dist_m"] == 0.0
+
 
 def test_sibling_origin_bays_and_side_filtered_destinations(gtfs_index: GtfsIndex) -> None:
     # Wazirabad Crossing GT Road (1472) -> Kashmere Gate should pick up routes from sibling bays (644, 9735)
@@ -383,3 +407,57 @@ def test_ping_and_health_respond_immediately_while_initializing(gtfs_index: Gtfs
         resp = client.get("/api/stops/search", params={"q": "AIIMS", "limit": 1})
         assert resp.status_code == 200
         assert client.get("/health").json()["status"] == "ok"
+
+
+def test_cell_tower_repository_and_endpoints(gtfs_index: GtfsIndex, tmp_path, monkeypatch) -> None:
+    from backend.cell_towers import CellTowerPayload, CellTowerRepository
+
+    repo = CellTowerRepository(database_url="", sqlite_path=tmp_path / "cells.db")
+    try:
+        accepted, rejected = repo.merge_observations(
+            [
+                CellTowerPayload("LTE:404-11-10-101", 28.5672, 77.2077, 180.0, 2, 1000, ["2997", "invalid_stop"]),
+                CellTowerPayload("BAD:invalid", 28.5672, 77.2077, 180.0, 1, 1000, ["2997"]),
+                CellTowerPayload("LTE:404-11-10-102", 0.0, 0.0, 180.0, 1, 1000, ["2997"]),  # outside Delhi
+            ],
+            valid_stop_ids=set(gtfs_index.stops.keys()),
+        )
+        assert accepted == 1
+        assert rejected == 2
+
+        rows = repo.get_towers_for_stops(["2997"])
+        assert len(rows) == 1
+        assert rows[0]["key"] == "LTE:404-11-10-101"
+        assert rows[0]["stop_ids"] == ["2997"]
+    finally:
+        repo.close()
+
+    # Test API endpoints with temp DB via CELL_DB_PATH
+    monkeypatch.setenv("CELL_DB_PATH", str(tmp_path / "api_cells.db"))
+    monkeypatch.setenv("DATABASE_URL", "")
+    with TestClient(app) as client:
+        r_up = client.post(
+            "/api/cell-towers/upload",
+            json={
+                "records": [
+                    {
+                        "key": "NR:404-11-20-5555",
+                        "mean_lat": 28.56725,
+                        "mean_lon": 77.20773,
+                        "spread_radius_m": 210.0,
+                        "sample_count": 3,
+                        "last_seen_ms": 1700000000000,
+                        "stop_ids": ["2997", "3004"],
+                    }
+                ]
+            },
+        )
+        assert r_up.status_code == 200
+        assert r_up.json()["accepted"] == 1
+
+        r_dl = client.get("/api/cell-towers/by-stops", params={"stop_ids": "2997"})
+        assert r_dl.status_code == 200
+        recs = r_dl.json()["records"]
+        assert len(recs) == 1
+        assert recs[0]["key"] == "NR:404-11-20-5555"
+        assert set(recs[0]["stop_ids"]) == {"2997", "3004"}
