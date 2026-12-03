@@ -1,5 +1,6 @@
 """FastAPI server exposing Delhi stop search and swipeable vertical bus corridors."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 import logging
@@ -20,30 +21,77 @@ logger = logging.getLogger(__name__)
 
 
 class AppState:
-    index: GtfsIndex
-    tracker: RealtimeTracker
+    index: GtfsIndex | None = None
+    tracker: RealtimeTracker | None = None
+    ready_event: asyncio.Event | None = None
+    init_error: str | None = None
+    init_task: asyncio.Task[None] | None = None
 
 
 state = AppState()
 
 
+async def _initialize_app() -> None:
+    """Load GTFS static index and start OTD poller without blocking ASGI startup."""
+    try:
+        # Yield briefly so uvicorn finishes binding $PORT and serves /ping and /health immediately.
+        await asyncio.sleep(0.05)
+        settings = load_settings()
+        logger.info("Loading GTFS static index from %s...", settings.gtfs_zip_path)
+        index = await asyncio.to_thread(
+            load_or_build_gtfs_index, settings.gtfs_zip_path, settings.gtfs_cache_path
+        )
+        logger.info(
+            "GTFS index ready: %d stops, %d routes, %d canonical patterns",
+            len(index.stops),
+            len(index.routes),
+            len(index.patterns),
+        )
+        tracker = RealtimeTracker(index, settings)
+        await tracker.start()
+        state.index = index
+        state.tracker = tracker
+        state.init_error = None
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        state.init_error = str(exc)
+        logger.exception("Failed to initialize GTFS index: %s", exc)
+    finally:
+        if state.ready_event is not None:
+            state.ready_event.set()
+
+
+async def _require_ready() -> tuple[GtfsIndex, RealtimeTracker]:
+    """Wait for initial GTFS index load and return active index and tracker."""
+    if state.ready_event is not None and not state.ready_event.is_set():
+        await state.ready_event.wait()
+    if state.init_error or state.index is None or state.tracker is None:
+        raise HTTPException(
+            status_code=503,
+            detail=state.init_error or "Service is still initializing.",
+        )
+    return state.index, state.tracker
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings = load_settings()
-    logger.info("Loading GTFS static index from %s...", settings.gtfs_zip_path)
-    state.index = load_or_build_gtfs_index(settings.gtfs_zip_path, settings.gtfs_cache_path)
-    logger.info(
-        "GTFS index ready: %d stops, %d routes, %d canonical patterns",
-        len(state.index.stops),
-        len(state.index.routes),
-        len(state.index.patterns),
-    )
-    state.tracker = RealtimeTracker(state.index, settings)
-    await state.tracker.start()
+    state.index = None
+    state.tracker = None
+    state.init_error = None
+    state.ready_event = asyncio.Event()
+    state.init_task = asyncio.create_task(_initialize_app())
     try:
         yield
     finally:
-        await state.tracker.stop()
+        if state.init_task is not None and not state.init_task.done():
+            state.init_task.cancel()
+            try:
+                await state.init_task
+            except asyncio.CancelledError:
+                pass
+        if state.tracker is not None:
+            await state.tracker.stop()
 
 
 app = FastAPI(
@@ -83,6 +131,11 @@ def health_head() -> Response:
 
 @app.get("/health")
 def health() -> dict:
+    if state.index is None or state.tracker is None:
+        return {
+            "status": "error" if state.init_error else "initializing",
+            "error": state.init_error,
+        }
     return {
         "status": "ok",
         "stops_count": len(state.index.stops),
@@ -102,7 +155,7 @@ def health() -> dict:
 
 
 @app.get("/api/stops/search")
-def search_stops(
+async def search_stops(
     q: str = Query(..., min_length=1, description="Stop name search query"),
     limit: int = Query(20, ge=1, le=50),
     origin_stop_id: str | None = Query(
@@ -110,8 +163,9 @@ def search_stops(
         description="Optional starting stop_id to restrict results to stops on the journey side of the road",
     ),
 ) -> dict:
-    if origin_stop_id and origin_stop_id in state.index.stops:
-        matches = state.index.get_reachable_stops(origin_stop_id, query=q, limit=limit)
+    index, _ = await _require_ready()
+    if origin_stop_id and origin_stop_id in index.stops:
+        matches = await asyncio.to_thread(index.get_reachable_stops, origin_stop_id, query=q, limit=limit)
         return {
             "query": q,
             "stops": [
@@ -119,18 +173,19 @@ def search_stops(
                 for stop, _, dist_m in matches
             ],
         }
-    stops = state.index.search_stops(q, limit=limit)
+    stops = await asyncio.to_thread(index.search_stops, q, limit=limit)
     return {"query": q, "stops": [asdict(s) for s in stops]}
 
 
 @app.get("/api/stops/reachable")
-def reachable_stops(
+async def reachable_stops(
     origin_stop_id: str = Query(..., min_length=1, description="Starting stop_id"),
     limit: int = Query(50, ge=1, le=100),
 ) -> dict:
-    if origin_stop_id not in state.index.stops:
+    index, _ = await _require_ready()
+    if origin_stop_id not in index.stops:
         return {"origin_stop_id": origin_stop_id, "stops": []}
-    matches = state.index.get_reachable_stops(origin_stop_id, query="", limit=limit)
+    matches = await asyncio.to_thread(index.get_reachable_stops, origin_stop_id, query="", limit=limit)
     return {
         "origin_stop_id": origin_stop_id,
         "stops": [
@@ -141,13 +196,14 @@ def reachable_stops(
 
 
 @app.get("/api/stops/nearby")
-def nearby_stops(
+async def nearby_stops(
     lat: float = Query(..., ge=-90.0, le=90.0),
     lon: float = Query(..., ge=-180.0, le=180.0),
     radius_m: float = Query(500.0, ge=50.0, le=10000.0),
     limit: int = Query(12, ge=1, le=60),
 ) -> dict:
-    matches = state.index.nearby_stops(lat, lon, radius_m=radius_m, limit=limit)
+    index, _ = await _require_ready()
+    matches = await asyncio.to_thread(index.nearby_stops, lat, lon, radius_m=radius_m, limit=limit)
     return {
         "lat": lat,
         "lon": lon,
@@ -159,7 +215,7 @@ def nearby_stops(
 
 
 @app.get("/api/corridors")
-def get_corridors(
+async def get_corridors(
     dest_q: str = Query(..., min_length=1, description="Destination stop name or query"),
     origin_stop_id: str | None = Query(None, description="Explicit starting stop_id"),
     lat: float | None = Query(None, ge=-90.0, le=90.0),
@@ -171,9 +227,11 @@ def get_corridors(
             status_code=400,
             detail="Provide either origin_stop_id or both lat and lon.",
         )
-    return build_corridors_response(
-        index=state.index,
-        vehicles_by_route=state.tracker.vehicles_by_route,
+    index, tracker = await _require_ready()
+    return await asyncio.to_thread(
+        build_corridors_response,
+        index=index,
+        vehicles_by_route=tracker.vehicles_by_route,
         dest_query=dest_q,
         origin_stop_id=origin_stop_id,
         user_lat=lat,
@@ -183,15 +241,17 @@ def get_corridors(
 
 
 @app.get("/api/bus-details")
-def get_bus_details(
+async def get_bus_details(
     route_id: str = Query(..., min_length=1),
     vehicle_id: str | None = Query(None),
     origin_stop_id: str | None = Query(None),
     dest_q: str | None = Query(None),
 ) -> dict:
-    res = build_bus_details_response(
-        index=state.index,
-        vehicles_by_route=state.tracker.vehicles_by_route,
+    index, tracker = await _require_ready()
+    res = await asyncio.to_thread(
+        build_bus_details_response,
+        index=index,
+        vehicles_by_route=tracker.vehicles_by_route,
         route_id=route_id,
         vehicle_id=vehicle_id,
         origin_stop_id=origin_stop_id,

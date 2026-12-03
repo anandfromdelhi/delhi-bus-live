@@ -301,3 +301,85 @@ def test_prepared_polyline_and_async_ingest_consistency(gtfs_index: GtfsIndex) -
     assert sync_tracker.total_active_matched == 15
     assert async_tracker.total_active_matched == 15
     assert async_tracker.vehicles_by_route == sync_tracker.vehicles_by_route
+
+
+def test_corrupt_protobuf_does_not_crash_poller_or_stop(gtfs_index: GtfsIndex, tmp_path) -> None:
+    import asyncio
+
+    bad_pb = tmp_path / "corrupt.pb"
+    bad_pb.write_bytes(b"<html>502 bad gateway</html>")
+    settings = Settings(
+        otd_api_key="",
+        gtfs_zip_path=BASE_DIR / "data" / "delhi_buses_gtfs.zip",
+        gtfs_cache_path=BASE_DIR / "data" / "gtfs_index.pkl",
+        local_pb_path=bad_pb,
+        poll_interval_sec=15,
+        max_stale_sec=360,
+        max_off_route_m=1000.0,
+        default_speed_mps=5.0,
+    )
+
+    async def _run() -> None:
+        tracker = RealtimeTracker(gtfs_index, settings)
+        await tracker.start()
+        await asyncio.sleep(0.05)
+        assert tracker.last_error is not None
+        assert "OTD ingest failed" in tracker.last_error
+        await tracker.stop()
+
+    asyncio.run(_run())
+
+
+def test_gtfs_cache_ignores_mtime_changes(gtfs_index: GtfsIndex, tmp_path, monkeypatch) -> None:
+    import os
+    import pickle
+    import shutil
+    from backend import gtfs_index as gi
+
+    zip_copy = tmp_path / "gtfs.zip"
+    shutil.copy2(BASE_DIR / "data" / "delhi_buses_gtfs.zip", zip_copy)
+    cache_file = tmp_path / "cache.pkl"
+
+    sig = gi._file_signature(zip_copy)
+    with cache_file.open("wb") as f:
+        pickle.dump(
+            {"version": gi._CACHE_FORMAT_VERSION, "sig": sig, "index": gtfs_index},
+            f,
+            protocol=pickle.HIGHEST_PROTOCOL,
+        )
+
+    # Touch mtime (simulating container layer unpack across Render build -> runtime)
+    os.utime(zip_copy, (1_700_000_000, 1_700_000_000))
+
+    def _fail_rebuild(_path):
+        raise AssertionError("Should load prebuilt cache instead of rebuilding")
+
+    monkeypatch.setattr(gi, "build_gtfs_index", _fail_rebuild)
+    loaded = load_or_build_gtfs_index(zip_copy, cache_file)
+    assert len(loaded.stops) == len(gtfs_index.stops)
+
+
+def test_ping_and_health_respond_immediately_while_initializing(gtfs_index: GtfsIndex, monkeypatch) -> None:
+    import threading
+    from backend import main as backend_main
+
+    gate = threading.Event()
+    monkeypatch.setattr(
+        backend_main,
+        "load_or_build_gtfs_index",
+        lambda _zip, _cache: (gate.wait(timeout=5.0), gtfs_index)[1],
+    )
+
+    with TestClient(app) as client:
+        assert client.head("/ping").status_code == 200
+        assert client.get("/ping").json() == {"status": "ok"}
+        assert client.head("/health").status_code == 200
+        health_init = client.get("/health")
+        assert health_init.status_code == 200
+        assert health_init.json()["status"] == "initializing"
+
+        gate.set()
+        # Trigger _require_ready via a lightweight endpoint so background init finishes cleanly
+        resp = client.get("/api/stops/search", params={"q": "AIIMS", "limit": 1})
+        assert resp.status_code == 200
+        assert client.get("/health").json()["status"] == "ok"

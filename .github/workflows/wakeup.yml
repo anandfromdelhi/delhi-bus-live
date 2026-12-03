@@ -1,0 +1,29 @@
+name: Wake Render Backend
+
+on:
+  schedule:
+    # 23:15 UTC = 04:45 AM IST (gives headroom for GitHub Actions cron jitter before 05:00 AM IST)
+    - cron: "15 23 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  wakeup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wake Render service and wait for HTTP 200
+        run: |
+          echo "Pinging https://delhi-bus-live-api.onrender.com/ping ..."
+          curl -fsS -w "\n/ping HTTP %{http_code} in %{time_total}s\n" \
+            --max-time 240 \
+            --retry 3 \
+            --retry-delay 10 \
+            --retry-all-errors \
+            https://delhi-bus-live-api.onrender.com/ping
+
+      - name: Check /health status
+        run: |
+          curl -fsS --max-time 30 https://delhi-bus-live-api.onrender.com/health
+          echo ""

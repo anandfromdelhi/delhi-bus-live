@@ -94,17 +94,28 @@ class RealtimeTracker:
                 await self._task
             except asyncio.CancelledError:
                 pass
+            except Exception as exc:
+                logger.warning("Realtime poll loop exited with error during stop: %s", exc)
             self._task = None
 
+    async def _safe_poll_once(self) -> None:
+        try:
+            await self.poll_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.last_error = f"OTD poll error: {exc}"
+            logger.warning(self.last_error)
+
     async def _poll_loop(self) -> None:
-        await self.poll_once()
+        await self._safe_poll_once()
         while not self._stop_event.is_set():
             try:
                 await asyncio.wait_for(
                     self._stop_event.wait(), timeout=self.settings.poll_interval_sec
                 )
             except asyncio.TimeoutError:
-                await self.poll_once()
+                await self._safe_poll_once()
 
     async def poll_once(self) -> None:
         """Fetch latest VehiclePositions.pb from OTD (or local snapshot) and process."""
@@ -121,7 +132,6 @@ class RealtimeTracker:
                         resp.raise_for_status()
                         raw_bytes = resp.content
                         self.source_mode = "otd_live"
-                        self.last_error = None
                         last_exc = None
                         break
                 except Exception as exc:
@@ -134,14 +144,18 @@ class RealtimeTracker:
         elif self.settings.local_pb_path and self.settings.local_pb_path.exists():
             raw_bytes = self.settings.local_pb_path.read_bytes()
             self.source_mode = f"local_snapshot:{self.settings.local_pb_path}"
-            self.last_error = None
         else:
             self.source_mode = "no_api_key"
             self.last_error = "Set OTD_API_KEY (or LOCAL_PB_PATH) in .env to enable live tracking."
 
         if raw_bytes:
-            await self.ingest_pb_bytes_async(raw_bytes)
-            self.last_poll_wall_ts = time.time()
+            try:
+                await self.ingest_pb_bytes_async(raw_bytes)
+                self.last_poll_wall_ts = time.time()
+                self.last_error = None
+            except Exception as exc:
+                self.last_error = f"OTD ingest failed: {exc}"
+                logger.warning(self.last_error)
 
     @staticmethod
     def _parse_feed(raw_bytes: bytes) -> tuple[gtfs_realtime_pb2.FeedMessage, int]:

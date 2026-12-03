@@ -4,7 +4,10 @@ from array import array
 from collections import Counter, defaultdict
 import csv
 from dataclasses import dataclass
+import gc
+import hashlib
 import io
+import logging
 import pickle
 import re
 from pathlib import Path
@@ -12,6 +15,8 @@ from typing import Sequence
 import zipfile
 
 from backend.geo import approx_dist_m, haversine_m, project_point_to_polyline
+
+logger = logging.getLogger(__name__)
 
 _DIR_SUFFIX_RE = re.compile(r"(?:UP|DOWN)$", re.IGNORECASE)
 _PAREN_RE = re.compile(r"\([^)]*\)")
@@ -548,22 +553,45 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
     )
 
 
-_CACHE_FORMAT_VERSION = 3
+_CACHE_FORMAT_VERSION = 4
+
+
+def _file_signature(path: Path) -> tuple[int, str]:
+    """Return content-based (size_bytes, sha256) signature stable across container builds."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return (path.stat().st_size, h.hexdigest())
 
 
 def load_or_build_gtfs_index(zip_path: Path, cache_path: Path) -> GtfsIndex:
     """Load cached GtfsIndex if fresh relative to zip_path, else rebuild and cache."""
-    stat = zip_path.stat()
-    sig = (stat.st_mtime_ns, stat.st_size)
+    sig = _file_signature(zip_path)
 
     if cache_path.exists():
         try:
-            with cache_path.open("rb") as f:
-                payload = pickle.load(f)
+            gc_was_enabled = gc.isenabled()
+            gc.disable()
+            try:
+                with cache_path.open("rb") as f:
+                    payload = pickle.load(f)
+            finally:
+                if gc_was_enabled:
+                    gc.enable()
             if payload.get("version") == _CACHE_FORMAT_VERSION and payload.get("sig") == sig:
+                logger.info("Loaded prebuilt GTFS cache from %s", cache_path)
                 return payload["index"]
-        except Exception:
-            pass
+            logger.warning(
+                "GTFS cache mismatch at %s (version=%s); rebuilding from %s",
+                cache_path,
+                payload.get("version"),
+                zip_path,
+            )
+        except Exception as exc:
+            logger.warning("Failed to load GTFS cache %s (%s); rebuilding from %s", cache_path, exc, zip_path)
+    else:
+        logger.info("No GTFS cache at %s; building from %s", cache_path, zip_path)
 
     index = build_gtfs_index(zip_path)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
