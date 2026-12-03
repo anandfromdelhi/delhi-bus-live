@@ -4,23 +4,37 @@ from array import array
 from collections import Counter, defaultdict
 import csv
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 import gc
 import hashlib
 import io
 import logging
+import math
 import pickle
 import re
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence, TypeVar
 import zipfile
 
-from backend.geo import approx_dist_m, haversine_m, project_point_to_polyline
+from backend.geo import (
+    approx_dist_m,
+    bearing_deg,
+    bearing_to_cardinal,
+    haversine_m,
+    interpolate_shape_point,
+    project_point_to_polyline,
+)
 
 logger = logging.getLogger(__name__)
 
 _DIR_SUFFIX_RE = re.compile(r"(?:UP|DOWN)$", re.IGNORECASE)
 _PAREN_RE = re.compile(r"\([^)]*\)")
 _WS_RE = re.compile(r"\s+")
+_PUNCT_RE = re.compile(r"[/,\-().]+")
+_DIGIT_RE = re.compile(r"\d+")
+_ALPHA_NUM_SPLIT_RE = re.compile(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])")
+_CARDINAL_ORDER = {"N": 0, "E": 1, "S": 2, "W": 3}
+_T = TypeVar("_T")
 _GENERIC_STOP_TOKENS = frozenset(
     {
         "road", "marg", "gate", "stop", "stand", "bus", "depot", "metro",
@@ -37,6 +51,90 @@ def _meaningful_stop_tokens(name: str) -> set[str]:
     return meaningful or set(tokens)
 
 
+def _canon_stop_tokens(name: str) -> tuple[str, ...]:
+    cleaned = _PUNCT_RE.sub(" ", name.lower())
+    cleaned = _ALPHA_NUM_SPLIT_RE.sub(" ", cleaned)
+    tokens = [t for t in cleaned.split() if t and t != "and"]
+    return tuple(sorted(set(tokens)))
+
+
+def are_similar_stop_names(name_a: str, name_b: str) -> bool:
+    """Return True if two stop names represent the same physical stop / junction."""
+    a_l = _WS_RE.sub(" ", name_a.strip().lower())
+    b_l = _WS_RE.sub(" ", name_b.strip().lower())
+    if a_l == b_l:
+        return True
+    # Different sector / gate / block numbers must never be grouped together
+    if sorted(set(_DIGIT_RE.findall(a_l))) != sorted(set(_DIGIT_RE.findall(b_l))):
+        return False
+    toks_a = _canon_stop_tokens(a_l)
+    toks_b = _canon_stop_tokens(b_l)
+    if not toks_a or not toks_b:
+        return False
+    if toks_a == toks_b:
+        return True
+    if abs(len(toks_a) - len(toks_b)) > 1:
+        return False
+    if SequenceMatcher(None, " ".join(toks_a), " ".join(toks_b)).ratio() >= 0.84:
+        return True
+    short, long = (toks_a, toks_b) if len(toks_a) <= len(toks_b) else (toks_b, toks_a)
+    used: set[int] = set()
+    for t in short:
+        best_j, best_r = -1, 0.0
+        for j, u in enumerate(long):
+            if j in used:
+                continue
+            r = 1.0 if t == u else SequenceMatcher(None, t, u).ratio()
+            if r > best_r:
+                best_r, best_j = r, j
+        if best_r < 0.78:
+            return False
+        used.add(best_j)
+    return True
+
+
+def stops_same_road_group(a: "StopInfo", b: "StopInfo", max_dist_m: float = 600.0) -> bool:
+    """Return True if stops a and b are nearby opposite-side / same-junction siblings."""
+    if a.stop_id == b.stop_id:
+        return True
+    if approx_dist_m(a.lat, a.lon, b.lat, b.lon) > max_dist_m:
+        return False
+    return are_similar_stop_names(a.name, b.name)
+
+
+def _group_adjacent_stops(
+    items: Sequence[_T],
+    get_stop: Callable[[_T], "StopInfo"],
+    sort_cardinal: bool = True,
+) -> list[_T]:
+    """Pull nearby opposite-side / similar-name stops into contiguous groups."""
+    grouped: list[_T] = []
+    used: set[int] = set()
+    for i, item in enumerate(items):
+        if i in used:
+            continue
+        anchor = get_stop(item)
+        grp: list[_T] = [item]
+        used.add(i)
+        for j in range(i + 1, len(items)):
+            if j in used:
+                continue
+            cand = get_stop(items[j])
+            if stops_same_road_group(anchor, cand):
+                grp.append(items[j])
+                used.add(j)
+        if sort_cardinal and len(grp) > 1:
+            grp.sort(
+                key=lambda x: (
+                    _CARDINAL_ORDER.get(get_stop(x).road_dir, 4),
+                    get_stop(x).name.lower(),
+                    get_stop(x).stop_id,
+                )
+            )
+        grouped.extend(grp)
+    return grouped
+
+
 @dataclass(frozen=True)
 class StopInfo:
     stop_id: str
@@ -45,6 +143,8 @@ class StopInfo:
     lat: float
     lon: float
     towards_label: str = ""
+    bearing_deg: float | None = None
+    road_dir: str = ""
 
 
 @dataclass(frozen=True)
@@ -135,8 +235,9 @@ class GtfsIndex:
             elif all(tok in name_l for tok in tokens):
                 contains.append(s)
 
-        results = exact + prefix + contains
-        return results[:limit]
+        candidates = (exact + prefix + contains)[: max(limit * 3, 80)]
+        grouped = _group_adjacent_stops(candidates, lambda s: s, sort_cardinal=True)
+        return grouped[:limit]
 
     def resolve_destination_stop_ids(self, dest_query: str) -> set[str]:
         """Resolve a destination query into all matching physical stop_ids.
@@ -176,7 +277,12 @@ class GtfsIndex:
             if d <= radius_m:
                 candidates.append((s, d))
         candidates.sort(key=lambda item: item[1])
-        return candidates[:limit]
+        grouped = _group_adjacent_stops(
+            candidates[: max(limit * 2, 30)],
+            lambda item: item[0],
+            sort_cardinal=False,
+        )
+        return grouped[:limit]
 
     def find_matching_routes(
         self, origin_stop_id: str, dest_stop_ids: set[str]
@@ -282,7 +388,12 @@ class GtfsIndex:
                 if sid in self.stops
             ]
             items.sort(key=lambda item: (item[2], -item[1], item[0].name))
-            return items[:limit]
+            grouped = _group_adjacent_stops(
+                items[: max(limit * 2, 120)],
+                lambda item: item[0],
+                sort_cardinal=True,
+            )
+            return grouped[:limit]
 
         exact: list[tuple[StopInfo, int, float]] = []
         prefix: list[tuple[StopInfo, int, float]] = []
@@ -304,7 +415,9 @@ class GtfsIndex:
         exact.sort(key=key_fn)
         prefix.sort(key=key_fn)
         contains.sort(key=key_fn)
-        return (exact + prefix + contains)[:limit]
+        candidates = (exact + prefix + contains)[: max(limit * 3, 80)]
+        grouped = _group_adjacent_stops(candidates, lambda item: item[0], sort_cardinal=True)
+        return grouped[:limit]
 
 
 def _clean_route_number(gtfs_name: str) -> str:
@@ -514,11 +627,20 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
             if label_target and label_target != raw_stops[sid].name:
                 stop_downstream_counter[sid][label_target] += 1
 
-    # 7. Enrich StopInfo with human-readable "Towards ..." labels
+    # 7. Enrich StopInfo with human-readable "Towards ..." labels and road bearings
     stops: dict[str, StopInfo] = {}
     for sid, s in raw_stops.items():
         top_targets = [name for name, _ in stop_downstream_counter[sid].most_common(2)]
         towards = f"Towards {' / '.join(top_targets)}" if top_targets else ""
+        b_deg = _compute_stop_bearing(
+            stop_id=sid,
+            stops=raw_stops,
+            shapes=shapes,
+            patterns=patterns,
+            pattern_by_route_shape=pattern_by_route_shape,
+            stop_to_routes=stop_to_routes,
+            stop_to_variants=stop_to_variants,
+        )
         stops[sid] = StopInfo(
             stop_id=s.stop_id,
             stop_code=s.stop_code,
@@ -526,6 +648,8 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
             lat=s.lat,
             lon=s.lon,
             towards_label=towards,
+            bearing_deg=b_deg,
+            road_dir=bearing_to_cardinal(b_deg),
         )
 
     used_shapes = {
@@ -553,7 +677,71 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
     )
 
 
-_CACHE_FORMAT_VERSION = 4
+def _compute_stop_bearing(
+    stop_id: str,
+    stops: dict[str, StopInfo],
+    shapes: dict[str, ShapePolyline],
+    patterns: dict[str, RoutePattern],
+    pattern_by_route_shape: dict[tuple[str, str], RoutePattern],
+    stop_to_routes: dict[str, list[tuple[str, int]]],
+    stop_to_variants: dict[str, list[tuple[str, str, int]]],
+) -> float | None:
+    """Compute dominant road direction bearing [0, 360) at stop_id from shapes or adjacent stops."""
+    angles: list[float] = []
+
+    def _collect(entries: Sequence[tuple[str, str, int]], use_shape: bool) -> None:
+        for rid, shid, oidx in entries:
+            pat = pattern_by_route_shape.get((rid, shid))
+            if pat is None:
+                continue
+            if use_shape:
+                shape = shapes.get(shid)
+                if shape is not None and len(shape.lats) >= 2:
+                    d = pat.stop_dists_m[oidx]
+                    d0 = max(0.0, d - 30.0)
+                    d1 = min(shape.total_length_m, d + 60.0)
+                    if d1 - d0 < 10.0:
+                        d0 = max(0.0, d - 60.0)
+                        d1 = min(shape.total_length_m, d + 30.0)
+                    if d1 - d0 >= 5.0:
+                        lat0, lon0 = interpolate_shape_point(shape.lats, shape.lons, shape.cum_dist_m, d0)
+                        lat1, lon1 = interpolate_shape_point(shape.lats, shape.lons, shape.cum_dist_m, d1)
+                        if abs(lat1 - lat0) > 1e-7 or abs(lon1 - lon0) > 1e-7:
+                            angles.append(bearing_deg(lat0, lon0, lat1, lon1))
+            else:
+                s = stops.get(stop_id)
+                if s is None:
+                    continue
+                if oidx + 1 < len(pat.stop_ids):
+                    ns = stops.get(pat.stop_ids[oidx + 1])
+                    if ns and (abs(ns.lat - s.lat) > 1e-7 or abs(ns.lon - s.lon) > 1e-7):
+                        angles.append(bearing_deg(s.lat, s.lon, ns.lat, ns.lon))
+                elif oidx - 1 >= 0:
+                    ps = stops.get(pat.stop_ids[oidx - 1])
+                    if ps and (abs(s.lat - ps.lat) > 1e-7 or abs(s.lon - ps.lon) > 1e-7):
+                        angles.append(bearing_deg(ps.lat, ps.lon, s.lat, s.lon))
+
+    canon_entries = [
+        (rid, patterns[rid].shape_id, oidx)
+        for rid, oidx in stop_to_routes.get(stop_id, [])
+        if rid in patterns
+    ]
+    _collect(canon_entries, use_shape=True)
+    if not angles:
+        _collect(stop_to_variants.get(stop_id, []), use_shape=True)
+    if not angles:
+        _collect(canon_entries or stop_to_variants.get(stop_id, []), use_shape=False)
+    if not angles:
+        return None
+
+    sx = sum(math.sin(math.radians(a)) for a in angles)
+    cx = sum(math.cos(math.radians(a)) for a in angles)
+    if abs(sx) < 1e-9 and abs(cx) < 1e-9:
+        return round(angles[0], 1)
+    return round((math.degrees(math.atan2(sx, cx)) + 360.0) % 360.0, 1)
+
+
+_CACHE_FORMAT_VERSION = 5
 
 
 def _file_signature(path: Path) -> tuple[int, str]:

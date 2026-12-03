@@ -15,6 +15,8 @@ data class StopDto(
     @SerialName("towards_label") val towardsLabel: String = "",
     @SerialName("distance_from_user_m") val distanceFromUserM: Double? = null,
     @SerialName("distance_m") val distanceM: Double? = null,
+    @SerialName("bearing_deg") val bearingDeg: Double? = null,
+    @SerialName("road_dir") val roadDir: String = "",
 )
 
 @Immutable

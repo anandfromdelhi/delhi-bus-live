@@ -285,7 +285,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     radiusM = 6000.0,
                     limit = 50,
                 )
-                val originCandidates = nearby.stops.take(10)
+                val originCandidates = nearby.stops.take(12)
                 _uiState.update { state ->
                     val newOrigin = if (autoSelectOrigin) {
                         originCandidates.firstOrNull() ?: state.selectedOriginStop

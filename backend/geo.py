@@ -29,6 +29,56 @@ def approx_dist_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return math.hypot(dx, dy)
 
 
+def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Return initial true bearing in degrees [0, 360) where 0=North, 90=East, 180=South, 270=West."""
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    dlon = math.radians(lon2 - lon1)
+    y = math.sin(dlon) * math.cos(phi2)
+    x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(dlon)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+
+def bearing_to_cardinal(deg: float | None) -> str:
+    """Map true bearing [0, 360) to cardinal direction ('N', 'E', 'S', 'W') with North=up."""
+    if deg is None or math.isnan(deg):
+        return ""
+    norm = deg % 360.0
+    if norm < 45.0 or norm >= 315.0:
+        return "N"
+    if norm < 135.0:
+        return "E"
+    if norm < 225.0:
+        return "S"
+    return "W"
+
+
+def interpolate_shape_point(
+    lats: Sequence[float],
+    lons: Sequence[float],
+    cum_dist_m: Sequence[float],
+    target_m: float,
+) -> tuple[float, float]:
+    """Interpolate (lat, lon) along a polyline at cumulative distance target_m."""
+    n = len(cum_dist_m)
+    if n == 0:
+        return 0.0, 0.0
+    if target_m <= cum_dist_m[0]:
+        return float(lats[0]), float(lons[0])
+    if target_m >= cum_dist_m[-1]:
+        return float(lats[-1]), float(lons[-1])
+    for i in range(n - 1):
+        d0 = float(cum_dist_m[i])
+        d1 = float(cum_dist_m[i + 1])
+        if d0 <= target_m <= d1:
+            span = d1 - d0
+            t = ((target_m - d0) / span) if span > 1e-6 else 0.0
+            lat = float(lats[i]) + t * (float(lats[i + 1]) - float(lats[i]))
+            lon = float(lons[i]) + t * (float(lons[i + 1]) - float(lons[i]))
+            return lat, lon
+    return float(lats[-1]), float(lons[-1])
+
+
 @dataclass(frozen=True)
 class PreparedPolyline:
     """Pre-scaled planar meter polyline with bounding box for fast repeated snapping."""

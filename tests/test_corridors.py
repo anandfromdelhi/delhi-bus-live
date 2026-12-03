@@ -461,3 +461,61 @@ def test_cell_tower_repository_and_endpoints(gtfs_index: GtfsIndex, tmp_path, mo
         assert len(recs) == 1
         assert recs[0]["key"] == "NR:404-11-20-5555"
         assert set(recs[0]["stop_ids"]) == {"2997", "3004"}
+
+
+def test_stop_road_direction_and_opposite_side_grouping(gtfs_index: GtfsIndex) -> None:
+    from backend.geo import bearing_deg, bearing_to_cardinal
+
+    assert bearing_to_cardinal(0.0) == "N"
+    assert bearing_to_cardinal(350.0) == "N"
+    assert bearing_to_cardinal(90.0) == "E"
+    assert bearing_to_cardinal(114.4) == "E"
+    assert bearing_to_cardinal(180.0) == "S"
+    assert bearing_to_cardinal(270.0) == "W"
+    assert bearing_to_cardinal(293.6) == "W"
+    assert bearing_deg(28.60, 77.20, 28.61, 77.20) == pytest.approx(0.0, abs=0.5)
+    assert bearing_deg(28.60, 77.20, 28.60, 77.21) == pytest.approx(90.0, abs=0.5)
+
+    # Rama Vihar opposite sides: Eastbound (60) and Westbound (7553)
+    rama = gtfs_index.search_stops("Rama Vihar", limit=10)
+    rama_dirs = {s.stop_id: s.road_dir for s in rama}
+    assert rama_dirs["60"] == "E"
+    assert rama_dirs["7553"] == "W"
+    assert [s.stop_id for s in rama[:2]] == ["60", "7553"]
+
+    # Swapped slash names at AIIMS / Safdurjung Hospital must be grouped adjacently
+    aiims = gtfs_index.search_stops("AIIMS", limit=20)
+    aiims_ids = [s.stop_id for s in aiims]
+    idx_2997 = aiims_ids.index("2997")
+    idx_3004 = aiims_ids.index("3004")
+    assert abs(idx_2997 - idx_3004) == 1
+    assert gtfs_index.stops["2997"].road_dir == "N"
+    assert gtfs_index.stops["3004"].road_dir == "S"
+
+    # Distant neighborhoods with identical names (ESI Hospital) must NOT be grouped together
+    esi = gtfs_index.search_stops("ESI Hospital", limit=20)
+    assert len(esi) >= 4
+    # First group is a nearby pair (<600m), not merged with far-away ESI Hospital stops
+    from backend.geo import haversine_m
+    assert haversine_m(esi[0].lat, esi[0].lon, esi[1].lat, esi[1].lon) < 600.0
+    if len(esi) >= 3:
+        assert haversine_m(esi[0].lat, esi[0].lon, esi[2].lat, esi[2].lon) > 600.0
+
+    # Minor spelling variants (Janakpuri vs Jankpuri, Jalib vs Zalib) on opposite sides group together
+    janak = gtfs_index.search_stops("Janakpuri East Metro Station", limit=10)
+    janak_ids = [s.stop_id for s in janak]
+    assert abs(janak_ids.index("7752") - janak_ids.index("6244")) == 1
+
+    # API payloads expose bearing_deg and road_dir
+    with TestClient(app) as client:
+        r_search = client.get("/api/stops/search", params={"q": "Rama Vihar", "limit": 5})
+        assert r_search.status_code == 200
+        stops = r_search.json()["stops"]
+        assert stops[0]["road_dir"] == "E"
+        assert stops[1]["road_dir"] == "W"
+        assert isinstance(stops[0]["bearing_deg"], float)
+
+        r_near = client.get("/api/stops/nearby", params={"lat": 28.7287, "lon": 77.0458, "radius_m": 400, "limit": 5})
+        assert r_near.status_code == 200
+        near_ids = [s["stop_id"] for s in r_near.json()["stops"]]
+        assert abs(near_ids.index("60") - near_ids.index("7553")) == 1

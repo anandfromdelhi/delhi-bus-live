@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass
 import re
 
+from backend.geo import interpolate_shape_point
 from backend.gtfs_index import GtfsIndex, RoutePattern, StopInfo, _meaningful_stop_tokens
 from backend.realtime import LiveVehicle
 
@@ -31,6 +32,21 @@ class StopView:
     lon: float
     towards_label: str
     distance_from_user_m: float | None = None
+    bearing_deg: float | None = None
+    road_dir: str = ""
+
+
+def _stop_to_view(stop: StopInfo, distance_m: float | None = None) -> StopView:
+    return StopView(
+        stop_id=stop.stop_id,
+        name=stop.name,
+        lat=stop.lat,
+        lon=stop.lon,
+        towards_label=stop.towards_label,
+        distance_from_user_m=round(distance_m, 1) if distance_m is not None else None,
+        bearing_deg=stop.bearing_deg,
+        road_dir=stop.road_dir,
+    )
 
 
 @dataclass(frozen=True)
@@ -326,20 +342,7 @@ def _build_alternate_origins(
         if not cand_routes and not same_name and not shares_name:
             continue
         priority = 0 if same_name else (1 if shares_name else 2)
-        ranked.append(
-            (
-                priority,
-                d_m,
-                StopView(
-                    stop_id=cand_stop.stop_id,
-                    name=cand_stop.name,
-                    lat=cand_stop.lat,
-                    lon=cand_stop.lon,
-                    towards_label=cand_stop.towards_label,
-                    distance_from_user_m=round(d_m, 1),
-                ),
-            )
-        )
+        ranked.append((priority, d_m, _stop_to_view(cand_stop, d_m)))
 
     ranked.sort(key=lambda item: (item[0], item[1]))
     return [item[2] for item in ranked]
@@ -389,17 +392,7 @@ def _resolve_origin_and_routes(
                 break
         if selected_origin is None:
             selected_origin, selected_dist_m = near[0]
-            alternate_origins = [
-                StopView(
-                    stop_id=s.stop_id,
-                    name=s.name,
-                    lat=s.lat,
-                    lon=s.lon,
-                    towards_label=s.towards_label,
-                    distance_from_user_m=round(d_m, 1),
-                )
-                for s, d_m in near[1:6]
-            ]
+            alternate_origins = [_stop_to_view(s, d_m) for s, d_m in near[1:6]]
         return selected_origin, selected_dist_m, alternate_origins, matched_routes, None
 
     return None, None, [], [], "Provide either origin_stop_id or (lat, lon)."
@@ -554,14 +547,7 @@ def build_corridors_response(
 
     corridors = _group_routes_by_physical_road(route_matches)
 
-    origin_view = StopView(
-        stop_id=selected_origin.stop_id,
-        name=selected_origin.name,
-        lat=selected_origin.lat,
-        lon=selected_origin.lon,
-        towards_label=selected_origin.towards_label,
-        distance_from_user_m=round(selected_dist_m, 1) if selected_dist_m is not None else None,
-    )
+    origin_view = _stop_to_view(selected_origin, selected_dist_m)
 
     return {
         "error": None,
@@ -694,32 +680,6 @@ def build_bus_details_response(
     }
 
 
-def _interpolate_shape_point(
-    lats: object,
-    lons: object,
-    cum_dist_m: object,
-    target_m: float,
-) -> tuple[float, float]:
-    """Interpolate (lat, lon) along a polyline at cumulative distance target_m."""
-    n = len(cum_dist_m)  # type: ignore[arg-type]
-    if n == 0:
-        return 0.0, 0.0
-    if target_m <= cum_dist_m[0]:  # type: ignore[index]
-        return float(lats[0]), float(lons[0])  # type: ignore[index]
-    if target_m >= cum_dist_m[-1]:  # type: ignore[index]
-        return float(lats[-1]), float(lons[-1])  # type: ignore[index]
-    for i in range(n - 1):
-        d0 = float(cum_dist_m[i])  # type: ignore[index]
-        d1 = float(cum_dist_m[i + 1])  # type: ignore[index]
-        if d0 <= target_m <= d1:
-            span = d1 - d0
-            t = ((target_m - d0) / span) if span > 1e-6 else 0.0
-            lat = float(lats[i]) + t * (float(lats[i + 1]) - float(lats[i]))  # type: ignore[index]
-            lon = float(lons[i]) + t * (float(lons[i + 1]) - float(lons[i]))  # type: ignore[index]
-            return lat, lon
-    return float(lats[-1]), float(lons[-1])  # type: ignore[index]
-
-
 def _clip_route_polyline(
     index: GtfsIndex,
     shape_id: str,
@@ -740,7 +700,7 @@ def _clip_route_polyline(
             for s in fallback_stops
         ]
 
-    start_lat, start_lon = _interpolate_shape_point(shape.lats, shape.lons, shape.cum_dist_m, start_m)
+    start_lat, start_lon = interpolate_shape_point(shape.lats, shape.lons, shape.cum_dist_m, start_m)
     points: list[dict] = [{"lat": round(start_lat, 6), "lon": round(start_lon, 6), "dist_m": 0.0}]
     last_kept_m = start_m
 
@@ -758,7 +718,7 @@ def _clip_route_polyline(
         )
         last_kept_m = float(cd)
 
-    end_lat, end_lon = _interpolate_shape_point(shape.lats, shape.lons, shape.cum_dist_m, end_m)
+    end_lat, end_lon = interpolate_shape_point(shape.lats, shape.lons, shape.cum_dist_m, end_m)
     points.append(
         {
             "lat": round(end_lat, 6),

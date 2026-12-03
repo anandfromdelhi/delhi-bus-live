@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Flag
@@ -68,6 +69,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -91,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -660,6 +663,8 @@ private fun StopSelectionScreen(
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val isExpanded = query.isNotEmpty() || showGpsResults
+    val groupedIdleBottom = remember(idleBottomStops) { groupOppositeRoadStops(idleBottomStops) }
+    val groupedResults = remember(results) { groupOppositeRoadStops(results) }
 
     BackHandler(enabled = isExpanded) {
         focusManager.clearFocus()
@@ -823,13 +828,13 @@ private fun StopSelectionScreen(
                                 .weight(1f)
                                 .fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(idleBottomStops, key = { "side_${it.stopId}" }) { stop ->
-                                StopOptionRow(
-                                    stop = stop,
-                                    selected = selectedStopId == stop.stopId,
-                                    onClick = {
+                            items(groupedIdleBottom, key = { "side_${it.key}" }) { group ->
+                                StopGroupCard(
+                                    group = group,
+                                    selectedStopId = selectedStopId,
+                                    onSelectStop = { stop ->
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         focusManager.clearFocus()
                                         onSelectStop(stop)
@@ -902,13 +907,13 @@ private fun StopSelectionScreen(
                                 .weight(1f)
                                 .fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(results, key = { "opt_${it.stopId}" }) { stop ->
-                                StopOptionRow(
-                                    stop = stop,
-                                    selected = selectedStopId == stop.stopId,
-                                    onClick = {
+                            items(groupedResults, key = { "opt_${it.key}" }) { group ->
+                                StopGroupCard(
+                                    group = group,
+                                    selectedStopId = selectedStopId,
+                                    onSelectStop = { stop ->
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         focusManager.clearFocus()
                                         onSelectStop(stop)
@@ -931,6 +936,7 @@ private fun GpsOptionRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val nearestLabel = nearestStop?.let { stop ->
+        val dirArrow = stop.compassDirection()?.let { " ${it.arrow}" }.orEmpty()
         val distM = stop.distanceM ?: stop.distanceFromUserM
         if (distM != null) {
             val distText = if (distM < 1000.0) {
@@ -938,9 +944,9 @@ private fun GpsOptionRow(
             } else {
                 String.format(Locale.US, "%.1f km", distM / 1000.0)
             }
-            "Nearest: ${stop.name} ($distText)"
+            "Nearest: ${stop.name}$dirArrow ($distText)"
         } else {
-            "Nearest: ${stop.name}"
+            "Nearest: ${stop.name}$dirArrow"
         }
     }
 
@@ -991,6 +997,49 @@ private fun GpsOptionRow(
 }
 
 @Composable
+private fun DirectionArrowBadge(direction: CompassDirection) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.ArrowUpward,
+            contentDescription = "Heading ${direction.label}",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .padding(horizontal = 5.dp, vertical = 2.dp)
+                .size(14.dp)
+                .rotate(direction.iconDegrees),
+        )
+    }
+}
+
+@Composable
+private fun StopNameWithDirection(
+    stop: StopDto,
+    modifier: Modifier = Modifier,
+) {
+    val dir = stop.compassDirection()
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stop.name,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (dir != null) {
+            DirectionArrowBadge(direction = dir)
+        }
+    }
+}
+
+@Composable
 private fun FrequentStopRow(
     stop: StopDto,
     onClick: () -> Unit,
@@ -1014,13 +1063,7 @@ private fun FrequentStopRow(
                 modifier = Modifier.size(16.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stop.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                StopNameWithDirection(stop = stop)
                 if (stop.towardsLabel.isNotBlank()) {
                     Text(
                         text = stop.towardsLabel,
@@ -1029,6 +1072,55 @@ private fun FrequentStopRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StopGroupCard(
+    group: StopGroup,
+    selectedStopId: String?,
+    onSelectStop: (StopDto) -> Unit,
+) {
+    if (group.stops.size <= 1) {
+        val stop = group.stops.firstOrNull() ?: return
+        StopOptionRow(
+            stop = stop,
+            selected = selectedStopId == stop.stopId,
+            onClick = { onSelectStop(stop) },
+        )
+        return
+    }
+
+    val hasSelected = group.stops.any { it.stopId == selectedStopId }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (hasSelected) DeepTealAccent else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            group.stops.forEachIndexed { idx, stop ->
+                if (idx > 0) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    )
+                }
+                val isSelected = selectedStopId == stop.stopId
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (isSelected) SoftCyan.copy(alpha = 0.45f) else Color.Transparent
+                        )
+                        .clickable { onSelectStop(stop) },
+                ) {
+                    StopOptionRowContent(stop = stop)
                 }
             }
         }
@@ -1052,49 +1144,50 @@ private fun StopOptionRow(
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        StopOptionRowContent(stop = stop)
+    }
+}
+
+@Composable
+private fun StopOptionRowContent(stop: StopDto) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            StopNameWithDirection(stop = stop)
+            if (stop.towardsLabel.isNotBlank()) {
                 Text(
-                    text = stop.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
+                    text = stop.towardsLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (stop.towardsLabel.isNotBlank()) {
-                    Text(
-                        text = stop.towardsLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-            val distM = stop.distanceM ?: stop.distanceFromUserM
-            if (distM != null) {
-                Spacer(Modifier.width(8.dp))
-                val label = if (distM < 1000.0) {
-                    "${distM.roundToInt()} m"
-                } else {
-                    String.format(java.util.Locale.US, "%.1f km", distM / 1000.0)
-                }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = SkyBlueLight.copy(alpha = 0.35f),
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
+        }
+        val distM = stop.distanceM ?: stop.distanceFromUserM
+        if (distM != null) {
+            Spacer(Modifier.width(8.dp))
+            val label = if (distM < 1000.0) {
+                "${distM.roundToInt()} m"
+            } else {
+                String.format(Locale.US, "%.1f km", distM / 1000.0)
+            }
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = SkyBlueLight.copy(alpha = 0.35f),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
         }
     }
