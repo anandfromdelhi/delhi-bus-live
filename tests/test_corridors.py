@@ -104,6 +104,9 @@ def test_shared_road_merges_multiple_routes_and_clusters_buses(gtfs_index: GtfsI
     bus_ids = [b["vehicle_id"] for b in road["approaching_buses"]]
     assert bus_ids == ["DL51EV1001", "DL1PD2002", "DL1PD2003"]
     assert "DL1PD9999_PASSED" not in bus_ids
+    assert all(b["lat"] is not None and b["lon"] is not None for b in road["approaching_buses"])
+    assert all(b["expected_lat"] is not None and b["expected_lon"] is not None for b in road["approaching_buses"])
+    assert all(s["lat"] != 0.0 and s["lon"] != 0.0 for s in road["corridor_stops"])
 
     # Buses from DIFFERENT routes at 1.3 km and 1.2 km cluster side-by-side on the SAME track!
     assert len(road["bus_clusters"]) == 2

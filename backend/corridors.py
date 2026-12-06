@@ -54,6 +54,8 @@ class CorridorStopView:
     stop_id: str
     name: str
     distance_km: float
+    lat: float = 0.0
+    lon: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,10 @@ class ApproachingBusView:
     expected_distance_km: float | None = None
     expected_eta_minutes: int | None = None
     expected_near_stop: str = ""
+    lat: float | None = None
+    lon: float | None = None
+    expected_lat: float | None = None
+    expected_lon: float | None = None
 
 
 def _route_avg_speed_mps(vehicles: list[LiveVehicle], fallback_mps: float = 5.0) -> float:
@@ -462,6 +468,8 @@ def _collect_route_matches(
                     stop_id=stop.stop_id,
                     name=stop.name,
                     distance_km=round((origin_dist_m - sd) / 1000.0, 2),
+                    lat=round(stop.lat, 6),
+                    lon=round(stop.lon, 6),
                 )
             )
             upstream_norm_names.add(_normalize_stop_name(stop.name))
@@ -511,6 +519,13 @@ def _collect_route_matches(
             _, expected_near_stop_name, _ = _nearest_preceding_stop(
                 index, veh_pattern, expected_dist_along_m
             )
+            veh_shape = index.shapes.get(veh_pattern.shape_id)
+            if veh_shape is not None and len(veh_shape.lats) >= 2:
+                exp_lat, exp_lon = interpolate_shape_point(
+                    veh_shape.lats, veh_shape.lons, veh_shape.cum_dist_m, expected_dist_along_m
+                )
+            else:
+                exp_lat, exp_lon = lv.lat, lv.lon
 
             bus_type, bus_type_label, is_ac, fuel_type = _classify_bus_type(
                 lv.vehicle_id, route_info.agency_id, lv.is_electric, route_info.gtfs_name
@@ -537,6 +552,10 @@ def _collect_route_matches(
                     expected_distance_km=round(expected_remaining_m / 1000.0, 2),
                     expected_eta_minutes=expected_eta_min,
                     expected_near_stop=expected_near_stop_name,
+                    lat=round(lv.lat, 6),
+                    lon=round(lv.lon, 6),
+                    expected_lat=round(exp_lat, 6),
+                    expected_lon=round(exp_lon, 6),
                 )
             )
 

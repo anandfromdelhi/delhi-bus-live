@@ -20,6 +20,7 @@ import com.delhibus.live.model.FrequentStopEntry
 import com.delhibus.live.model.JourneyAlertMode
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneySummaryData
+import com.delhibus.live.model.LiveTrackViewMode
 import com.delhibus.live.model.SavedTripPair
 import com.delhibus.live.model.StopDto
 import com.delhibus.live.model.WatchedBusAlarm
@@ -103,6 +104,8 @@ data class CorridorUiState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val journeyAlertMode: JourneyAlertMode = JourneyAlertMode.ALERT_EVERY_STOP,
     val useExpectedBusLocation: Boolean = true,
+    val defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
+    val activeTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
     val showSettingsScreen: Boolean = false,
     val showAboutScreen: Boolean = false,
     // Bus Detail Drawer & Arrival Alarm
@@ -131,6 +134,7 @@ private const val KEY_TRIP_PAIRS = "trip_pairs_v1"
 private const val KEY_THEME_MODE = "theme_mode_v1"
 private const val KEY_JOURNEY_ALERT_MODE = "journey_alert_mode_v1"
 private const val KEY_USE_EXPECTED_BUS_LOCATION = "use_expected_bus_location_v1"
+private const val KEY_DEFAULT_TRACK_VIEW_MODE = "default_track_view_mode_v1"
 const val DEFAULT_SERVER_URL = "https://130-210-17-147.sslip.io"
 private const val POLL_INTERVAL_MS = 8_000L
 
@@ -224,7 +228,13 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         return prefs.getBoolean(KEY_USE_EXPECTED_BUS_LOCATION, true)
     }
 
+    private fun resolveDefaultTrackViewMode(): LiveTrackViewMode {
+        val raw = prefs.getString(KEY_DEFAULT_TRACK_VIEW_MODE, null) ?: return LiveTrackViewMode.ROAD
+        return runCatching { LiveTrackViewMode.valueOf(raw) }.getOrDefault(LiveTrackViewMode.ROAD)
+    }
+
     private fun buildInitialUiState(serverUrl: String, hasPermission: Boolean): CorridorUiState {
+        val defaultViewMode = resolveDefaultTrackViewMode()
         return CorridorUiState(
             serverUrl = serverUrl,
             hasLocationPermission = hasPermission,
@@ -235,6 +245,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             themeMode = resolveThemeMode(),
             journeyAlertMode = resolveJourneyAlertMode(),
             useExpectedBusLocation = resolveUseExpectedBusLocation(),
+            defaultTrackViewMode = defaultViewMode,
+            activeTrackViewMode = defaultViewMode,
         )
     }
 
@@ -800,6 +812,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 step = AppStep.MAIN_TRACK,
+                activeTrackViewMode = it.defaultTrackViewMode,
                 activeSetupField = null,
                 activeDestIndex = 0,
                 corridors = null,
@@ -835,6 +848,20 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun updateUseExpectedBusLocation(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_USE_EXPECTED_BUS_LOCATION, enabled).apply()
         _uiState.update { it.copy(useExpectedBusLocation = enabled) }
+    }
+
+    fun updateDefaultTrackViewMode(mode: LiveTrackViewMode) {
+        prefs.edit().putString(KEY_DEFAULT_TRACK_VIEW_MODE, mode.name).apply()
+        _uiState.update {
+            it.copy(
+                defaultTrackViewMode = mode,
+                activeTrackViewMode = mode,
+            )
+        }
+    }
+
+    fun setActiveTrackViewMode(mode: LiveTrackViewMode) {
+        _uiState.update { it.copy(activeTrackViewMode = mode) }
     }
 
     fun setShowSettingsScreen(show: Boolean) {

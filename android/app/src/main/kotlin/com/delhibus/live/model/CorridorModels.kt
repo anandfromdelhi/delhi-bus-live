@@ -80,6 +80,8 @@ data class CorridorStopDto(
     @SerialName("stop_id") val stopId: String,
     val name: String,
     @SerialName("distance_km") val distanceKm: Double,
+    val lat: Double? = null,
+    val lon: Double? = null,
 )
 
 @Immutable
@@ -105,6 +107,10 @@ data class ApproachingBusDto(
     @SerialName("expected_distance_km") val expectedDistanceKm: Double? = null,
     @SerialName("expected_eta_minutes") val expectedEtaMinutes: Int? = null,
     @SerialName("expected_near_stop") val expectedNearStop: String = "",
+    val lat: Double? = null,
+    val lon: Double? = null,
+    @SerialName("expected_lat") val expectedLat: Double? = null,
+    @SerialName("expected_lon") val expectedLon: Double? = null,
 )
 
 @Immutable
@@ -259,6 +265,11 @@ data class JourneyRouteResponse(
     val routes: List<JourneyRouteOptionDto> = emptyList(),
 )
 
+enum class LiveTrackViewMode {
+    ROAD,
+    MAP,
+}
+
 enum class JourneyPositionSource {
     GPS,
     CELL_TOWER,
@@ -275,32 +286,32 @@ enum class JourneyAlertMode(
     OFF(
         level = 0,
         shortLabel = "Off",
-        title = "No notifications altogether",
-        description = "No stop-approaching or destination alerts will be sent during your journey.",
+        title = "All alerts off",
+        description = "No stop or destination alerts during your trip.",
     ),
     DESTINATION_ONLY(
         level = 1,
         shortLabel = "Dest only",
         title = "Last 2 stops alert only",
-        description = "No notifications at intermediate stops — alerts with sound & vibration only at the last 2 stops before your destination.",
+        description = "Sound & vibration alerts only at your last 2 stops.",
     ),
     SILENT_EVERY_STOP(
         level = 2,
         shortLabel = "Silent",
-        title = "Silent at every bus stop",
-        description = "Silent notifications at every bus stop and destination with no sound or vibration.",
+        title = "Silent at every stop",
+        description = "Quiet updates at every stop with no sound.",
     ),
     SILENT_STOPS_ALERT_DESTINATION(
         level = 3,
         shortLabel = "Smart",
-        title = "Silent stops + Destination alert",
-        description = "Silent updates at every bus stop, with sound & vibration alerts when you are 2 stops and 1 stop away from your destination.",
+        title = "Silent stops + Dest alert",
+        description = "Quiet updates per stop, sound alert at last 2 stops.",
     ),
     ALERT_EVERY_STOP(
         level = 4,
         shortLabel = "All alerts",
-        title = "Alert at every bus stop",
-        description = "Non-silent notifications with vibration at every bus stop and at the last 2 stops before your destination.",
+        title = "Alert at every stop",
+        description = "Sound & vibration alerts at every stop on route.",
     );
 
     companion object {

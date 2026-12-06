@@ -114,4 +114,7 @@ dependencies {
 
   // Background sync
   implementation(libs.androidx.work.runtime.ktx)
+
+  // MapLibre (free vector/OSM tiles)
+  implementation(libs.maplibre.android)
 }

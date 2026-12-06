@@ -36,12 +36,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.LocationSearching
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -79,8 +82,12 @@ import com.delhibus.live.model.JourneyPositionSource
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneyStopDto
 import com.delhibus.live.model.JourneySummaryData
+import com.delhibus.live.model.LiveTrackViewMode
 import com.delhibus.live.notifications.ActiveJourneySession
 import com.delhibus.live.notifications.JourneyNotifier
+import com.delhibus.live.ui.corridor.TicketTripInfo
+import com.delhibus.live.ui.corridor.TrackViewModePill
+import com.delhibus.live.ui.corridor.WhatsAppTicketHelperDialog
 import com.delhibus.live.ui.theme.Celadon
 import com.delhibus.live.ui.theme.DeepBlueAccent
 import com.delhibus.live.ui.theme.DeepGreenAccent
@@ -99,14 +106,33 @@ fun JourneyTrackScreen(
     isLoading: Boolean,
     error: String?,
     session: ActiveJourneySession?,
+    defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
     onSelectRouteOption: (JourneyRouteOptionDto) -> Unit,
     onEndJourney: () -> Unit,
 ) {
     val context = LocalContext.current
     var showEndConfirmDialog by remember { mutableStateOf(false) }
+    var showTicketDialog by remember { mutableStateOf(false) }
+    var journeyViewMode by remember(defaultTrackViewMode) { mutableStateOf(defaultTrackViewMode) }
 
     BackHandler {
         showEndConfirmDialog = true
+    }
+
+    val activeRoute = session?.route ?: routeOptions.firstOrNull { it.routeId == selectedRouteId }
+        ?: routeOptions.firstOrNull()
+    val estimate = session?.estimate
+    val isLost = estimate?.isPositionLost == true
+
+    if (showTicketDialog) {
+        WhatsAppTicketHelperDialog(
+            tripInfo = TicketTripInfo(
+                routeNumber = activeRoute?.routeNumber,
+                originName = session?.originName.orEmpty(),
+                destinationName = session?.destinationName.orEmpty(),
+            ),
+            onDismiss = { showTicketDialog = false },
+        )
     }
 
     if (showEndConfirmDialog) {
@@ -131,11 +157,6 @@ fun JourneyTrackScreen(
             },
         )
     }
-
-    val activeRoute = session?.route ?: routeOptions.firstOrNull { it.routeId == selectedRouteId }
-        ?: routeOptions.firstOrNull()
-    val estimate = session?.estimate
-    val isLost = estimate?.isPositionLost == true
 
     Scaffold(
         modifier = Modifier
@@ -226,6 +247,30 @@ fun JourneyTrackScreen(
                     }
                 }
 
+                if (activeRoute != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TrackViewModePill(
+                            label = "Timeline",
+                            icon = Icons.Filled.Route,
+                            selected = journeyViewMode == LiveTrackViewMode.ROAD,
+                            onClick = { journeyViewMode = LiveTrackViewMode.ROAD },
+                            modifier = Modifier.weight(1f),
+                        )
+                        TrackViewModePill(
+                            label = "Delhi Map",
+                            icon = Icons.Filled.Map,
+                            selected = journeyViewMode == LiveTrackViewMode.MAP,
+                            onClick = { journeyViewMode = LiveTrackViewMode.MAP },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
                 if (estimate != null && activeRoute != null) {
                     JourneyLiveStatusStrip(
                         estimateSource = estimate.source,
@@ -233,6 +278,54 @@ fun JourneyTrackScreen(
                         etaDestSec = estimate.etaToDestSec,
                         distToDestM = estimate.distToDestM,
                     )
+                }
+
+                if (activeRoute != null) {
+                    Surface(
+                        onClick = { showTicketDialog = true },
+                        color = SoftCyan.copy(alpha = 0.28f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ConfirmationNumber,
+                                    contentDescription = null,
+                                    tint = DeepGreenAccent,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "Need a bus ticket?",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Celadon,
+                                border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.45f)),
+                            ) {
+                                Text(
+                                    text = "Buy on WhatsApp",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = DeepInk,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (session?.isOneStopDestinationBannerActive == true && estimate != null) {
@@ -289,46 +382,57 @@ fun JourneyTrackScreen(
                     val stops = activeRoute.stops
                     val currentIdx = estimate?.currentStopIndex ?: 0
                     val nextIdx = estimate?.nextStopIndex ?: 1.coerceAtMost(stops.lastIndex)
-                    val listState = rememberLazyListState()
 
-                    // Keep current position near the top of the visible track (previous stops above, upcoming below)
-                    LaunchedEffect(currentIdx) {
-                        listState.animateScrollToItem(index = currentIdx.coerceIn(0, (stops.size - 1).coerceAtLeast(0)))
-                    }
-
-                    val segStartM = stops.getOrNull(currentIdx)?.distanceFromOriginM ?: 0.0
-                    val segEndM = stops.getOrNull(nextIdx)?.distanceFromOriginM ?: segStartM
-                    val segFraction = if (segEndM > segStartM && estimate != null) {
-                        ((estimate.estimatedDistM - segStartM) / (segEndM - segStartM))
-                            .toFloat()
-                            .coerceIn(0f, 1f)
+                    if (journeyViewMode == LiveTrackViewMode.MAP) {
+                        DelhiJourneyMapView(
+                            route = activeRoute,
+                            estimate = estimate,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(if (isLost) 0.32f else 1f),
+                        )
                     } else {
-                        0f
-                    }
+                        val listState = rememberLazyListState()
 
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(if (isLost) 0.32f else 1f),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    ) {
-                        itemsIndexed(stops, key = { idx, stop -> "${idx}_${stop.stopId}" }) { idx, stop ->
-                            val isPrevious = idx < currentIdx
-                            val isCurrent = idx == currentIdx
-                            val isDestination = idx == stops.lastIndex
+                        // Keep current position near the top of the visible track (previous stops above, upcoming below)
+                        LaunchedEffect(currentIdx) {
+                            listState.animateScrollToItem(index = currentIdx.coerceIn(0, (stops.size - 1).coerceAtLeast(0)))
+                        }
 
-                            JourneyStopTrackRow(
-                                stop = stop,
-                                isPrevious = isPrevious,
-                                isCurrent = isCurrent,
-                                isDestination = isDestination,
-                                isLastRow = idx == stops.lastIndex,
-                                segmentProgressFraction = if (isCurrent) segFraction else 0f,
-                                nextStopEtaSec = if (isCurrent) estimate?.etaToNextStopSec else null,
-                                nextStopDistM = if (isCurrent) estimate?.distToNextStopM else null,
-                                source = estimate?.source ?: JourneyPositionSource.UNAVAILABLE,
-                            )
+                        val segStartM = stops.getOrNull(currentIdx)?.distanceFromOriginM ?: 0.0
+                        val segEndM = stops.getOrNull(nextIdx)?.distanceFromOriginM ?: segStartM
+                        val segFraction = if (segEndM > segStartM && estimate != null) {
+                            ((estimate.estimatedDistM - segStartM) / (segEndM - segStartM))
+                                .toFloat()
+                                .coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(if (isLost) 0.32f else 1f),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        ) {
+                            itemsIndexed(stops, key = { idx, stop -> "${idx}_${stop.stopId}" }) { idx, stop ->
+                                val isPrevious = idx < currentIdx
+                                val isCurrent = idx == currentIdx
+                                val isDestination = idx == stops.lastIndex
+
+                                JourneyStopTrackRow(
+                                    stop = stop,
+                                    isPrevious = isPrevious,
+                                    isCurrent = isCurrent,
+                                    isDestination = isDestination,
+                                    isLastRow = idx == stops.lastIndex,
+                                    segmentProgressFraction = if (isCurrent) segFraction else 0f,
+                                    nextStopEtaSec = if (isCurrent) estimate?.etaToNextStopSec else null,
+                                    nextStopDistM = if (isCurrent) estimate?.distToNextStopM else null,
+                                    source = estimate?.source ?: JourneyPositionSource.UNAVAILABLE,
+                                )
+                            }
                         }
                     }
 

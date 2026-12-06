@@ -28,8 +28,10 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,11 +53,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.delhibus.live.R
 import com.delhibus.live.model.JourneyAlertMode
+import com.delhibus.live.model.LiveTrackViewMode
 import com.delhibus.live.ui.theme.AppThemeMode
 import kotlin.math.roundToInt
 
@@ -97,9 +101,11 @@ fun SettingsScreen(
     themeMode: AppThemeMode,
     journeyAlertMode: JourneyAlertMode,
     useExpectedBusLocation: Boolean,
+    defaultTrackViewMode: LiveTrackViewMode,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectJourneyAlertMode: (JourneyAlertMode) -> Unit,
     onToggleExpectedBusLocation: (Boolean) -> Unit,
+    onSelectDefaultTrackViewMode: (LiveTrackViewMode) -> Unit,
     onOpenAbout: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -180,6 +186,40 @@ fun SettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
+                    text = "Default Bus Tracking View",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        ThemeOptionRow(
+                            icon = Icons.Filled.Route,
+                            title = "Road / Track View (Default)",
+                            subtitle = "Vertical road lanes with stop distance & ETAs",
+                            selected = defaultTrackViewMode == LiveTrackViewMode.ROAD,
+                            onClick = { onSelectDefaultTrackViewMode(LiveTrackViewMode.ROAD) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        ThemeOptionRow(
+                            icon = Icons.Filled.Map,
+                            title = "Delhi Map View",
+                            subtitle = "Live Delhi map showing approaching buses for your destination",
+                            selected = defaultTrackViewMode == LiveTrackViewMode.MAP,
+                            onClick = { onSelectDefaultTrackViewMode(LiveTrackViewMode.MAP) },
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
                     text = "Journey Stop Alerts",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
@@ -212,11 +252,16 @@ fun SettingsScreen(
                                     text = journeyAlertMode.title,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = journeyAlertMode.description,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    minLines = 2,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -475,6 +520,13 @@ fun AboutAppScreen(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     )
                 }
+                Text(
+                    text = "app developed by An@nD",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
 
             AboutSectionCard(

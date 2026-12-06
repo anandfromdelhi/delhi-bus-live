@@ -1,7 +1,6 @@
 package com.delhibus.live.ui.corridor
 
 import android.Manifest
-import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,17 +47,19 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.Button
@@ -115,6 +118,7 @@ import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
 import com.delhibus.live.model.JourneyAlertMode
 import com.delhibus.live.model.JourneyRouteOptionDto
+import com.delhibus.live.model.LiveTrackViewMode
 import com.delhibus.live.model.RouteStopDetailDto
 import com.delhibus.live.model.SampleCorridorData
 import com.delhibus.live.model.SavedTripPair
@@ -219,6 +223,8 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onSelectThemeMode = viewModel::updateThemeMode,
         onSelectJourneyAlertMode = viewModel::updateJourneyAlertMode,
         onToggleExpectedBusLocation = viewModel::updateUseExpectedBusLocation,
+        onSelectDefaultTrackViewMode = viewModel::updateDefaultTrackViewMode,
+        onSelectTrackViewMode = viewModel::setActiveTrackViewMode,
         onBusClick = viewModel::onBusClicked,
         onDismissBusDetails = viewModel::onDismissBusDetails,
         onToggleBusAlarm = { bus ->
@@ -268,6 +274,8 @@ fun CorridorScreen(
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectJourneyAlertMode: (JourneyAlertMode) -> Unit,
     onToggleExpectedBusLocation: (Boolean) -> Unit,
+    onSelectDefaultTrackViewMode: (LiveTrackViewMode) -> Unit,
+    onSelectTrackViewMode: (LiveTrackViewMode) -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
     onToggleBusAlarm: (ApproachingBusDto) -> Unit,
@@ -287,9 +295,11 @@ fun CorridorScreen(
                 themeMode = state.themeMode,
                 journeyAlertMode = state.journeyAlertMode,
                 useExpectedBusLocation = state.useExpectedBusLocation,
+                defaultTrackViewMode = state.defaultTrackViewMode,
                 onSelectThemeMode = onSelectThemeMode,
                 onSelectJourneyAlertMode = onSelectJourneyAlertMode,
                 onToggleExpectedBusLocation = onToggleExpectedBusLocation,
+                onSelectDefaultTrackViewMode = onSelectDefaultTrackViewMode,
                 onOpenAbout = onOpenAbout,
                 onBack = onCloseSettings,
             )
@@ -330,6 +340,7 @@ fun CorridorScreen(
                 onBackToSetup = onBackToSetup,
                 onRefreshNow = onRefreshNow,
                 onOpenSettings = onOpenSettings,
+                onSelectTrackViewMode = onSelectTrackViewMode,
                 onBusClick = onBusClick,
                 onClearWatchedAlarm = onClearWatchedAlarm,
                 onStartJourney = onStartJourney,
@@ -342,6 +353,7 @@ fun CorridorScreen(
                 isLoading = state.isLoadingJourneyRoute,
                 error = state.journeyError,
                 session = state.activeJourneySession,
+                defaultTrackViewMode = state.defaultTrackViewMode,
                 onSelectRouteOption = onSelectJourneyRouteOption,
                 onEndJourney = onEndJourney,
             )
@@ -362,6 +374,11 @@ fun CorridorScreen(
 
     if (state.selectedBus != null && !state.showSettingsScreen && !state.showAboutScreen) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val busOriginName = state.corridors?.origin?.name
+            ?: state.selectedOriginStop?.name.orEmpty()
+        val busDestName = state.routeIdToDestinations[state.selectedBus.routeId]
+            ?.firstOrNull()?.query
+            ?: state.selectedBus.destinationStopName.ifBlank { state.destQuery }
         ModalBottomSheet(
             onDismissRequest = onDismissBusDetails,
             sheetState = sheetState,
@@ -370,6 +387,8 @@ fun CorridorScreen(
             BusDetailsSheetContent(
                 bus = state.selectedBus,
                 details = state.busDetails,
+                originName = busOriginName,
+                destName = busDestName,
                 isLoading = state.isLoadingBusDetails,
                 error = state.busDetailsError,
                 watchedAlarm = state.watchedAlarm,
@@ -1388,6 +1407,7 @@ private fun MainTrackScreen(
     onBackToSetup: () -> Unit,
     onRefreshNow: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSelectTrackViewMode: (LiveTrackViewMode) -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     onClearWatchedAlarm: () -> Unit,
     onStartJourney: (List<String>, StopDto?) -> Unit,
@@ -1402,6 +1422,14 @@ private fun MainTrackScreen(
     val isMultiDestination = allDestNames.size > 1
     val destDisplay = state.corridors?.destinationQuery?.ifBlank { null }
         ?: allDestNames.joinToString(", ").ifBlank { "Destination" }
+    var mapTicketDialogInfo by remember { mutableStateOf<TicketTripInfo?>(null) }
+
+    mapTicketDialogInfo?.let { info ->
+        WhatsAppTicketHelperDialog(
+            tripInfo = info,
+            onDismiss = { mapTicketDialogInfo = null },
+        )
+    }
 
     Scaffold(
         modifier = Modifier
@@ -1484,6 +1512,29 @@ private fun MainTrackScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
+                }
+
+                // View mode switcher: Road View vs Delhi Map View
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TrackViewModePill(
+                        label = "Road View",
+                        icon = Icons.Filled.Route,
+                        selected = state.activeTrackViewMode == LiveTrackViewMode.ROAD,
+                        onClick = { onSelectTrackViewMode(LiveTrackViewMode.ROAD) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    TrackViewModePill(
+                        label = "Delhi Map",
+                        icon = Icons.Filled.Map,
+                        selected = state.activeTrackViewMode == LiveTrackViewMode.MAP,
+                        onClick = { onSelectTrackViewMode(LiveTrackViewMode.MAP) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
 
                 // Graceful reconnecting banner (keeps existing buses visible)
@@ -1605,16 +1656,44 @@ private fun MainTrackScreen(
                     }
                 }
                 state.corridors != null -> {
-                    MultiRoadPagerContent(
-                        corridors = state.corridors,
-                        corridorDestinationLabels = state.corridorDestinationLabels,
-                        isMultiDestination = isMultiDestination,
-                        watchedVehicleId = state.watchedAlarm?.vehicleId,
-                        useExpectedBusLocation = state.useExpectedBusLocation,
-                        lastPollWallMs = state.lastPollWallMs,
-                        onBusClick = onBusClick,
-                        onStartJourney = onStartJourney,
-                    )
+                    if (state.activeTrackViewMode == LiveTrackViewMode.MAP) {
+                        DelhiMapTrackView(
+                            corridors = state.corridors,
+                            destDisplay = destDisplay,
+                            watchedVehicleId = state.watchedAlarm?.vehicleId,
+                            useExpectedBusLocation = state.useExpectedBusLocation,
+                            lastPollWallMs = state.lastPollWallMs,
+                            onBusClick = onBusClick,
+                            onStartJourneyClick = {
+                                val allRouteIds = state.corridors.corridors
+                                    .flatMap { it.routeIds }
+                                    .distinct()
+                                onStartJourney(allRouteIds, null)
+                            },
+                            onBuyTicketClick = {
+                                val singleRoute = state.corridors.corridors
+                                    .flatMap { it.routeNumbers }
+                                    .distinct()
+                                    .singleOrNull()
+                                mapTicketDialogInfo = TicketTripInfo(
+                                    routeNumber = singleRoute,
+                                    originName = originDisplay,
+                                    destinationName = destDisplay,
+                                )
+                            },
+                        )
+                    } else {
+                        MultiRoadPagerContent(
+                            corridors = state.corridors,
+                            corridorDestinationLabels = state.corridorDestinationLabels,
+                            isMultiDestination = isMultiDestination,
+                            watchedVehicleId = state.watchedAlarm?.vehicleId,
+                            useExpectedBusLocation = state.useExpectedBusLocation,
+                            lastPollWallMs = state.lastPollWallMs,
+                            onBusClick = onBusClick,
+                            onStartJourney = onStartJourney,
+                        )
+                    }
                 }
             }
         }
@@ -1634,6 +1713,29 @@ private fun MultiRoadPagerContent(
 ) {
     val roads = corridors.corridors
     val originName = corridors.origin?.name ?: "Your Stop"
+    var ticketDialogInfo by remember { mutableStateOf<TicketTripInfo?>(null) }
+
+    ticketDialogInfo?.let { info ->
+        WhatsAppTicketHelperDialog(
+            tripInfo = info,
+            onDismiss = { ticketDialogInfo = null },
+        )
+    }
+
+    fun buildRoadTicketInfo(road: com.delhibus.live.model.RoadCorridorDto): TicketTripInfo {
+        val destLabel = (if (isMultiDestination) {
+            corridorDestinationLabels[road.corridorId]?.joinToString(", ")
+        } else {
+            corridors.destinationQuery
+        }).orEmpty().ifBlank {
+            road.approachingBuses.firstOrNull()?.destinationStopName.orEmpty()
+        }
+        return TicketTripInfo(
+            routeNumber = road.routeNumbers.singleOrNull(),
+            originName = originName,
+            destinationName = destLabel,
+        )
+    }
 
     if (roads.size == 1) {
         val road = roads.first()
@@ -1657,8 +1759,11 @@ private fun MultiRoadPagerContent(
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             StartJourneyFooter(
-                onClick = {
+                onStartJourneyClick = {
                     onStartJourney(road.routeIds, null)
+                },
+                onBuyTicketClick = {
+                    ticketDialogInfo = buildRoadTicketInfo(road)
                 },
             )
         }
@@ -1723,38 +1828,97 @@ private fun MultiRoadPagerContent(
         }
 
         StartJourneyFooter(
-            onClick = {
+            onStartJourneyClick = {
                 val activeRoad = roads.getOrNull(pagerState.currentPage) ?: roads.first()
                 onStartJourney(activeRoad.routeIds, null)
+            },
+            onBuyTicketClick = {
+                val activeRoad = roads.getOrNull(pagerState.currentPage) ?: roads.first()
+                ticketDialogInfo = buildRoadTicketInfo(activeRoad)
             },
         )
     }
 }
 
 @Composable
-private fun StartJourneyFooter(
+internal fun TrackViewModePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun StartJourneyFooter(
+    onStartJourneyClick: () -> Unit,
+    onBuyTicketClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Button(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
+                onStartJourneyClick()
             },
             colors = ButtonDefaults.buttonColors(
                 containerColor = DeepGreenAccent,
                 contentColor = Color.White,
             ),
             shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .height(58.dp),
         ) {
             Column(
@@ -1785,6 +1949,46 @@ private fun StartJourneyFooter(
                 )
             }
         }
+
+        OutlinedButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onBuyTicketClick()
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.65f)),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier.height(58.dp),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ConfirmationNumber,
+                        contentDescription = null,
+                        tint = DeepGreenAccent,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Text(
+                        text = "Ticket",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = DeepGreenAccent,
+                    )
+                }
+                Text(
+                    text = "WhatsApp",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -1792,13 +1996,14 @@ private fun StartJourneyFooter(
 private fun BusDetailsSheetContent(
     bus: ApproachingBusDto,
     details: BusDetailsResponse?,
+    originName: String,
+    destName: String,
     isLoading: Boolean,
     error: String?,
     watchedAlarm: WatchedBusAlarm?,
     useExpectedBusLocation: Boolean,
     onToggleAlarm: () -> Unit,
 ) {
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val stops = details?.stops.orEmpty()
 
@@ -1819,6 +2024,19 @@ private fun BusDetailsSheetContent(
     val fuelType = details?.vehicle?.fuelType?.ifBlank { bus.fuelType } ?: bus.fuelType
     val acLabel = if (isAc) "AC" else "Non-AC"
     val isWatched = watchedAlarm?.vehicleId == bus.vehicleId
+    var showWhatsAppTicketDialog by remember { mutableStateOf(false) }
+
+    if (showWhatsAppTicketDialog) {
+        WhatsAppTicketHelperDialog(
+            tripInfo = TicketTripInfo(
+                routeNumber = bus.routeNumber,
+                isAc = isAc,
+                originName = originName,
+                destinationName = destName,
+            ),
+            onDismiss = { showWhatsAppTicketDialog = false },
+        )
+    }
 
     var elapsedSinceLoadSec by remember(bus.vehicleId, details) { mutableIntStateOf(0) }
     LaunchedEffect(bus.vehicleId, details) {
@@ -1868,15 +2086,18 @@ private fun BusDetailsSheetContent(
         details?.vehicle?.currentStopSequence
     }
 
-    // Stops away between bus current stop and user's origin stand
-    val stopsAway = remember(stops, effectiveCurrentSeq) {
-        val curIdx = if (effectiveCurrentSeq != null) {
+    val busHereIndex = remember(stops, effectiveCurrentSeq) {
+        if (effectiveCurrentSeq != null) {
             stops.indexOfFirst { it.sequence == effectiveCurrentSeq }
         } else {
             stops.indexOfFirst { it.isCurrentStop }
         }
+    }
+
+    // Stops away between bus current stop and user's origin stand
+    val stopsAway = remember(stops, busHereIndex) {
         val origIdx = stops.indexOfFirst { it.isOriginStop }
-        if (curIdx >= 0 && origIdx >= curIdx) origIdx - curIdx else null
+        if (busHereIndex >= 0 && origIdx >= busHereIndex) origIdx - busHereIndex else null
     }
 
     LazyColumn(
@@ -1947,7 +2168,7 @@ private fun BusDetailsSheetContent(
         }
 
         item(key = "route_header") {
-            // Route number + Last Stop in full + Share icon
+            // Route number + Last Stop in full
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1976,20 +2197,6 @@ private fun BusDetailsSheetContent(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
-                    onClick = {
-                        val shareText = "Tracking Delhi Bus ${bus.routeNumber} (${bus.vehicleId}) — " +
-                            "currently near ${currentNearStop.ifBlank { "en route" }}, " +
-                            "reaching my stop in ~$etaMin min ($arrivalClock)."
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, shareText)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "Share Bus ETA"))
-                    }
-                ) {
-                    Icon(Icons.Filled.Share, contentDescription = "Share Bus ETA")
-                }
             }
         }
 
@@ -2076,6 +2283,37 @@ private fun BusDetailsSheetContent(
                             )
                         }
                     }
+
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showWhatsAppTicketDialog = true
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = SoftCyan.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ConfirmationNumber,
+                                contentDescription = null,
+                                tint = DeepGreenAccent,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Buy Ticket on WhatsApp",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2112,27 +2350,54 @@ private fun BusDetailsSheetContent(
                 }
             }
             else -> {
-                items(stops, key = { "${it.sequence}_${it.stopId}" }) { stop ->
-                    val isCurrentForDisplay = if (effectiveCurrentSeq != null) {
-                        stop.sequence == effectiveCurrentSeq
-                    } else {
-                        stop.isCurrentStop
-                    }
-                    val displayState = if (effectiveCurrentSeq != null) {
-                        when {
-                            stop.sequence < effectiveCurrentSeq -> "passed"
-                            stop.sequence == effectiveCurrentSeq -> "current"
-                            else -> "upcoming"
+                item(key = "full_route_list") {
+                    val routeListState = rememberLazyListState()
+                    var hasAutoScrolled by remember(bus.vehicleId, details?.routeId) { mutableStateOf(false) }
+
+                    LaunchedEffect(stops.size, busHereIndex, hasAutoScrolled) {
+                        if (!hasAutoScrolled && stops.isNotEmpty()) {
+                            val targetIdx = when {
+                                busHereIndex >= 0 -> (busHereIndex - 1).coerceAtLeast(0)
+                                else -> {
+                                    val origIdx = stops.indexOfFirst { it.isOriginStop }
+                                    if (origIdx >= 0) (origIdx - 1).coerceAtLeast(0) else 0
+                                }
+                            }
+                            routeListState.scrollToItem(targetIdx)
+                            hasAutoScrolled = true
                         }
-                    } else {
-                        stop.state
                     }
-                    RouteStopTimelineRow(
-                        stop = stop.copy(
-                            isCurrentStop = isCurrentForDisplay,
-                            state = displayState,
-                        )
-                    )
+
+                    LazyColumn(
+                        state = routeListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        items(stops, key = { "${it.sequence}_${it.stopId}" }) { stop ->
+                            val isCurrentForDisplay = if (effectiveCurrentSeq != null) {
+                                stop.sequence == effectiveCurrentSeq
+                            } else {
+                                stop.isCurrentStop
+                            }
+                            val displayState = if (effectiveCurrentSeq != null) {
+                                when {
+                                    stop.sequence < effectiveCurrentSeq -> "passed"
+                                    stop.sequence == effectiveCurrentSeq -> "current"
+                                    else -> "upcoming"
+                                }
+                            } else {
+                                stop.state
+                            }
+                            RouteStopTimelineRow(
+                                stop = stop.copy(
+                                    isCurrentStop = isCurrentForDisplay,
+                                    state = displayState,
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2308,6 +2573,8 @@ private fun SetupScreenPreview() {
             onSelectThemeMode = {},
             onSelectJourneyAlertMode = {},
             onToggleExpectedBusLocation = {},
+            onSelectDefaultTrackViewMode = {},
+            onSelectTrackViewMode = {},
             onBusClick = {},
             onDismissBusDetails = {},
             onToggleBusAlarm = {},
