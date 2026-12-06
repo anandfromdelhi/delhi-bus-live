@@ -162,6 +162,7 @@ fun VerticalRoadLane(
     watchedVehicleId: String?,
     useExpectedBusLocation: Boolean = true,
     lastPollWallMs: Long = 0L,
+    servedDestinations: List<String> = emptyList(),
     onBusClick: (ApproachingBusDto) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -260,6 +261,24 @@ fun VerticalRoadLane(
                             )
                         }
                     }
+                }
+            }
+
+            // Destination coverage strip when tracking multiple destinations
+            if (servedDestinations.isNotEmpty()) {
+                Surface(
+                    color = if (isDark) DeepTealAccent.copy(alpha = 0.25f) else SkyBlueLight.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "To: ${servedDestinations.joinToString(" • ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) SkyBlueLight else DeepTealAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
                 }
             }
 

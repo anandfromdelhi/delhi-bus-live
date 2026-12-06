@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -65,7 +66,7 @@ class MainActivity : ComponentActivity() {
             MainNavigation(viewModel = corridorViewModel)
             AnimatedVisibility(
               visible = showSplash,
-              exit = fadeOut(),
+              exit = fadeOut(animationSpec = tween(durationMillis = 120)),
             ) {
               DelhiRoadSplashScreen(onFinished = { showSplash = false })
             }

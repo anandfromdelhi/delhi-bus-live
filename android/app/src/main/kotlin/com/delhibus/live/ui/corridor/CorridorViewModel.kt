@@ -15,8 +15,8 @@ import com.delhibus.live.location.LocationHelper
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
+import com.delhibus.live.model.DestinationInput
 import com.delhibus.live.model.FrequentStopEntry
-import com.delhibus.live.model.InterchangeSuggestionDto
 import com.delhibus.live.model.JourneyAlertMode
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneySummaryData
@@ -34,6 +34,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +55,6 @@ enum class AppStep {
 
 enum class SetupField {
     START,
-    INTERCHANGE,
     DESTINATION,
     GPS_NEARBY,
 }
@@ -62,9 +64,10 @@ data class CorridorUiState(
     val serverUrl: String = DEFAULT_SERVER_URL,
     val step: AppStep = AppStep.ROUTE_SETUP,
     val activeSetupField: SetupField? = null,
+    val activeDestIndex: Int = 0,
     val isServerUnavailable: Boolean = false,
     val isCheckingConnection: Boolean = false,
-    // Route Setup (Start + Interchange + Destination on same screen)
+    // Route Setup (Start + Destination + optional Multiple Destinations)
     val originInputQuery: String = "",
     val selectedOriginStop: StopDto? = null,
     val originGpsStops: List<StopDto> = emptyList(),
@@ -77,14 +80,9 @@ data class CorridorUiState(
     val isOriginSearching: Boolean = false,
     val gpsFix: GpsFix? = null,
     val hasLocationPermission: Boolean = false,
-    val interchangeQuery: String = "",
-    val selectedInterchangeStop: StopDto? = null,
-    val interchangeSearchResults: List<StopDto> = emptyList(),
-    val isInterchangeSearching: Boolean = false,
-    val interchangeSuggestions: List<InterchangeSuggestionDto> = emptyList(),
-    val isLoadingInterchangeSuggestions: Boolean = false,
     val destQuery: String = "",
     val selectedDestStop: StopDto? = null,
+    val extraDestinations: List<DestinationInput> = emptyList(),
     val nearbyDestStops: List<StopDto> = emptyList(),
     val reachableDestStops: List<StopDto> = emptyList(),
     val isLoadingReachableDests: Boolean = false,
@@ -95,6 +93,8 @@ data class CorridorUiState(
     // Main Track & Live Polling
     val maxKm: Float = 7f,
     val corridors: CorridorsResponse? = null,
+    val corridorDestinationLabels: Map<String, List<String>> = emptyMap(),
+    val routeIdToDestinations: Map<String, List<DestinationInput>> = emptyMap(),
     val isLoading: Boolean = false,
     val isReconnecting: Boolean = false,
     val errorMessage: String? = null,
@@ -154,8 +154,6 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     private var pollingJob: Job? = null
     private var originSearchJob: Job? = null
-    private var interchangeSearchJob: Job? = null
-    private var interchangeSuggestJob: Job? = null
     private var destSearchJob: Job? = null
     private var reachableDestJob: Job? = null
     private var detailsJob: Job? = null
@@ -370,24 +368,19 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setActiveSetupField(field: SetupField?) {
+    fun setActiveSetupField(field: SetupField?, destIndex: Int = 0) {
         _uiState.update {
             it.copy(
                 activeSetupField = field,
+                activeDestIndex = if (field == SetupField.DESTINATION) destIndex else 0,
                 isOriginGpsResultsVisible = field == SetupField.GPS_NEARBY,
                 errorMessage = null,
             )
         }
-        if (field == SetupField.DESTINATION || field == SetupField.INTERCHANGE) {
+        if (field == SetupField.DESTINATION) {
             val orig = _uiState.value.selectedOriginStop
             if (orig != null && _uiState.value.reachableDestStops.isEmpty() && !_uiState.value.isLoadingReachableDests) {
                 fetchReachableDestinationsFor(orig.stopId)
-            }
-        }
-        if (field == SetupField.INTERCHANGE) {
-            val st = _uiState.value
-            if (st.selectedOriginStop != null && st.destQuery.isNotBlank() && st.interchangeSuggestions.isEmpty()) {
-                fetchInterchangeSuggestions()
             }
         }
     }
@@ -404,22 +397,16 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 originInputQuery = newOrigQuery,
                 selectedDestStop = curOrig,
                 destQuery = newDestQuery,
-                selectedInterchangeStop = null,
-                interchangeQuery = "",
-                interchangeSearchResults = emptyList(),
-                interchangeSuggestions = emptyList(),
                 reachableDestStops = emptyList(),
                 originSearchResults = emptyList(),
                 destSearchResults = emptyList(),
                 activeSetupField = null,
+                activeDestIndex = 0,
                 errorMessage = null,
             )
         }
         curDest?.stopId?.takeIf { it.isNotBlank() && !it.startsWith("q_") }?.let {
             fetchReachableDestinationsFor(it)
-            if (newDestQuery.isNotBlank()) {
-                fetchInterchangeSuggestions()
-            }
         }
     }
 
@@ -519,141 +506,51 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 isOriginGpsResultsVisible = false,
                 isOriginSearching = false,
                 reachableDestStops = emptyList(),
-                interchangeSuggestions = emptyList(),
                 activeSetupField = if (advanceToDestination) SetupField.DESTINATION else null,
+                activeDestIndex = 0,
                 errorMessage = null,
             )
         }
         fetchReachableDestinationsFor(stop.stopId)
-        if (_uiState.value.destQuery.isNotBlank() && _uiState.value.selectedInterchangeStop == null) {
-            fetchInterchangeSuggestions()
-        }
         if (stop.lat != 0.0 && stop.lon != 0.0) {
             fetchNearbyStopsAround(stop.lat, stop.lon, updateOriginGpsList = false)
         }
     }
 
-    fun onInterchangeQueryChanged(query: String) {
-        val trimmed = query.trim()
-        _uiState.update {
-            it.copy(
-                interchangeQuery = query,
-                selectedInterchangeStop = if (query.isBlank()) null else it.selectedInterchangeStop,
-                activeSetupField = if (trimmed.isNotEmpty()) SetupField.INTERCHANGE else it.activeSetupField,
-                isInterchangeSearching = trimmed.isNotEmpty(),
+    fun addExtraDestination() {
+        _uiState.update { state ->
+            if (state.extraDestinations.size >= 4) return@update state
+            state.copy(
+                extraDestinations = state.extraDestinations + DestinationInput(),
                 errorMessage = null,
             )
         }
-        interchangeSearchJob?.cancel()
-        if (trimmed.isEmpty()) {
-            _uiState.update {
-                it.copy(
-                    interchangeSearchResults = emptyList(),
-                    isInterchangeSearching = false,
-                )
-            }
-            if (_uiState.value.destQuery.isNotBlank()) {
-                fetchInterchangeSuggestions()
-            }
-            return
-        }
-        interchangeSearchJob = viewModelScope.launch {
-            delay(200)
-            try {
-                val originId = _uiState.value.selectedOriginStop?.stopId
-                    ?.takeIf { it.isNotBlank() && !it.startsWith("q_") }
-                val resp = api.searchStops(
-                    baseUrl = _uiState.value.serverUrl,
-                    query = trimmed,
-                    limit = 25,
-                    originStopId = originId,
-                )
-                _uiState.update {
-                    it.copy(
-                        interchangeSearchResults = resp.stops,
-                        isInterchangeSearching = false,
-                        isServerUnavailable = false,
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isInterchangeSearching = false,
-                        isServerUnavailable = if (isConnectivityFailure(e)) true else it.isServerUnavailable,
-                    )
-                }
-            }
-        }
     }
 
-    fun selectInterchangeStop(stop: StopDto, launchIfOnMain: Boolean = true) {
-        _uiState.update {
-            it.copy(
-                selectedInterchangeStop = stop,
-                interchangeQuery = stop.name,
-                interchangeSearchResults = emptyList(),
-                isInterchangeSearching = false,
-                activeSetupField = null,
+    fun removeExtraDestination(extraIndex: Int) {
+        destSearchJob?.cancel()
+        _uiState.update { state ->
+            if (extraIndex !in state.extraDestinations.indices) return@update state
+            val updated = state.extraDestinations.toMutableList().apply { removeAt(extraIndex) }
+            val removedDestIdx = extraIndex + 1
+            val nextField = if (state.activeSetupField == SetupField.DESTINATION && state.activeDestIndex == removedDestIdx) {
+                null
+            } else {
+                state.activeSetupField
+            }
+            val nextDestIndex = when {
+                state.activeDestIndex == removedDestIdx -> 0
+                state.activeDestIndex > removedDestIdx -> state.activeDestIndex - 1
+                else -> state.activeDestIndex
+            }
+            state.copy(
+                extraDestinations = updated,
+                activeSetupField = nextField,
+                activeDestIndex = nextDestIndex,
+                destSearchResults = if (nextField == null) emptyList() else state.destSearchResults,
+                isDestSearching = false,
                 errorMessage = null,
             )
-        }
-        if (launchIfOnMain && _uiState.value.step == AppStep.MAIN_TRACK) {
-            _uiState.update { it.copy(corridors = null) }
-            restartPolling()
-        }
-    }
-
-    fun clearInterchangeStop() {
-        _uiState.update {
-            it.copy(
-                selectedInterchangeStop = null,
-                interchangeQuery = "",
-                interchangeSearchResults = emptyList(),
-                isInterchangeSearching = false,
-                errorMessage = null,
-            )
-        }
-        if (_uiState.value.step == AppStep.MAIN_TRACK) {
-            _uiState.update { it.copy(corridors = null) }
-            restartPolling()
-        } else if (_uiState.value.selectedOriginStop != null && _uiState.value.destQuery.isNotBlank()) {
-            fetchInterchangeSuggestions()
-        }
-    }
-
-    fun fetchInterchangeSuggestions() {
-        val state = _uiState.value
-        val originId = state.selectedOriginStop?.stopId
-            ?.takeIf { it.isNotBlank() && !it.startsWith("q_") }
-            ?: return
-        val destQ = state.destQuery.trim()
-        val destId = state.selectedDestStop?.stopId?.takeIf { it.isNotBlank() && !it.startsWith("q_") }
-        if (destQ.isBlank() && destId == null) {
-            _uiState.update { it.copy(interchangeSuggestions = emptyList(), isLoadingInterchangeSuggestions = false) }
-            return
-        }
-
-        interchangeSuggestJob?.cancel()
-        _uiState.update { it.copy(isLoadingInterchangeSuggestions = true) }
-        interchangeSuggestJob = viewModelScope.launch {
-            delay(180)
-            try {
-                val resp = api.suggestInterchanges(
-                    baseUrl = _uiState.value.serverUrl,
-                    originStopId = originId,
-                    destQuery = destQ,
-                    destStopId = destId,
-                    limit = 4,
-                )
-                _uiState.update {
-                    it.copy(
-                        interchangeSuggestions = resp.suggestions,
-                        isLoadingInterchangeSuggestions = false,
-                    )
-                }
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isLoadingInterchangeSuggestions = false) }
-            }
         }
     }
 
@@ -728,16 +625,25 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun onDestQueryChanged(query: String) {
+    fun onDestQueryChanged(query: String, destIndex: Int = _uiState.value.activeDestIndex) {
         val trimmed = query.trim()
-        _uiState.update {
-            it.copy(
-                destQuery = query,
-                selectedDestStop = null,
-                activeSetupField = if (trimmed.isNotEmpty()) SetupField.DESTINATION else it.activeSetupField,
+        _uiState.update { state ->
+            val updatedExtra = if (destIndex > 0 && (destIndex - 1) in state.extraDestinations.indices) {
+                state.extraDestinations.toMutableList().also { list ->
+                    list[destIndex - 1] = DestinationInput(query = query, selectedStop = null)
+                }
+            } else {
+                state.extraDestinations
+            }
+            state.copy(
+                destQuery = if (destIndex == 0) query else state.destQuery,
+                selectedDestStop = if (destIndex == 0) null else state.selectedDestStop,
+                extraDestinations = updatedExtra,
+                activeDestIndex = destIndex,
+                activeSetupField = if (trimmed.isNotEmpty()) SetupField.DESTINATION else state.activeSetupField,
                 isDestTypingActive = query.isNotBlank(),
                 isDestSearching = trimmed.isNotEmpty(),
-                errorMessage = if (trimmed.isEmpty()) null else it.errorMessage,
+                errorMessage = if (trimmed.isEmpty()) null else state.errorMessage,
             )
         }
         destSearchJob?.cancel()
@@ -745,7 +651,6 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             _uiState.update {
                 it.copy(
                     destSearchResults = emptyList(),
-                    interchangeSuggestions = emptyList(),
                     isDestTypingActive = false,
                     isDestSearching = false,
                 )
@@ -771,9 +676,6 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         errorMessage = null,
                     )
                 }
-                if (trimmed.length >= 3 && _uiState.value.selectedInterchangeStop == null) {
-                    fetchInterchangeSuggestions()
-                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -786,21 +688,26 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectDestStop(stop: StopDto) {
-        _uiState.update {
-            it.copy(
-                selectedDestStop = stop,
-                destQuery = stop.name,
+    fun selectDestStop(stop: StopDto, destIndex: Int = _uiState.value.activeDestIndex) {
+        _uiState.update { state ->
+            val updatedExtra = if (destIndex > 0 && (destIndex - 1) in state.extraDestinations.indices) {
+                state.extraDestinations.toMutableList().also { list ->
+                    list[destIndex - 1] = DestinationInput(query = stop.name, selectedStop = stop)
+                }
+            } else {
+                state.extraDestinations
+            }
+            state.copy(
+                selectedDestStop = if (destIndex == 0) stop else state.selectedDestStop,
+                destQuery = if (destIndex == 0) stop.name else state.destQuery,
+                extraDestinations = updatedExtra,
                 destSearchResults = emptyList(),
                 activeSetupField = null,
+                activeDestIndex = 0,
                 isDestTypingActive = false,
+                isDestSearching = false,
+                errorMessage = null,
             )
-        }
-        val st = _uiState.value
-        if (st.selectedInterchangeStop == null && st.selectedOriginStop != null) {
-            fetchInterchangeSuggestions()
-        } else if (st.selectedOriginStop != null || st.gpsFix != null) {
-            openMainScreen()
         }
     }
 
@@ -810,13 +717,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 selectedOriginStop = if (hasValidOriginId) pair.origin else null,
                 originInputQuery = pair.origin.name,
-                selectedInterchangeStop = pair.viaStop,
-                interchangeQuery = pair.viaStop?.name.orEmpty(),
                 selectedDestStop = pair.dest,
                 destQuery = pair.dest.name,
+                extraDestinations = pair.extraDests.map { extra ->
+                    DestinationInput(query = extra.name, selectedStop = extra)
+                },
                 originSearchResults = emptyList(),
-                interchangeSearchResults = emptyList(),
                 destSearchResults = emptyList(),
+                activeDestIndex = 0,
                 isDestTypingActive = false,
             )
         }
@@ -829,7 +737,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun togglePinTrip(pair: SavedTripPair) {
         val idx = tripPairs.indexOfFirst {
             it.origin.name.equals(pair.origin.name, ignoreCase = true) &&
-                it.dest.name.equals(pair.dest.name, ignoreCase = true)
+                it.dest.name.equals(pair.dest.name, ignoreCase = true) &&
+                it.extraDests.map { d -> d.name.lowercase() } == pair.extraDests.map { d -> d.name.lowercase() }
         }
         if (idx >= 0) {
             tripPairs[idx] = tripPairs[idx].copy(pinned = !tripPairs[idx].pinned)
@@ -838,9 +747,25 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun collectActiveDestinations(state: CorridorUiState): List<DestinationInput> {
+        val all = buildList {
+            if (state.destQuery.isNotBlank()) {
+                add(DestinationInput(query = state.destQuery.trim(), selectedStop = state.selectedDestStop))
+            }
+            state.extraDestinations.forEach { extra ->
+                if (extra.query.isNotBlank()) {
+                    add(DestinationInput(query = extra.query.trim(), selectedStop = extra.selectedStop))
+                }
+            }
+        }
+        val seen = HashSet<String>()
+        return all.filter { seen.add(it.query.lowercase()) }
+    }
+
     fun openMainScreen() {
         val state = _uiState.value
-        if (state.destQuery.isBlank()) {
+        val activeDests = collectActiveDestinations(state)
+        if (activeDests.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "Please enter or pick a destination stop.") }
             return
         }
@@ -850,13 +775,15 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
 
         state.selectedOriginStop?.let { recordFrequentOrigin(it) }
-        val destToRecord = state.selectedDestStop ?: StopDto(
-            stopId = "q_${state.destQuery.trim().lowercase()}",
-            name = state.destQuery.trim(),
-            lat = 0.0,
-            lon = 0.0,
-        )
-        recordFrequentDest(destToRecord)
+        val destStopsToRecord = activeDests.map { entry ->
+            entry.selectedStop ?: StopDto(
+                stopId = "q_${entry.query.lowercase()}",
+                name = entry.query,
+                lat = 0.0,
+                lon = 0.0,
+            )
+        }
+        destStopsToRecord.forEach { recordFrequentDest(it) }
 
         val originForPair = state.selectedOriginStop ?: StopDto(
             stopId = "q_${state.originInputQuery.trim().ifBlank { "gps" }.lowercase()}",
@@ -864,13 +791,20 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             lat = state.gpsFix?.lat ?: 0.0,
             lon = state.gpsFix?.lon ?: 0.0,
         )
-        recordTripPair(originForPair, destToRecord, state.selectedInterchangeStop)
+        recordTripPair(
+            origin = originForPair,
+            dest = destStopsToRecord.first(),
+            extraDests = destStopsToRecord.drop(1),
+        )
 
         _uiState.update {
             it.copy(
                 step = AppStep.MAIN_TRACK,
                 activeSetupField = null,
+                activeDestIndex = 0,
                 corridors = null,
+                corridorDestinationLabels = emptyMap(),
+                routeIdToDestinations = emptyMap(),
                 errorMessage = null,
                 isServerUnavailable = false,
                 isReconnecting = false,
@@ -970,12 +904,15 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         detailsJob = viewModelScope.launch {
             try {
                 val originId = state.corridors?.origin?.stopId ?: state.selectedOriginStop?.stopId
+                val matchingDestQuery = state.routeIdToDestinations[bus.routeId]
+                    ?.firstOrNull()?.query
+                    ?: collectActiveDestinations(state).firstOrNull()?.query
                 val details = api.getBusDetails(
                     baseUrl = state.serverUrl,
                     routeId = bus.routeId,
                     vehicleId = bus.vehicleId,
                     originStopId = originId,
-                    destQuery = state.destQuery.ifBlank { null },
+                    destQuery = matchingDestQuery?.ifBlank { null },
                 )
                 _uiState.update {
                     it.copy(
@@ -1008,7 +945,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshNow() {
-        if (_uiState.value.step == AppStep.MAIN_TRACK && _uiState.value.destQuery.isNotBlank()) {
+        if (_uiState.value.step == AppStep.MAIN_TRACK && collectActiveDestinations(_uiState.value).isNotEmpty()) {
             restartPolling()
         }
     }
@@ -1023,23 +960,34 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         saveList(KEY_FREQ_DESTS, freqDests)
     }
 
-    private fun recordTripPair(origin: StopDto, dest: StopDto, viaStop: StopDto? = null) {
+    private fun recordTripPair(origin: StopDto, dest: StopDto, extraDests: List<StopDto> = emptyList()) {
         val now = System.currentTimeMillis()
+        val extraNames = extraDests.map { it.name.lowercase() }
         val idx = tripPairs.indexOfFirst {
             it.origin.name.equals(origin.name, ignoreCase = true) &&
-                it.dest.name.equals(dest.name, ignoreCase = true)
+                it.dest.name.equals(dest.name, ignoreCase = true) &&
+                it.extraDests.map { d -> d.name.lowercase() } == extraNames
         }
         if (idx >= 0) {
             val prev = tripPairs[idx]
             tripPairs[idx] = prev.copy(
                 origin = origin,
                 dest = dest,
-                viaStop = viaStop,
+                extraDests = extraDests,
+                viaStop = null,
                 count = prev.count + 1,
                 lastUsedMs = now,
             )
         } else {
-            tripPairs.add(SavedTripPair(origin = origin, dest = dest, viaStop = viaStop, count = 1, lastUsedMs = now))
+            tripPairs.add(
+                SavedTripPair(
+                    origin = origin,
+                    dest = dest,
+                    extraDests = extraDests,
+                    count = 1,
+                    lastUsedMs = now,
+                )
+            )
         }
         tripPairs = tripPairs
             .sortedWith(
@@ -1099,8 +1047,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun fetchCorridorsOnce() {
         val state = _uiState.value
-        val dest = state.destQuery.trim()
-        if (dest.isEmpty()) return
+        val activeDests = collectActiveDestinations(state)
+        if (activeDests.isEmpty()) return
 
         val originId = state.selectedOriginStop?.stopId
         val gps = state.gpsFix
@@ -1108,26 +1056,38 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
         _uiState.update { it.copy(isLoading = state.corridors == null) }
         try {
-            val resp = api.getCorridors(
-                baseUrl = state.serverUrl,
-                destQuery = dest,
-                originStopId = originId,
-                lat = gps?.lat,
-                lon = gps?.lon,
-                maxKm = state.maxKm,
-                viaStopId = state.selectedInterchangeStop?.stopId,
-            )
+            val fetchedResults = coroutineScope {
+                activeDests.map { target ->
+                    async {
+                        runCatching {
+                            target to api.getCorridors(
+                                baseUrl = state.serverUrl,
+                                destQuery = target.query,
+                                originStopId = originId,
+                                lat = gps?.lat,
+                                lon = gps?.lon,
+                                maxKm = state.maxKm,
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+            val successes = fetchedResults.mapNotNull { it.getOrNull() }
+            if (successes.isEmpty()) {
+                val firstFailure = fetchedResults.firstNotNullOfOrNull { it.exceptionOrNull() }
+                    ?: IllegalStateException("Failed to load corridors")
+                throw firstFailure
+            }
+            val merged = mergeCorridorResponses(successes, state.maxKm)
+            val resp = merged.response
             // Also update selectedOriginStop if server picked a real stop_id from reverse/GPS
             val resolvedOrigin = resp.origin
             _uiState.update {
                 it.copy(
                     corridors = resp,
+                    corridorDestinationLabels = merged.corridorDestinations,
+                    routeIdToDestinations = merged.routeIdToDestinations,
                     selectedOriginStop = resolvedOrigin ?: it.selectedOriginStop,
-                    interchangeSuggestions = if (resp.suggestedInterchanges.isNotEmpty()) {
-                        resp.suggestedInterchanges
-                    } else {
-                        it.interchangeSuggestions
-                    },
                     isLoading = false,
                     isReconnecting = false,
                     isServerUnavailable = false,
@@ -1180,9 +1140,15 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun startJourney(routeIds: List<String>, targetStop: StopDto? = null) {
         val state = _uiState.value
         val origin = state.corridors?.origin ?: state.selectedOriginStop
-        val destQ = targetStop?.name?.trim()?.ifBlank { state.destQuery.trim() } ?: state.destQuery.trim()
-        val destStopId = (targetStop ?: state.selectedDestStop)?.stopId?.takeIf { !it.startsWith("q_") }
-        if (origin == null || destQ.isBlank()) {
+        val matchedTargets = if (targetStop != null) {
+            listOf(DestinationInput(query = targetStop.name, selectedStop = targetStop))
+        } else {
+            val fromRoutes = routeIds
+                .flatMap { rid -> state.routeIdToDestinations[rid].orEmpty() }
+                .distinctBy { it.query.trim().lowercase() }
+            fromRoutes.ifEmpty { collectActiveDestinations(state) }
+        }
+        if (origin == null || matchedTargets.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "Select origin and destination before starting journey.") }
             return
         }
@@ -1204,19 +1170,36 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
         journeyLoadJob = viewModelScope.launch {
             try {
-                val resp = api.getJourneyRoute(
-                    baseUrl = state.serverUrl,
-                    originStopId = origin.stopId,
-                    destQuery = destQ,
-                    destStopId = destStopId,
-                    routeIds = routeIds,
-                )
-                val routes = resp.routes
+                val responses = coroutineScope {
+                    matchedTargets.map { target ->
+                        async {
+                            runCatching {
+                                api.getJourneyRoute(
+                                    baseUrl = state.serverUrl,
+                                    originStopId = origin.stopId,
+                                    destQuery = target.query,
+                                    destStopId = target.selectedStop?.stopId?.takeIf { !it.startsWith("q_") },
+                                    routeIds = routeIds,
+                                )
+                            }
+                        }
+                    }.awaitAll()
+                }
+                val successes = responses.mapNotNull { it.getOrNull() }
+                if (successes.isEmpty()) {
+                    val err = responses.firstNotNullOfOrNull { it.exceptionOrNull() }
+                        ?: IllegalStateException("Could not load journey stops.")
+                    throw err
+                }
+                val routes = successes
+                    .flatMap { it.routes }
+                    .distinctBy { it.routeId }
                 if (routes.isEmpty()) {
                     _uiState.update {
                         it.copy(
                             isLoadingJourneyRoute = false,
-                            journeyError = resp.error ?: "No route stops found for this journey.",
+                            journeyError = successes.firstNotNullOfOrNull { r -> r.error }
+                                ?: "No route stops found for this journey.",
                         )
                     }
                     return@launch
@@ -1230,7 +1213,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         journeyError = null,
                     )
                 }
-                launchJourneyService(chosen, origin.name, chosen.stops.lastOrNull()?.name ?: destQ)
+                val fallbackDest = matchedTargets.first().query
+                launchJourneyService(chosen, origin.name, chosen.stops.lastOrNull()?.name ?: fallbackDest)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(

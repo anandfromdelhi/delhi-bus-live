@@ -29,6 +29,13 @@ data class FrequentStopEntry(
 
 @Immutable
 @Serializable
+data class DestinationInput(
+    val query: String = "",
+    val selectedStop: StopDto? = null,
+)
+
+@Immutable
+@Serializable
 data class SavedTripPair(
     val origin: StopDto,
     val dest: StopDto,
@@ -36,6 +43,7 @@ data class SavedTripPair(
     val lastUsedMs: Long,
     val pinned: Boolean = false,
     val viaStop: StopDto? = null,
+    val extraDests: List<StopDto> = emptyList(),
 )
 
 @Immutable
