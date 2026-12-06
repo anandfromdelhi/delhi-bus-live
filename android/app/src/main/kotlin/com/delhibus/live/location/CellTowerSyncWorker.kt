@@ -32,8 +32,7 @@ class CellTowerSyncWorker(
             return Result.success()
         }
 
-        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val serverUrl = prefs.getString(KEY_SERVER_URL, null) ?: DEFAULT_SERVER_URL
+        val serverUrl = DEFAULT_SERVER_URL
 
         return try {
             val api = DelhiBusApiClient()

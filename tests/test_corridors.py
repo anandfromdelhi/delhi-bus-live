@@ -519,3 +519,52 @@ def test_stop_road_direction_and_opposite_side_grouping(gtfs_index: GtfsIndex) -
         assert r_near.status_code == 200
         near_ids = [s["stop_id"] for s in r_near.json()["stops"]]
         assert abs(near_ids.index("60") - near_ids.index("7553")) == 1
+
+
+def test_expected_location_extrapolation(gtfs_index: GtfsIndex) -> None:
+    from backend.realtime import LiveVehicle
+
+    dest_ids = gtfs_index.resolve_destination_stop_ids("Kashmere Gate")
+    matches = gtfs_index.find_matching_routes("2994", dest_ids)
+    pat, o_idx, _ = matches[0]
+    o_dist = pat.stop_dists_m[o_idx]
+
+    # Bus was 1800m upstream 120 seconds ago, route speed = 5.0 m/s -> moved 600m closer (1200m left)
+    lv = LiveVehicle(
+        vehicle_id="DL1PC0001",
+        route_id=pat.route_id,
+        trip_id="t1",
+        lat=28.5,
+        lon=77.2,
+        timestamp=1_795_936_000,
+        age_sec=120,
+        dist_along_m=o_dist - 1800.0,
+        perp_dist_m=5.0,
+        speed_mps=5.0,
+        is_electric=False,
+        shape_id=pat.shape_id,
+    )
+    vehicles = {pat.route_id: [lv]}
+    resp = build_corridors_response(
+        index=gtfs_index,
+        vehicles_by_route=vehicles,
+        dest_query="Kashmere Gate",
+        origin_stop_id="2994",
+        max_km=5.0,
+    )
+    bus = resp["corridors"][0]["approaching_buses"][0]
+    assert bus["distance_km"] == pytest.approx(1.8, abs=0.05)
+    assert bus["expected_distance_km"] == pytest.approx(1.2, abs=0.05)
+    assert bus["avg_speed_mps"] == pytest.approx(5.0, abs=0.01)
+    assert bus["expected_eta_minutes"] < bus["eta_minutes"]
+
+    details = build_bus_details_response(
+        index=gtfs_index,
+        vehicles_by_route=vehicles,
+        route_id=pat.route_id,
+        vehicle_id="DL1PC0001",
+        origin_stop_id="2994",
+        dest_query="Kashmere Gate",
+    )
+    assert details["vehicle"]["distance_to_origin_km"] == pytest.approx(1.8, abs=0.05)
+    assert details["vehicle"]["expected_distance_to_origin_km"] == pytest.approx(1.2, abs=0.05)

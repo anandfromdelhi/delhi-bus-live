@@ -19,7 +19,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -38,28 +36,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -94,6 +93,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -103,6 +103,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -113,9 +114,11 @@ import com.delhibus.live.location.LocationHelper
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
+import com.delhibus.live.model.JourneyAlertMode
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.RouteStopDetailDto
 import com.delhibus.live.model.SampleCorridorData
+import com.delhibus.live.model.SavedTripPair
 import com.delhibus.live.model.StopDto
 import com.delhibus.live.model.WatchedBusAlarm
 import com.delhibus.live.ui.journey.JourneyEndScreen
@@ -271,9 +274,8 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
 
     if (!state.showSettingsScreen && !state.showAboutScreen) {
         when (state.step) {
-            AppStep.ORIGIN_SETUP -> Unit
-            AppStep.DESTINATION_SETUP -> BackHandler { viewModel.backToOriginStep() }
-            AppStep.MAIN_TRACK -> BackHandler { viewModel.backToDestinationStep() }
+            AppStep.ROUTE_SETUP -> Unit
+            AppStep.MAIN_TRACK -> BackHandler { viewModel.backToOriginStep() }
             AppStep.JOURNEY_TRACK -> Unit
             AppStep.JOURNEY_END -> Unit
         }
@@ -282,8 +284,12 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
     CorridorScreen(
         state = state,
         onOriginQueryChanged = viewModel::onOriginQueryChanged,
-        onSelectOriginStop = { stop -> viewModel.selectOriginStop(stop, advanceToDestination = true) },
-        onBackToOrigin = viewModel::backToOriginStep,
+        onSelectOriginStop = { stop -> viewModel.selectOriginStop(stop, advanceToDestination = false) },
+        onSetActiveSetupField = viewModel::setActiveSetupField,
+        onSwapOriginAndDestination = viewModel::swapOriginAndDestination,
+        onLaunchTripPair = viewModel::launchTripPair,
+        onTogglePinTrip = viewModel::togglePinTrip,
+        onRetryConnection = viewModel::retryServerConnection,
         onFetchViaGps = {
             if (state.hasLocationPermission) {
                 viewModel.fetchViaGps(autoSelectIfEmpty = false, showResults = true)
@@ -304,15 +310,13 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onBackToSetup = viewModel::backToOriginStep,
         onSwitchRoad = viewModel::switchRoadSide,
         onRefreshNow = viewModel::refreshNow,
-        onOpenSettings = {
-            viewModel.refreshCellStoreStats()
-            viewModel.setShowSettingsScreen(true)
-        },
+        onOpenSettings = { viewModel.setShowSettingsScreen(true) },
         onCloseSettings = { viewModel.setShowSettingsScreen(false) },
         onOpenAbout = { viewModel.setShowAboutScreen(true) },
         onCloseAbout = { viewModel.setShowAboutScreen(false) },
         onSelectThemeMode = viewModel::updateThemeMode,
-        onClearCellStore = viewModel::clearCellTowerData,
+        onSelectJourneyAlertMode = viewModel::updateJourneyAlertMode,
+        onToggleExpectedBusLocation = viewModel::updateUseExpectedBusLocation,
         onBusClick = viewModel::onBusClicked,
         onDismissBusDetails = viewModel::onDismissBusDetails,
         onToggleBusAlarm = { bus ->
@@ -352,7 +356,11 @@ fun CorridorScreen(
     state: CorridorUiState,
     onOriginQueryChanged: (String) -> Unit,
     onSelectOriginStop: (StopDto) -> Unit,
-    onBackToOrigin: () -> Unit,
+    onSetActiveSetupField: (SetupField?) -> Unit,
+    onSwapOriginAndDestination: () -> Unit,
+    onLaunchTripPair: (SavedTripPair) -> Unit,
+    onTogglePinTrip: (SavedTripPair) -> Unit,
+    onRetryConnection: () -> Unit,
     onFetchViaGps: () -> Unit,
     onDismissOriginGpsResults: () -> Unit,
     onDestQueryChanged: (String) -> Unit,
@@ -366,7 +374,8 @@ fun CorridorScreen(
     onOpenAbout: () -> Unit,
     onCloseAbout: () -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
-    onClearCellStore: () -> Unit,
+    onSelectJourneyAlertMode: (JourneyAlertMode) -> Unit,
+    onToggleExpectedBusLocation: (Boolean) -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
     onToggleBusAlarm: (ApproachingBusDto) -> Unit,
@@ -384,30 +393,40 @@ fun CorridorScreen(
         state.showSettingsScreen -> {
             SettingsScreen(
                 themeMode = state.themeMode,
-                cellStoreStats = state.cellStoreStats,
+                journeyAlertMode = state.journeyAlertMode,
+                useExpectedBusLocation = state.useExpectedBusLocation,
                 onSelectThemeMode = onSelectThemeMode,
-                onClearCellStore = onClearCellStore,
+                onSelectJourneyAlertMode = onSelectJourneyAlertMode,
+                onToggleExpectedBusLocation = onToggleExpectedBusLocation,
                 onOpenAbout = onOpenAbout,
                 onBack = onCloseSettings,
             )
         }
-        state.step == AppStep.ORIGIN_SETUP -> {
-            OriginSetupScreen(
-                state = state,
-                onOriginQueryChanged = onOriginQueryChanged,
-                onSelectOriginStop = onSelectOriginStop,
-                onFetchViaGps = onFetchViaGps,
-                onDismissOriginGpsResults = onDismissOriginGpsResults,
+        state.isServerUnavailable &&
+            !(state.step == AppStep.MAIN_TRACK && state.corridors != null) &&
+            !(state.step == AppStep.JOURNEY_TRACK && state.activeJourneySession != null) -> {
+            ServerDisconnectedScreen(
+                isChecking = state.isCheckingConnection,
+                showBack = state.step != AppStep.ROUTE_SETUP,
+                onRetry = onRetryConnection,
+                onBack = onBackToSetup,
                 onOpenSettings = onOpenSettings,
             )
         }
-        state.step == AppStep.DESTINATION_SETUP -> {
-            DestinationSetupScreen(
+        state.step == AppStep.ROUTE_SETUP -> {
+            RouteSetupScreen(
                 state = state,
+                onOriginQueryChanged = onOriginQueryChanged,
+                onSelectOriginStop = onSelectOriginStop,
                 onDestQueryChanged = onDestQueryChanged,
                 onSelectDestStop = onSelectDestStop,
-                onBackToOrigin = onBackToOrigin,
+                onSetActiveSetupField = onSetActiveSetupField,
+                onSwapOriginAndDestination = onSwapOriginAndDestination,
+                onFetchViaGps = onFetchViaGps,
+                onDismissOriginGpsResults = onDismissOriginGpsResults,
                 onGoToMainScreen = onGoToMainScreen,
+                onLaunchTripPair = onLaunchTripPair,
+                onTogglePinTrip = onTogglePinTrip,
                 onOpenSettings = onOpenSettings,
             )
         }
@@ -461,6 +480,7 @@ fun CorridorScreen(
                 isLoading = state.isLoadingBusDetails,
                 error = state.busDetailsError,
                 watchedAlarm = state.watchedAlarm,
+                useExpectedBusLocation = state.useExpectedBusLocation,
                 onToggleAlarm = { onToggleBusAlarm(state.selectedBus) },
             )
         }
@@ -468,49 +488,18 @@ fun CorridorScreen(
 }
 
 @Composable
-private fun OriginSetupScreen(
-    state: CorridorUiState,
-    onOriginQueryChanged: (String) -> Unit,
-    onSelectOriginStop: (StopDto) -> Unit,
-    onFetchViaGps: () -> Unit,
-    onDismissOriginGpsResults: () -> Unit,
+private fun ServerDisconnectedScreen(
+    isChecking: Boolean,
+    showBack: Boolean,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val isTyping = state.originInputQuery.isNotEmpty()
-    val results = if (state.isOriginGpsResultsVisible && !isTyping) {
-        state.originGpsStops
-    } else {
-        state.originSearchResults
-    }
-    val resultsLabel = if (state.isOriginGpsResultsVisible && !isTyping) {
-        "Nearest bus stops (GPS)"
-    } else {
-        "Matching starting bus stops"
-    }
-
-    StopSelectionScreen(
-        query = state.originInputQuery,
-        placeholder = "Search starting bus stop",
-        onQueryChanged = onOriginQueryChanged,
-        frequentStops = state.frequentOriginOptions.take(3),
-        frequentTitle = "Frequent starting stops",
-        emptyFrequentHint = "Your top 3 starting stops will appear here.",
-        showGpsResults = state.isOriginGpsResultsVisible && !isTyping,
-        isSearching = if (state.isOriginGpsResultsVisible && !isTyping) state.isFetchingGps else state.isOriginSearching,
-        resultsTitle = resultsLabel,
-        results = results,
-        selectedStopId = state.selectedOriginStop?.stopId,
-        errorMessage = state.errorMessage,
-        onSelectStop = onSelectOriginStop,
-        onCollapseExpanded = {
-            if (isTyping) {
-                onOriginQueryChanged("")
-            } else {
-                onDismissOriginGpsResults()
-            }
-        },
-        onSubmitKeyboardSearch = null,
-        headerContent = {
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding(),
+        topBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -534,392 +523,592 @@ private fun OriginSetupScreen(
                 }
             }
         },
-        gpsOptionContent = {
-            GpsOptionRow(
-                isFetching = state.isFetchingGps,
-                nearestStop = state.originGpsStops.firstOrNull(),
-                onClick = onFetchViaGps,
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                modifier = Modifier.size(84.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "Server Not Connected",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
             )
-        },
-    )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Unable to reach the bus service right now. Check your internet connection or mobile data and try again.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = onRetry,
+                enabled = !isChecking,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                if (isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Connecting...", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Retry Connection", fontWeight = FontWeight.Bold)
+                }
+            }
+            if (showBack) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                ) {
+                    Text("Back to Route Selection")
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun DestinationSetupScreen(
+private fun RouteSetupScreen(
     state: CorridorUiState,
+    onOriginQueryChanged: (String) -> Unit,
+    onSelectOriginStop: (StopDto) -> Unit,
     onDestQueryChanged: (String) -> Unit,
     onSelectDestStop: (StopDto) -> Unit,
-    onBackToOrigin: () -> Unit,
+    onSetActiveSetupField: (SetupField?) -> Unit,
+    onSwapOriginAndDestination: () -> Unit,
+    onFetchViaGps: () -> Unit,
+    onDismissOriginGpsResults: () -> Unit,
     onGoToMainScreen: () -> Unit,
+    onLaunchTripPair: (SavedTripPair) -> Unit,
+    onTogglePinTrip: (SavedTripPair) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val reachableIds = remember(state.reachableDestStops) {
-        state.reachableDestStops.mapTo(HashSet()) { it.stopId }
-    }
-    val reachableNames = remember(state.reachableDestStops) {
-        state.reachableDestStops.mapTo(HashSet()) { it.name.trim().lowercase() }
-    }
-    val filteredFrequentDests = remember(state.frequentDestOptions, reachableIds, reachableNames) {
-        if (reachableIds.isEmpty()) {
-            state.frequentDestOptions.take(3)
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val activeField = state.activeSetupField
+    val isExpanded = activeField != null
+
+    BackHandler(enabled = isExpanded) {
+        focusManager.clearFocus()
+        if (activeField == SetupField.GPS_NEARBY) {
+            onDismissOriginGpsResults()
         } else {
-            state.frequentDestOptions.filter { stop ->
-                stop.stopId in reachableIds || stop.name.trim().lowercase() in reachableNames
-            }.take(3)
+            onSetActiveSetupField(null)
         }
     }
 
-    StopSelectionScreen(
-        query = state.destQuery,
-        placeholder = "Search destination on this side of road",
-        onQueryChanged = onDestQueryChanged,
-        frequentStops = filteredFrequentDests,
-        frequentTitle = "Frequent destinations",
-        emptyFrequentHint = if (state.reachableDestStops.isNotEmpty() && state.frequentDestOptions.isNotEmpty()) {
-            "No recent destinations on this side of the road."
-        } else {
-            "Your top 3 destination stops will appear here."
-        },
-        showGpsResults = false,
-        isSearching = state.isDestSearching,
-        resultsTitle = "Stops on this side of the road",
-        results = state.destSearchResults,
-        selectedStopId = state.selectedDestStop?.stopId,
-        errorMessage = state.errorMessage,
-        onSelectStop = onSelectDestStop,
-        onCollapseExpanded = { onDestQueryChanged("") },
-        onSubmitKeyboardSearch = {
-            if (state.destQuery.isNotBlank()) {
-                onGoToMainScreen()
-            }
-        },
-        idleBottomTitle = "Bus stops on this side of the road (${state.reachableDestStops.size})",
-        idleBottomStops = state.reachableDestStops,
-        isIdleBottomLoading = state.isLoadingReachableDests,
-        emptySearchText = "No stops on this side of the road match your search.",
-        headerContent = {
+    val canSearchBuses = state.destQuery.isNotBlank() &&
+        (state.selectedOriginStop != null || state.gpsFix != null)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding(),
+    ) {
+        AnimatedVisibility(
+            visible = !isExpanded,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    IconButton(onClick = onBackToOrigin) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                    Column {
-                        Text(
-                            text = "Destination",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Text(
-                            text = "From: ${state.selectedOriginStop?.name ?: "Selected stop"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    AppIconBadge(size = 36.dp)
+                    Text(
+                        text = "Delhi Bus Live",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
                 }
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.Settings, contentDescription = "Settings")
                 }
             }
-        },
-        gpsOptionContent = null,
-    )
-}
-
-@Composable
-private fun StopSelectionScreen(
-    query: String,
-    placeholder: String,
-    onQueryChanged: (String) -> Unit,
-    frequentStops: List<StopDto>,
-    frequentTitle: String,
-    emptyFrequentHint: String,
-    showGpsResults: Boolean,
-    isSearching: Boolean,
-    resultsTitle: String,
-    results: List<StopDto>,
-    selectedStopId: String?,
-    errorMessage: String?,
-    onSelectStop: (StopDto) -> Unit,
-    onCollapseExpanded: () -> Unit,
-    onSubmitKeyboardSearch: (() -> Unit)?,
-    headerContent: @Composable () -> Unit,
-    gpsOptionContent: (@Composable () -> Unit)?,
-    idleBottomTitle: String? = null,
-    idleBottomStops: List<StopDto> = emptyList(),
-    isIdleBottomLoading: Boolean = false,
-    emptySearchText: String? = null,
-) {
-    val haptic = LocalHapticFeedback.current
-    val focusManager = LocalFocusManager.current
-    val isExpanded = query.isNotEmpty() || showGpsResults
-    val groupedIdleBottom = remember(idleBottomStops) { groupOppositeRoadStops(idleBottomStops) }
-    val groupedResults = remember(results) { groupOppositeRoadStops(results) }
-
-    BackHandler(enabled = isExpanded) {
-        focusManager.clearFocus()
-        onCollapseExpanded()
-    }
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding(),
-    ) {
-        val maxIdleOptionsHeight = (maxHeight * 0.50f - 128.dp).coerceAtLeast(110.dp)
-        val idleTopMaxHeight = if (idleBottomTitle != null) {
-            (maxHeight * 0.30f).coerceAtLeast(96.dp)
-        } else {
-            maxIdleOptionsHeight
         }
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visible = !isExpanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                headerContent()
-            }
-
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChanged,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = if (isExpanded) 8.dp else 4.dp),
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                placeholder = {
-                    Text(
-                        text = placeholder,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingIcon = {
-                    if (isExpanded) {
-                        IconButton(
-                            onClick = {
-                                focusManager.clearFocus()
-                                onCollapseExpanded()
-                            },
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    } else {
-                        Icon(Icons.Filled.Search, contentDescription = null)
-                    }
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChanged("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear")
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(
-                    imeAction = if (onSubmitKeyboardSearch != null) ImeAction.Search else ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        focusManager.clearFocus()
-                        onSubmitKeyboardSearch?.invoke()
-                    },
-                    onDone = { focusManager.clearFocus() },
-                ),
-            )
-
-            if (!isExpanded) {
-                // Idle view keeps frequent stops compact at the top; destination screen lists stops on this side below.
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = idleTopMaxHeight)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                // Start stop input + GPS quick button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    gpsOptionContent?.invoke()
-
-                    Text(
-                        text = frequentTitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-
-                    if (frequentStops.isEmpty()) {
-                        Text(
-                            text = emptyFrequentHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            frequentStops.take(3).forEach { stop ->
-                                FrequentStopRow(
-                                    stop = stop,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        focusManager.clearFocus()
-                                        onSelectStop(stop)
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    if (errorMessage != null) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-
-                if (idleBottomTitle == null) {
-                    Spacer(modifier = Modifier.weight(1f))
-                } else {
-                    if (isIdleBottomLoading) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
-                        )
-                    }
-                    Text(
-                        text = idleBottomTitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                    if (idleBottomStops.isEmpty() && !isIdleBottomLoading) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp),
-                            contentAlignment = Alignment.TopCenter,
-                        ) {
+                    OutlinedTextField(
+                        value = state.originInputQuery,
+                        onValueChange = onOriginQueryChanged,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    onSetActiveSetupField(SetupField.START)
+                                }
+                            },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        placeholder = {
                             Text(
-                                text = "No downstream stops found from this stand.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 16.dp),
+                                text = "Start bus stop",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(groupedIdleBottom, key = { "side_${it.key}" }) { group ->
-                                StopGroupCard(
-                                    group = group,
-                                    selectedStopId = selectedStopId,
-                                    onSelectStop = { stop ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        leadingIcon = {
+                            if (activeField == SetupField.START || activeField == SetupField.GPS_NEARBY) {
+                                IconButton(
+                                    onClick = {
                                         focusManager.clearFocus()
-                                        onSelectStop(stop)
+                                        onSetActiveSetupField(null)
                                     },
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Done")
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.DirectionsBus,
+                                    contentDescription = null,
+                                    tint = DeepGreenAccent,
                                 )
                             }
-                        }
+                        },
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (state.originInputQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onOriginQueryChanged("") }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear start")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onFetchViaGps()
+                                    },
+                                ) {
+                                    if (state.isFetchingGps) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.MyLocation,
+                                            contentDescription = "Nearest stop via GPS",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    )
+                }
+
+                // Swap button + destination input
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedTextField(
+                        value = state.destQuery,
+                        onValueChange = onDestQueryChanged,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    onSetActiveSetupField(SetupField.DESTINATION)
+                                }
+                            },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        placeholder = {
+                            Text(
+                                text = if (state.selectedOriginStop != null) {
+                                    "Destination on this side of road"
+                                } else {
+                                    "Destination bus stop"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        leadingIcon = {
+                            if (activeField == SetupField.DESTINATION) {
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onSetActiveSetupField(null)
+                                    },
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Done")
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Flag,
+                                    contentDescription = null,
+                                    tint = DeepOrchidAccent,
+                                )
+                            }
+                        },
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (state.destQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onDestQueryChanged("") }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear destination")
+                                    }
+                                }
+                                if (state.originInputQuery.isNotBlank() || state.destQuery.isNotBlank()) {
+                                    IconButton(onClick = onSwapOriginAndDestination) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SwapVert,
+                                            contentDescription = "Swap start and destination",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                focusManager.clearFocus()
+                                if (canSearchBuses) onGoToMainScreen()
+                            },
+                        ),
+                    )
+                }
+
+                if (!isExpanded) {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            focusManager.clearFocus()
+                            onGoToMainScreen()
+                        },
+                        enabled = canSearchBuses,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DeepGreenAccent,
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Show Approaching Buses",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
-            } else {
-                if (isSearching) {
+            }
+        }
+
+        if (state.errorMessage != null) {
+            Text(
+                text = state.errorMessage,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+        }
+
+        when (activeField) {
+            SetupField.START,
+            SetupField.GPS_NEARBY -> {
+                val showGps = activeField == SetupField.GPS_NEARBY ||
+                    (state.originInputQuery.isBlank() && state.originGpsStops.isNotEmpty())
+                val listToShow = if (showGps && state.originInputQuery.isBlank()) {
+                    state.originGpsStops
+                } else {
+                    state.originSearchResults
+                }
+                val isLoading = if (showGps && state.originInputQuery.isBlank()) {
+                    state.isFetchingGps
+                } else {
+                    state.isOriginSearching
+                }
+                val title = if (showGps && state.originInputQuery.isBlank()) {
+                    "Nearest starting bus stops (GPS)"
+                } else {
+                    "Matching starting stops"
+                }
+                val grouped = remember(listToShow) { groupOppositeRoadStops(listToShow) }
+
+                if (isLoading) {
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 2.dp),
                     )
                 }
-
-                Text(
-                    text = resultsTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-
-                if (errorMessage != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = errorMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-
-                when {
-                    isSearching && results.isEmpty() -> {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                        }
+                    TextButton(onClick = {
+                        focusManager.clearFocus()
+                        onSetActiveSetupField(null)
+                    }) {
+                        Text("Done")
                     }
-                    results.isEmpty() -> {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp),
-                            contentAlignment = Alignment.TopCenter,
-                        ) {
-                            Text(
-                                text = if (showGpsResults) {
-                                    "No nearby bus stops found from GPS."
-                                } else {
-                                    emptySearchText ?: "No matching bus stops found."
+                }
+                if (listToShow.isEmpty() && !isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Text(
+                            text = if (state.originInputQuery.isBlank()) {
+                                "Type a stop name or tap the GPS icon to find nearby stands."
+                            } else {
+                                "No matching starting bus stops found."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(grouped, key = { "start_${it.key}" }) { group ->
+                            StopGroupCard(
+                                group = group,
+                                selectedStopId = state.selectedOriginStop?.stopId,
+                                onSelectStop = { stop ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    focusManager.clearFocus()
+                                    onSelectOriginStop(stop)
                                 },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 24.dp),
                             )
                         }
                     }
-                    else -> {
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(groupedResults, key = { "opt_${it.key}" }) { group ->
-                                StopGroupCard(
-                                    group = group,
-                                    selectedStopId = selectedStopId,
-                                    onSelectStop = { stop ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        focusManager.clearFocus()
-                                        onSelectStop(stop)
-                                    },
+                }
+            }
+
+            SetupField.DESTINATION -> {
+                val showReachable = state.destQuery.isBlank() && state.selectedOriginStop != null
+                val listToShow = if (showReachable) state.reachableDestStops else state.destSearchResults
+                val isLoading = if (showReachable) state.isLoadingReachableDests else state.isDestSearching
+                val title = if (showReachable) {
+                    "Bus stops on this side of the road (${listToShow.size})"
+                } else {
+                    "Matching destination stops"
+                }
+                val grouped = remember(listToShow) { groupOppositeRoadStops(listToShow) }
+
+                if (isLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = {
+                        focusManager.clearFocus()
+                        onSetActiveSetupField(null)
+                    }) {
+                        Text("Done")
+                    }
+                }
+                if (listToShow.isEmpty() && !isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Text(
+                            text = if (state.destQuery.isBlank()) {
+                                if (state.selectedOriginStop != null) {
+                                    "No downstream stops found on this side of the road."
+                                } else {
+                                    "Type your destination stop name above."
+                                }
+                            } else {
+                                "No matching destination stops found."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(grouped, key = { "dest_${it.key}" }) { group ->
+                            StopGroupCard(
+                                group = group,
+                                selectedStopId = state.selectedDestStop?.stopId,
+                                onSelectStop = { stop ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    focusManager.clearFocus()
+                                    onSelectDestStop(stop)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            null -> {
+                val frequentRoutes = remember(state.reverseLastTrip, state.quickTrips) {
+                    buildList {
+                        state.reverseLastTrip?.let { rev ->
+                            val dup = state.quickTrips.any {
+                                it.origin.name.equals(rev.origin.name, ignoreCase = true) &&
+                                    it.dest.name.equals(rev.dest.name, ignoreCase = true)
+                            }
+                            if (!dup) add(rev to true)
+                        }
+                        state.quickTrips.forEach { add(it to false) }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "freq_routes_header") {
+                        Text(
+                            text = "Frequent Routes",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+
+                    if (frequentRoutes.isEmpty()) {
+                        item(key = "freq_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "Your frequent Start → Destination routes will appear here for one-tap tracking.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp),
                                 )
                             }
+                        }
+                    } else {
+                        items(
+                            frequentRoutes,
+                            key = { (pair, isRev) -> "${if (isRev) "rev" else "trip"}_${pair.origin.name}_${pair.dest.name}" },
+                        ) { (pair, isReturnSuggestion) ->
+                            FrequentRouteCard(
+                                pair = pair,
+                                isReturnSuggestion = isReturnSuggestion,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    focusManager.clearFocus()
+                                    onLaunchTripPair(pair)
+                                },
+                                onTogglePin = if (isReturnSuggestion) null else {
+                                    { onTogglePinTrip(pair) }
+                                },
+                            )
                         }
                     }
                 }
@@ -929,66 +1118,88 @@ private fun StopSelectionScreen(
 }
 
 @Composable
-private fun GpsOptionRow(
-    isFetching: Boolean,
-    nearestStop: StopDto?,
+private fun FrequentRouteCard(
+    pair: SavedTripPair,
+    isReturnSuggestion: Boolean,
     onClick: () -> Unit,
+    onTogglePin: (() -> Unit)?,
 ) {
-    val haptic = LocalHapticFeedback.current
-    val nearestLabel = nearestStop?.let { stop ->
-        val dirArrow = stop.compassDirection()?.let { " ${it.arrow}" }.orEmpty()
-        val distM = stop.distanceM ?: stop.distanceFromUserM
-        if (distM != null) {
-            val distText = if (distM < 1000.0) {
-                "${distM.roundToInt()} m"
-            } else {
-                String.format(Locale.US, "%.1f km", distM / 1000.0)
-            }
-            "Nearest: ${stop.name}$dirArrow ($distText)"
-        } else {
-            "Nearest: ${stop.name}$dirArrow"
-        }
-    }
-
     Surface(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            1.dp,
+            if (pair.pinned) DeepGreenAccent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (isFetching) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.MyLocation,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isFetching) "Finding nearest bus stop..." else "Use GPS to find nearest bus stop",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (!isFetching && nearestLabel != null) {
+            Icon(
+                imageVector = if (isReturnSuggestion) Icons.Filled.SwapVert else Icons.Filled.History,
+                contentDescription = null,
+                tint = if (isReturnSuggestion) DeepTealAccent else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
-                        text = nearestLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = pair.origin.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "to",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = pair.dest.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                Text(
+                    text = if (isReturnSuggestion) {
+                        "Suggested return trip"
+                    } else if (pair.count > 1) {
+                        "Taken ${pair.count} times"
+                    } else {
+                        "Recent trip"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (onTogglePin != null) {
+                IconButton(
+                    onClick = onTogglePin,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PushPin,
+                        contentDescription = if (pair.pinned) "Unpin route" else "Pin route",
+                        tint = if (pair.pinned) DeepGreenAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -1035,45 +1246,6 @@ private fun StopNameWithDirection(
         )
         if (dir != null) {
             DirectionArrowBadge(direction = dir)
-        }
-    }
-}
-
-@Composable
-private fun FrequentStopRow(
-    stop: StopDto,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.History,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                StopNameWithDirection(stop = stop)
-                if (stop.towardsLabel.isNotBlank()) {
-                    Text(
-                        text = stop.towardsLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
     }
 }
@@ -1421,6 +1593,8 @@ private fun MainTrackScreen(
                     MultiRoadPagerContent(
                         corridors = state.corridors,
                         watchedVehicleId = state.watchedAlarm?.vehicleId,
+                        useExpectedBusLocation = state.useExpectedBusLocation,
+                        lastPollWallMs = state.lastPollWallMs,
                         onSwitchRoad = onSwitchRoad,
                         onBusClick = onBusClick,
                         onStartJourney = onStartJourney,
@@ -1435,6 +1609,8 @@ private fun MainTrackScreen(
 private fun MultiRoadPagerContent(
     corridors: CorridorsResponse,
     watchedVehicleId: String?,
+    useExpectedBusLocation: Boolean,
+    lastPollWallMs: Long,
     onSwitchRoad: (StopDto) -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     onStartJourney: (List<String>) -> Unit,
@@ -1454,6 +1630,8 @@ private fun MultiRoadPagerContent(
                 originName = originName,
                 hasAlternateOrigin = alternates.isNotEmpty(),
                 watchedVehicleId = watchedVehicleId,
+                useExpectedBusLocation = useExpectedBusLocation,
+                lastPollWallMs = lastPollWallMs,
                 onSwitchRoad = onSwitchAction,
                 onBusClick = onBusClick,
                 modifier = Modifier
@@ -1481,7 +1659,10 @@ private fun MultiRoadPagerContent(
         ) {
             itemsIndexed(roads, key = { _, road -> road.corridorId }) { idx, road ->
                 val selected = pagerState.currentPage == idx
-                val etaText = road.soonestEtaMin?.let { if (it == 0) "DUE" else "${it}m" } ?: "--"
+                val chipEta = road.approachingBuses
+                    .minOfOrNull { resolveEffectiveBusView(it, useExpectedBusLocation).etaMinutes }
+                    ?: road.soonestEtaMin
+                val etaText = chipEta?.let { if (it == 0) "DUE" else "${it}m" } ?: "--"
                 FilterChip(
                     selected = selected,
                     onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
@@ -1509,6 +1690,8 @@ private fun MultiRoadPagerContent(
                 originName = originName,
                 hasAlternateOrigin = alternates.isNotEmpty(),
                 watchedVehicleId = watchedVehicleId,
+                useExpectedBusLocation = useExpectedBusLocation,
+                lastPollWallMs = lastPollWallMs,
                 onSwitchRoad = onSwitchAction,
                 onBusClick = onBusClick,
             )
@@ -1576,6 +1759,7 @@ private fun BusDetailsSheetContent(
     isLoading: Boolean,
     error: String?,
     watchedAlarm: WatchedBusAlarm?,
+    useExpectedBusLocation: Boolean,
     onToggleAlarm: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1594,9 +1778,6 @@ private fun BusDetailsSheetContent(
 
     val lastStopFull = details?.lastStopName?.ifBlank { bus.lastStopName }
         ?: bus.lastStopName.ifBlank { bus.headsign }
-    val currentNearStop = details?.vehicle?.currentStopName?.ifBlank { bus.nearStop } ?: bus.nearStop
-    val etaMin = details?.vehicle?.etaMinutes ?: bus.etaMinutes
-    val distKm = details?.vehicle?.distanceToOriginKm ?: bus.distanceKm
     val baseLastPingSec = details?.vehicle?.lastPingSec ?: bus.lastPingSec
     val isAc = details?.vehicle?.isAc ?: bus.isAc
     val fuelType = details?.vehicle?.fuelType?.ifBlank { bus.fuelType } ?: bus.fuelType
@@ -1611,6 +1792,32 @@ private fun BusDetailsSheetContent(
             elapsedSinceLoadSec += 1
         }
     }
+
+    val effBusView = remember(bus, details, useExpectedBusLocation, elapsedSinceLoadSec) {
+        val baseForCalc = if (details?.vehicle != null) {
+            bus.copy(
+                distanceKm = details.vehicle.distanceToOriginKm ?: bus.distanceKm,
+                etaMinutes = details.vehicle.etaMinutes ?: bus.etaMinutes,
+                nearStop = details.vehicle.currentStopName.ifBlank { bus.nearStop },
+                lastPingSec = details.vehicle.lastPingSec,
+                avgSpeedMps = details.vehicle.avgSpeedMps,
+                expectedDistanceKm = details.vehicle.expectedDistanceToOriginKm ?: bus.expectedDistanceKm,
+                expectedEtaMinutes = details.vehicle.expectedEtaMinutes ?: bus.expectedEtaMinutes,
+                expectedNearStop = details.vehicle.expectedCurrentStopName.ifBlank { bus.expectedNearStop },
+            )
+        } else {
+            bus
+        }
+        resolveEffectiveBusView(
+            bus = baseForCalc,
+            useExpectedLocation = useExpectedBusLocation,
+            extraElapsedSec = elapsedSinceLoadSec,
+        )
+    }
+
+    val currentNearStop = effBusView.nearStop
+    val etaMin = effBusView.etaMinutes
+    val distKm = effBusView.distanceKm
     val locationUpdatedText = formatLastUpdatedAgo(baseLastPingSec + elapsedSinceLoadSec)
 
     // Arrival clock time (e.g. "4:15 PM")
@@ -1619,9 +1826,19 @@ private fun BusDetailsSheetContent(
         SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(targetMs))
     }
 
+    val effectiveCurrentSeq = if (useExpectedBusLocation) {
+        details?.vehicle?.expectedCurrentStopSequence ?: details?.vehicle?.currentStopSequence
+    } else {
+        details?.vehicle?.currentStopSequence
+    }
+
     // Stops away between bus current stop and user's origin stand
-    val stopsAway = remember(stops) {
-        val curIdx = stops.indexOfFirst { it.isCurrentStop }
+    val stopsAway = remember(stops, effectiveCurrentSeq) {
+        val curIdx = if (effectiveCurrentSeq != null) {
+            stops.indexOfFirst { it.sequence == effectiveCurrentSeq }
+        } else {
+            stops.indexOfFirst { it.isCurrentStop }
+        }
         val origIdx = stops.indexOfFirst { it.isOriginStop }
         if (curIdx >= 0 && origIdx >= curIdx) origIdx - curIdx else null
     }
@@ -1755,7 +1972,7 @@ private fun BusDetailsSheetContent(
                     InfoLineRow(
                         icon = Icons.Filled.DirectionsBus,
                         iconTint = MaterialTheme.colorScheme.primary,
-                        label = "Currently near: ",
+                        label = if (useExpectedBusLocation) "Expected near: " else "Last seen near: ",
                         value = buildString {
                             append(currentNearStop.ifBlank { "En route" })
                             if (stopsAway != null) append(" ($stopsAway stops away)")
@@ -1860,7 +2077,26 @@ private fun BusDetailsSheetContent(
             }
             else -> {
                 items(stops, key = { "${it.sequence}_${it.stopId}" }) { stop ->
-                    RouteStopTimelineRow(stop = stop)
+                    val isCurrentForDisplay = if (effectiveCurrentSeq != null) {
+                        stop.sequence == effectiveCurrentSeq
+                    } else {
+                        stop.isCurrentStop
+                    }
+                    val displayState = if (effectiveCurrentSeq != null) {
+                        when {
+                            stop.sequence < effectiveCurrentSeq -> "passed"
+                            stop.sequence == effectiveCurrentSeq -> "current"
+                            else -> "upcoming"
+                        }
+                    } else {
+                        stop.state
+                    }
+                    RouteStopTimelineRow(
+                        stop = stop.copy(
+                            isCurrentStop = isCurrentForDisplay,
+                            state = displayState,
+                        )
+                    )
                 }
             }
         }
@@ -1999,7 +2235,7 @@ private fun SetupScreenPreview() {
     DelhiBusLiveTheme {
         CorridorScreen(
             state = CorridorUiState(
-                step = AppStep.ORIGIN_SETUP,
+                step = AppStep.ROUTE_SETUP,
                 originGpsStops = listOfNotNull(
                     SampleCorridorData.previewResponse.origin,
                     SampleCorridorData.previewResponse.alternateOrigins.firstOrNull(),
@@ -2015,7 +2251,11 @@ private fun SetupScreenPreview() {
             ),
             onOriginQueryChanged = {},
             onSelectOriginStop = {},
-            onBackToOrigin = {},
+            onSetActiveSetupField = {},
+            onSwapOriginAndDestination = {},
+            onLaunchTripPair = {},
+            onTogglePinTrip = {},
+            onRetryConnection = {},
             onFetchViaGps = {},
             onDismissOriginGpsResults = {},
             onDestQueryChanged = {},
@@ -2029,11 +2269,12 @@ private fun SetupScreenPreview() {
             onOpenAbout = {},
             onCloseAbout = {},
             onSelectThemeMode = {},
+            onSelectJourneyAlertMode = {},
+            onToggleExpectedBusLocation = {},
             onBusClick = {},
             onDismissBusDetails = {},
             onToggleBusAlarm = {},
             onClearWatchedAlarm = {},
-            onClearCellStore = {},
             onStartJourney = {},
             onSelectJourneyRouteOption = {},
             onEndJourney = {},

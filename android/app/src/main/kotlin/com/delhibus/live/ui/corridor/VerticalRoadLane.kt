@@ -45,7 +45,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -86,11 +88,53 @@ import com.delhibus.live.ui.theme.SkyBlueLight
 import com.delhibus.live.ui.theme.SoftCyan
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+
+internal data class EffectiveBusView(
+    val distanceKm: Double,
+    val etaMinutes: Int,
+    val nearStop: String,
+    val isEstimated: Boolean,
+)
+
+internal fun resolveEffectiveBusView(
+    bus: ApproachingBusDto,
+    useExpectedLocation: Boolean,
+    extraElapsedSec: Int = 0,
+): EffectiveBusView {
+    if (!useExpectedLocation) {
+        return EffectiveBusView(
+            distanceKm = bus.distanceKm,
+            etaMinutes = bus.etaMinutes,
+            nearStop = bus.nearStop,
+            isEstimated = false,
+        )
+    }
+    val speed = bus.avgSpeedMps.coerceIn(2.0, 16.0)
+    val baseExpectedKm = bus.expectedDistanceKm
+        ?: (bus.distanceKm - (bus.lastPingSec.coerceAtLeast(0) * speed) / 1000.0).coerceAtLeast(0.0)
+    val liveDriftKm = (extraElapsedSec.coerceAtLeast(0) * speed) / 1000.0
+    val effectiveDistKm = (baseExpectedKm - liveDriftKm).coerceAtLeast(0.0)
+    val remM = effectiveDistKm * 1000.0
+    val effectiveEta = if (extraElapsedSec == 0 && bus.expectedEtaMinutes != null) {
+        bus.expectedEtaMinutes
+    } else if (remM <= 40.0) {
+        0
+    } else {
+        max(1, ((remM / speed) / 60.0).roundToInt())
+    }
+    return EffectiveBusView(
+        distanceKm = (effectiveDistKm * 100.0).roundToInt() / 100.0,
+        etaMinutes = effectiveEta,
+        nearStop = bus.expectedNearStop.ifBlank { bus.nearStop },
+        isEstimated = true,
+    )
+}
 
 private data class PlacedBusGroup(
     val id: String,
     val yDp: Dp,
-    val buses: List<ApproachingBusDto>,
+    val buses: List<Pair<ApproachingBusDto, EffectiveBusView>>,
 )
 
 @Composable
@@ -99,6 +143,8 @@ fun VerticalRoadLane(
     originName: String,
     hasAlternateOrigin: Boolean,
     watchedVehicleId: String?,
+    useExpectedBusLocation: Boolean = true,
+    lastPollWallMs: Long = 0L,
     onSwitchRoad: () -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     modifier: Modifier = Modifier,
@@ -127,8 +173,30 @@ fun VerticalRoadLane(
     val horizontalScrollState = rememberScrollState()
     val verticalScrollState = rememberScrollState()
 
-    val nextBus = remember(corridor.approachingBuses) {
-        corridor.approachingBuses.minByOrNull { it.distanceKm }
+    var extraElapsedSec by remember(lastPollWallMs, useExpectedBusLocation) { mutableIntStateOf(0) }
+    LaunchedEffect(lastPollWallMs, useExpectedBusLocation) {
+        extraElapsedSec = 0
+        if (useExpectedBusLocation && lastPollWallMs > 0L) {
+            while (true) {
+                delay(4_000L)
+                extraElapsedSec = ((System.currentTimeMillis() - lastPollWallMs) / 1000L)
+                    .toInt()
+                    .coerceIn(0, 60)
+            }
+        }
+    }
+
+    val effectiveBuses = remember(corridor.approachingBuses, useExpectedBusLocation, extraElapsedSec) {
+        corridor.approachingBuses.map { bus ->
+            bus to resolveEffectiveBusView(bus, useExpectedBusLocation, extraElapsedSec)
+        }
+    }
+
+    val nextBusPair = remember(effectiveBuses) {
+        effectiveBuses.minByOrNull { it.second.distanceKm }
+    }
+    val soonestEtaMin = remember(effectiveBuses, corridor.soonestEtaMin) {
+        effectiveBuses.minOfOrNull { it.second.etaMinutes } ?: corridor.soonestEtaMin
     }
 
     Card(
@@ -160,7 +228,7 @@ fun VerticalRoadLane(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (corridor.soonestEtaMin != null) {
+                    if (soonestEtaMin != null) {
                         Spacer(Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -168,7 +236,7 @@ fun VerticalRoadLane(
                             border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.35f)),
                         ) {
                             Text(
-                                text = if (corridor.soonestEtaMin == 0) "DUE" else "${corridor.soonestEtaMin} min",
+                                text = if (soonestEtaMin == 0) "DUE" else "$soonestEtaMin min",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = DeepInk,
@@ -180,7 +248,8 @@ fun VerticalRoadLane(
             }
 
             // Slim sticky "Next Bus" banner
-            if (nextBus != null) {
+            if (nextBusPair != null) {
+                val (nextBus, nextView) = nextBusPair
                 Surface(
                     color = nextBannerBg,
                     modifier = Modifier.fillMaxWidth(),
@@ -196,8 +265,8 @@ fun VerticalRoadLane(
                                 append("Next: ")
                                 append(nextBus.routeNumber)
                                 if (nextBus.isElectric) append(" (EV)")
-                                append(if (nextBus.etaMinutes == 0) " arriving now" else " in ${nextBus.etaMinutes} min")
-                                if (nextBus.nearStop.isNotBlank()) append(" • near ${nextBus.nearStop}")
+                                append(if (nextView.etaMinutes == 0) " arriving now" else " in ${nextView.etaMinutes} min")
+                                if (nextView.nearStop.isNotBlank()) append(" • near ${nextView.nearStop}")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
@@ -242,13 +311,13 @@ fun VerticalRoadLane(
 
                 val busMinY = if (hasAlternateOrigin) topPadDp + 24.dp else topPadDp
                 val placedGroups = remember(
-                    corridor.approachingBuses,
+                    effectiveBuses,
                     stopPositions,
                     bottomYDp,
                     busMinY,
                 ) {
                     groupAndPlaceBusesNonOverlapping(
-                        buses = corridor.approachingBuses,
+                        buses = effectiveBuses,
                         rawY = { distKm ->
                             interpolateBusY(
                                 busDistKm = distKm,
@@ -417,10 +486,11 @@ fun VerticalRoadLane(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        group.buses.forEach { bus ->
+                                        group.buses.forEach { (bus, effView) ->
                                             key(bus.vehicleId) {
                                                 CompactBusIconPill(
                                                     bus = bus,
+                                                    effectiveEtaMinutes = effView.etaMinutes,
                                                     beaconPhase = beaconPhase,
                                                     isWatched = bus.vehicleId == watchedVehicleId,
                                                     onClick = {
@@ -609,6 +679,7 @@ private fun interpolateBusY(
 @Composable
 private fun CompactBusIconPill(
     bus: ApproachingBusDto,
+    effectiveEtaMinutes: Int,
     beaconPhase: Float,
     isWatched: Boolean,
     onClick: () -> Unit,
@@ -621,7 +692,7 @@ private fun CompactBusIconPill(
         else -> SoftCyan to DeepGreenAccent
     }
 
-    val etaTag = if (bus.etaMinutes == 0) "DUE" else "${bus.etaMinutes}m"
+    val etaTag = if (effectiveEtaMinutes == 0) "DUE" else "${effectiveEtaMinutes}m"
 
     Surface(
         onClick = onClick,
@@ -700,44 +771,44 @@ private fun LiveRippleBeacon(
 }
 
 private fun groupAndPlaceBusesNonOverlapping(
-    buses: List<ApproachingBusDto>,
+    buses: List<Pair<ApproachingBusDto, EffectiveBusView>>,
     rawY: (Double) -> Dp,
     minVerticalGap: Dp,
     minY: Dp,
     maxY: Dp,
 ): List<PlacedBusGroup> {
     if (buses.isEmpty()) return emptyList()
-    val sorted = buses.sortedByDescending { it.distanceKm }
+    val sorted = buses.sortedByDescending { it.second.distanceKm }
 
-    val initialGroups = mutableListOf<MutableList<ApproachingBusDto>>()
-    var currentAnchorY = rawY(sorted.first().distanceKm).coerceIn(minY, maxY)
+    val initialGroups = mutableListOf<MutableList<Pair<ApproachingBusDto, EffectiveBusView>>>()
+    var currentAnchorY = rawY(sorted.first().second.distanceKm).coerceIn(minY, maxY)
     initialGroups.add(mutableListOf(sorted.first()))
 
-    for (bus in sorted.drop(1)) {
-        val y = rawY(bus.distanceKm).coerceIn(minY, maxY)
+    for (item in sorted.drop(1)) {
+        val y = rawY(item.second.distanceKm).coerceIn(minY, maxY)
         if ((y - currentAnchorY) < minVerticalGap) {
-            initialGroups.last().add(bus)
+            initialGroups.last().add(item)
         } else {
-            initialGroups.add(mutableListOf(bus))
+            initialGroups.add(mutableListOf(item))
             currentAnchorY = y
         }
     }
 
     val finalGroups = mutableListOf<PlacedBusGroup>()
     for (grp in initialGroups) {
-        val avgY = (grp.sumOf { rawY(it.distanceKm).value.toDouble() } / grp.size).toFloat().dp.coerceIn(minY, maxY)
+        val avgY = (grp.sumOf { rawY(it.second.distanceKm).value.toDouble() } / grp.size).toFloat().dp.coerceIn(minY, maxY)
         val prev = finalGroups.lastOrNull()
         if (prev != null && (avgY - prev.yDp) < minVerticalGap) {
             val merged = prev.buses + grp
             finalGroups[finalGroups.lastIndex] = PlacedBusGroup(
-                id = merged.joinToString("_") { it.vehicleId },
+                id = merged.joinToString("_") { it.first.vehicleId },
                 yDp = prev.yDp,
                 buses = merged,
             )
         } else {
             finalGroups.add(
                 PlacedBusGroup(
-                    id = grp.joinToString("_") { it.vehicleId },
+                    id = grp.joinToString("_") { it.first.vehicleId },
                     yDp = avgY,
                     buses = grp,
                 )

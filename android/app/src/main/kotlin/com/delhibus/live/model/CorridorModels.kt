@@ -92,6 +92,10 @@ data class ApproachingBusDto(
     @SerialName("near_stop") val nearStop: String = "",
     @SerialName("last_ping_sec") val lastPingSec: Int = 0,
     @SerialName("is_electric") val isElectric: Boolean = false,
+    @SerialName("avg_speed_mps") val avgSpeedMps: Double = 5.0,
+    @SerialName("expected_distance_km") val expectedDistanceKm: Double? = null,
+    @SerialName("expected_eta_minutes") val expectedEtaMinutes: Int? = null,
+    @SerialName("expected_near_stop") val expectedNearStop: String = "",
 )
 
 @Immutable
@@ -154,6 +158,11 @@ data class VehicleDetailDto(
     @SerialName("distance_to_origin_km") val distanceToOriginKm: Double? = null,
     @SerialName("eta_minutes") val etaMinutes: Int? = null,
     @SerialName("last_ping_sec") val lastPingSec: Int = 0,
+    @SerialName("avg_speed_mps") val avgSpeedMps: Double = 5.0,
+    @SerialName("expected_current_stop_name") val expectedCurrentStopName: String = "",
+    @SerialName("expected_current_stop_sequence") val expectedCurrentStopSequence: Int? = null,
+    @SerialName("expected_distance_to_origin_km") val expectedDistanceToOriginKm: Double? = null,
+    @SerialName("expected_eta_minutes") val expectedEtaMinutes: Int? = null,
 )
 
 @Immutable
@@ -217,6 +226,50 @@ enum class JourneyPositionSource {
     CELL_TOWER,
     DEAD_RECKONING,
     UNAVAILABLE,
+}
+
+enum class JourneyAlertMode(
+    val level: Int,
+    val shortLabel: String,
+    val title: String,
+    val description: String,
+) {
+    OFF(
+        level = 0,
+        shortLabel = "Off",
+        title = "No notifications altogether",
+        description = "No stop-approaching or destination alerts will be sent during your journey.",
+    ),
+    DESTINATION_ONLY(
+        level = 1,
+        shortLabel = "Dest only",
+        title = "Last 2 stops alert only",
+        description = "No notifications at intermediate stops — alerts with sound & vibration only at the last 2 stops before your destination.",
+    ),
+    SILENT_EVERY_STOP(
+        level = 2,
+        shortLabel = "Silent",
+        title = "Silent at every bus stop",
+        description = "Silent notifications at every bus stop and destination with no sound or vibration.",
+    ),
+    SILENT_STOPS_ALERT_DESTINATION(
+        level = 3,
+        shortLabel = "Smart",
+        title = "Silent stops + Destination alert",
+        description = "Silent updates at every bus stop, with sound & vibration alerts when you are 2 stops and 1 stop away from your destination.",
+    ),
+    ALERT_EVERY_STOP(
+        level = 4,
+        shortLabel = "All alerts",
+        title = "Alert at every bus stop",
+        description = "Non-silent notifications with vibration at every bus stop and at the last 2 stops before your destination.",
+    );
+
+    companion object {
+        fun fromLevel(level: Int): JourneyAlertMode {
+            return entries.firstOrNull { it.level == level } ?: ALERT_EVERY_STOP
+        }
+    }
 }
 
 @Immutable

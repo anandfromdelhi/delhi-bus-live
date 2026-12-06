@@ -24,28 +24,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.SettingsBrightness
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,9 +53,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.delhibus.live.R
-import com.delhibus.live.location.CellStoreStats
+import com.delhibus.live.model.JourneyAlertMode
 import com.delhibus.live.ui.theme.AppThemeMode
+import kotlin.math.roundToInt
 
 /** Renders the app's adaptive launcher artwork inside a rounded badge. */
 @Composable
@@ -97,39 +95,15 @@ fun AppIconBadge(
 @Composable
 fun SettingsScreen(
     themeMode: AppThemeMode,
-    cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
+    journeyAlertMode: JourneyAlertMode,
+    useExpectedBusLocation: Boolean,
     onSelectThemeMode: (AppThemeMode) -> Unit,
-    onClearCellStore: () -> Unit = {},
+    onSelectJourneyAlertMode: (JourneyAlertMode) -> Unit,
+    onToggleExpectedBusLocation: (Boolean) -> Unit,
     onOpenAbout: () -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
-    var showClearConfirm by remember { mutableStateOf(false) }
-
-    if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = { Text("Clear learned cell tower data?") },
-            text = {
-                Text("This removes locally saved cell tower fingerprints used for GPS-free journey tracking.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearConfirm = false
-                        onClearCellStore()
-                    }
-                ) {
-                    Text("Clear", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
 
     Scaffold(
         modifier = Modifier
@@ -206,18 +180,97 @@ fun SettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Offline Cell Tower Map",
+                    text = "Journey Stop Alerts",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                val sizeLabel = if (cellStoreStats.sizeBytes < 1024L) {
-                    "${cellStoreStats.sizeBytes} B"
-                } else {
-                    "${(cellStoreStats.sizeBytes / 1024.0).toInt().coerceAtLeast(1)} KB"
-                }
                 Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = journeyAlertMode.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = journeyAlertMode.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Slider(
+                            value = journeyAlertMode.level.toFloat(),
+                            onValueChange = { raw ->
+                                val mode = JourneyAlertMode.fromLevel(raw.roundToInt())
+                                if (mode != journeyAlertMode) {
+                                    onSelectJourneyAlertMode(mode)
+                                }
+                            },
+                            valueRange = 0f..4f,
+                            steps = 3,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            JourneyAlertMode.entries.forEach { mode ->
+                                val selected = mode == journeyAlertMode
+                                Text(
+                                    text = mode.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onSelectJourneyAlertMode(mode) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Bus Location",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    onClick = { onToggleExpectedBusLocation(!useExpectedBusLocation) },
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -230,32 +283,36 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.CellTower,
+                            imageVector = Icons.Filled.DirectionsBus,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${cellStoreStats.towerCount} towers mapped",
+                                text = if (useExpectedBusLocation) {
+                                    "Current Expected Location"
+                                } else {
+                                    "Last Updated Location"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Bounded local storage: $sizeLabel (max 2,000 towers)",
+                                text = if (useExpectedBusLocation) {
+                                    "Estimates where the bus is right now using its last GPS point, elapsed time, and route speed."
+                                } else {
+                                    "Shows only the exact last reported GPS location of each bus."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (cellStoreStats.towerCount > 0) {
-                            IconButton(onClick = { showClearConfirm = true }) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = "Clear learned cell data",
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = useExpectedBusLocation,
+                            onCheckedChange = onToggleExpectedBusLocation,
+                        )
                     }
                 }
             }
@@ -411,7 +468,7 @@ fun AboutAppScreen(
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Text(
-                        text = "Version 1.0",
+                        text = "Version 1.1",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,

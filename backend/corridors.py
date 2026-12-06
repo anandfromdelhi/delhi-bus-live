@@ -74,6 +74,23 @@ class ApproachingBusView:
     near_stop: str
     last_ping_sec: int
     is_electric: bool
+    avg_speed_mps: float = 5.0
+    expected_distance_km: float | None = None
+    expected_eta_minutes: int | None = None
+    expected_near_stop: str = ""
+
+
+def _route_avg_speed_mps(vehicles: list[LiveVehicle], fallback_mps: float = 5.0) -> float:
+    """Compute average active vehicle speed along a route in m/s."""
+    if not vehicles:
+        return fallback_mps
+    return sum(v.speed_mps for v in vehicles) / len(vehicles)
+
+
+def _eta_minutes_for_distance(remaining_m: float, speed_mps: float) -> int:
+    if remaining_m <= 40.0:
+        return 0
+    return max(1, int(round((remaining_m / max(1.0, speed_mps)) / 60.0)))
 
 
 @dataclass(frozen=True)
@@ -478,8 +495,10 @@ def build_corridors_response(
         dest_stop_name = dest_stop.name if dest_stop else dest_query
 
         matched_origin_sid = pattern.stop_ids[origin_idx]
+        route_vehicles = vehicles_by_route.get(pattern.route_id, [])
+        route_avg_speed_mps = _route_avg_speed_mps(route_vehicles)
         approaching: list[ApproachingBusView] = []
-        for lv in vehicles_by_route.get(pattern.route_id, []):
+        for lv in route_vehicles:
             veh_pattern = pattern
             veh_origin_dist_m = origin_dist_m
             if lv.shape_id and lv.shape_id != pattern.shape_id:
@@ -498,12 +517,18 @@ def build_corridors_response(
             remaining_m = max(0.0, veh_origin_dist_m - lv.dist_along_m)
             if remaining_m > max_m:
                 continue
-            eta_min = (
-                max(1, int(round((remaining_m / lv.speed_mps) / 60.0)))
-                if remaining_m > 40.0
-                else 0
-            )
+            eta_min = _eta_minutes_for_distance(remaining_m, lv.speed_mps)
             _, near_stop_name, _ = _nearest_preceding_stop(index, veh_pattern, lv.dist_along_m)
+
+            elapsed_sec = max(0, lv.age_sec)
+            expected_advance_m = route_avg_speed_mps * elapsed_sec
+            expected_remaining_m = max(0.0, remaining_m - expected_advance_m)
+            expected_dist_along_m = min(veh_origin_dist_m, lv.dist_along_m + expected_advance_m)
+            expected_eta_min = _eta_minutes_for_distance(expected_remaining_m, route_avg_speed_mps)
+            _, expected_near_stop_name, _ = _nearest_preceding_stop(
+                index, veh_pattern, expected_dist_along_m
+            )
+
             bus_type, bus_type_label, is_ac, fuel_type = _classify_bus_type(
                 lv.vehicle_id, route_info.agency_id, lv.is_electric, route_info.gtfs_name
             )
@@ -525,6 +550,10 @@ def build_corridors_response(
                     near_stop=near_stop_name,
                     last_ping_sec=lv.age_sec,
                     is_electric=(fuel_type == "Electric"),
+                    avg_speed_mps=round(route_avg_speed_mps, 2),
+                    expected_distance_km=round(expected_remaining_m / 1000.0, 2),
+                    expected_eta_minutes=expected_eta_min,
+                    expected_near_stop=expected_near_stop_name,
                 )
             )
 
@@ -574,9 +603,10 @@ def build_bus_details_response(
     if pattern is None or route_info is None:
         return {"error": f"Unknown route_id '{route_id}'."}
 
+    route_vehicles = vehicles_by_route.get(route_id, [])
     live_vehicle: LiveVehicle | None = None
     if vehicle_id:
-        for lv in vehicles_by_route.get(route_id, []):
+        for lv in route_vehicles:
             if lv.vehicle_id == vehicle_id:
                 live_vehicle = lv
                 break
@@ -584,11 +614,25 @@ def build_bus_details_response(
     if live_vehicle is not None and live_vehicle.shape_id and live_vehicle.shape_id != pattern.shape_id:
         pattern = index.pattern_by_route_shape.get((route_id, live_vehicle.shape_id)) or pattern
 
+    route_avg_speed_mps = _route_avg_speed_mps(
+        route_vehicles, fallback_mps=(live_vehicle.speed_mps if live_vehicle is not None else 5.0)
+    )
+
     current_idx: int | None = None
     current_stop_name = ""
+    expected_current_idx: int | None = None
+    expected_current_stop_name = ""
     if live_vehicle is not None:
         _, current_stop_name, current_idx = _nearest_preceding_stop(
             index, pattern, live_vehicle.dist_along_m
+        )
+        max_dist_m = pattern.stop_dists_m[-1] if pattern.stop_dists_m else live_vehicle.dist_along_m
+        exp_dist_along_m = min(
+            max_dist_m,
+            live_vehicle.dist_along_m + route_avg_speed_mps * max(0, live_vehicle.age_sec),
+        )
+        _, expected_current_stop_name, expected_current_idx = _nearest_preceding_stop(
+            index, pattern, exp_dist_along_m
         )
 
     origin_idx = pattern.stop_index.get(origin_stop_id) if origin_stop_id else None
@@ -603,14 +647,15 @@ def build_bus_details_response(
 
     distance_to_origin_km: float | None = None
     eta_minutes: int | None = None
+    expected_distance_to_origin_km: float | None = None
+    expected_eta_minutes: int | None = None
     if live_vehicle is not None and origin_idx is not None:
         rem_m = max(0.0, pattern.stop_dists_m[origin_idx] - live_vehicle.dist_along_m)
         distance_to_origin_km = round(rem_m / 1000.0, 2)
-        eta_minutes = (
-            max(1, int(round((rem_m / live_vehicle.speed_mps) / 60.0)))
-            if rem_m > 40.0
-            else 0
-        )
+        eta_minutes = _eta_minutes_for_distance(rem_m, live_vehicle.speed_mps)
+        exp_rem_m = max(0.0, rem_m - route_avg_speed_mps * max(0, live_vehicle.age_sec))
+        expected_distance_to_origin_km = round(exp_rem_m / 1000.0, 2)
+        expected_eta_minutes = _eta_minutes_for_distance(exp_rem_m, route_avg_speed_mps)
 
     first_stop = index.stops.get(pattern.stop_ids[0]) if pattern.stop_ids else None
     last_stop = index.stops.get(pattern.stop_ids[-1]) if pattern.stop_ids else None
@@ -662,6 +707,11 @@ def build_bus_details_response(
             "distance_to_origin_km": distance_to_origin_km,
             "eta_minutes": eta_minutes,
             "last_ping_sec": live_vehicle.age_sec,
+            "avg_speed_mps": round(route_avg_speed_mps, 2),
+            "expected_current_stop_name": expected_current_stop_name,
+            "expected_current_stop_sequence": (expected_current_idx + 1) if expected_current_idx is not None else None,
+            "expected_distance_to_origin_km": expected_distance_to_origin_km,
+            "expected_eta_minutes": expected_eta_minutes,
         }
 
     return {

@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Flag
@@ -113,7 +112,7 @@ fun JourneyTrackScreen(
         AlertDialog(
             onDismissRequest = { showEndConfirmDialog = false },
             title = { Text("End Journey?") },
-            text = { Text("Stop live GPS & cell-tower tracking and view your journey summary?") },
+            text = { Text("Stop live journey tracking and view your journey summary?") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -232,8 +231,6 @@ fun JourneyTrackScreen(
                         stopsLeft = estimate.stopsLeftToDestination,
                         etaDestSec = estimate.etaToDestSec,
                         distToDestM = estimate.distToDestM,
-                        towersMapped = session.towersMappedThisTrip,
-                        storedTowers = session.cellStoreStats.towerCount,
                     )
                 }
 
@@ -358,12 +355,10 @@ private fun JourneyLiveStatusStrip(
     stopsLeft: Int,
     etaDestSec: Int,
     distToDestM: Double,
-    towersMapped: Int,
-    storedTowers: Int,
 ) {
     val (sourceIcon, sourceLabel, sourceBg) = when (estimateSource) {
         JourneyPositionSource.GPS -> Triple(Icons.Filled.GpsFixed, "Live GPS", Celadon)
-        JourneyPositionSource.CELL_TOWER -> Triple(Icons.Filled.CellTower, "Cell Towers", SoftCyan)
+        JourneyPositionSource.CELL_TOWER,
         JourneyPositionSource.DEAD_RECKONING -> Triple(Icons.Filled.LocationSearching, "Estimating", SkyBlueLight)
         JourneyPositionSource.UNAVAILABLE -> Triple(Icons.Filled.GpsOff, "GPS Unavailable", PinkOrchid)
     }
@@ -404,22 +399,12 @@ private fun JourneyLiveStatusStrip(
                 }
             }
 
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "$stopsLeft stops left • ~$minsLeft min • ${JourneyNotifier.formatDistance(distToDestM)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (storedTowers > 0 || towersMapped > 0) {
-                    Text(
-                        text = "Cell map: $storedTowers towers (+$towersMapped this ride)",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            Text(
+                text = "$stopsLeft stops left • ~$minsLeft min • ${JourneyNotifier.formatDistance(distToDestM)}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }
@@ -608,7 +593,7 @@ private fun JourneyStopTrackRow(
                         color = Celadon,
                     ) {
                         Text(
-                            text = if (source == JourneyPositionSource.CELL_TOWER) "YOU (CELL)" else "CURRENT",
+                            text = "CURRENT",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -685,7 +670,7 @@ private fun GpsUnavailableOverlay(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "Waiting for GPS lock or known cell towers along this route. " +
+                text = "Waiting for GPS signal along this route. " +
                     "Ensure Location is turned ON and Battery Saver is OFF.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -710,13 +695,6 @@ fun JourneyEndScreen(
         val mins = summary.durationSec / 60L
         val secs = summary.durationSec % 60L
         if (mins > 0) "${mins}m ${secs}s" else "${secs}s"
-    }
-    val storeSizeText = remember(summary.cellStoreSizeBytes) {
-        if (summary.cellStoreSizeBytes < 1024L) {
-            "${summary.cellStoreSizeBytes} B"
-        } else {
-            "${(summary.cellStoreSizeBytes / 1024.0).toInt().coerceAtLeast(1)} KB"
-        }
     }
 
     Scaffold(
@@ -798,10 +776,6 @@ fun JourneyEndScreen(
                     SummaryMetricRow("Duration", durationText)
                     SummaryMetricRow("Distance tracked", JourneyNotifier.formatDistance(summary.distanceTraveledM))
                     SummaryMetricRow("Stops covered", "${summary.stopsCompleted} / ${summary.totalStops}")
-                    SummaryMetricRow(
-                        "Cell towers mapped",
-                        "+${summary.towersMappedThisTrip} this ride (${summary.totalStoredTowers} saved • $storeSizeText)",
-                    )
                 }
             }
 

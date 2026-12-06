@@ -35,6 +35,14 @@ class DelhiBusApiClient {
         .readTimeout(70, TimeUnit.SECONDS)
         .build()
 
+    suspend fun ping(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
+        val url = buildUrl(baseUrl, "ping") {}
+        val req = Request.Builder().url(url).get().build()
+        client.newCall(req).execute().use { resp ->
+            resp.isSuccessful
+        }
+    }
+
     suspend fun searchStops(
         baseUrl: String,
         query: String,

@@ -15,6 +15,7 @@ import com.delhibus.live.location.CellTowerStore
 import com.delhibus.live.location.JourneyEstimateSnapshot
 import com.delhibus.live.location.JourneyPositionEstimator
 import com.delhibus.live.location.LocationHelper
+import com.delhibus.live.model.JourneyAlertMode
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneyStopDto
 import com.delhibus.live.model.JourneySummaryData
@@ -257,15 +258,65 @@ class JourneyTrackingService : Service() {
                 val snapshot = estimator.tick(nowMs = now, isSystemLocationEnabled = locEnabled)
 
                 val alerts = alertEvaluator.evaluate(snapshot, currentStops)
+                val alertMode = currentAlertMode()
                 var destBannerActive = session.isOneStopDestinationBannerActive
                 for (alert in alerts) {
                     when (alert) {
                         is JourneyAlertEvent.StopApproachingTwoMin -> {
-                            JourneyNotifier.showStopApproachingAlert(applicationContext, alert)
+                            when (alertMode) {
+                                JourneyAlertMode.OFF,
+                                JourneyAlertMode.DESTINATION_ONLY -> Unit
+                                JourneyAlertMode.SILENT_EVERY_STOP,
+                                JourneyAlertMode.SILENT_STOPS_ALERT_DESTINATION -> {
+                                    JourneyNotifier.showStopApproachingAlert(applicationContext, alert, silent = true)
+                                }
+                                JourneyAlertMode.ALERT_EVERY_STOP -> {
+                                    JourneyNotifier.showStopApproachingAlert(applicationContext, alert, silent = false)
+                                }
+                            }
+                        }
+                        is JourneyAlertEvent.TwoStopsBeforeDestination -> {
+                            when (alertMode) {
+                                JourneyAlertMode.OFF -> Unit
+                                JourneyAlertMode.SILENT_EVERY_STOP -> {
+                                    JourneyNotifier.showTwoStopsBeforeDestinationAlert(
+                                        applicationContext,
+                                        alert,
+                                        silent = true,
+                                    )
+                                }
+                                JourneyAlertMode.DESTINATION_ONLY,
+                                JourneyAlertMode.SILENT_STOPS_ALERT_DESTINATION,
+                                JourneyAlertMode.ALERT_EVERY_STOP -> {
+                                    JourneyNotifier.showTwoStopsBeforeDestinationAlert(
+                                        applicationContext,
+                                        alert,
+                                        silent = false,
+                                    )
+                                }
+                            }
                         }
                         is JourneyAlertEvent.OneStopBeforeDestination -> {
                             destBannerActive = true
-                            JourneyNotifier.showDestinationImminentAlert(applicationContext, alert)
+                            when (alertMode) {
+                                JourneyAlertMode.OFF -> Unit
+                                JourneyAlertMode.SILENT_EVERY_STOP -> {
+                                    JourneyNotifier.showDestinationImminentAlert(
+                                        applicationContext,
+                                        alert,
+                                        silent = true,
+                                    )
+                                }
+                                JourneyAlertMode.DESTINATION_ONLY,
+                                JourneyAlertMode.SILENT_STOPS_ALERT_DESTINATION,
+                                JourneyAlertMode.ALERT_EVERY_STOP -> {
+                                    JourneyNotifier.showDestinationImminentAlert(
+                                        applicationContext,
+                                        alert,
+                                        silent = false,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -306,6 +357,12 @@ class JourneyTrackingService : Service() {
                 delay(1_000L)
             }
         }
+    }
+
+    private fun currentAlertMode(): JourneyAlertMode {
+        val prefs = applicationContext.getSharedPreferences("delhi_bus_prefs", Context.MODE_PRIVATE)
+        val level = prefs.getInt("journey_alert_mode_v1", JourneyAlertMode.ALERT_EVERY_STOP.level)
+        return JourneyAlertMode.fromLevel(level)
     }
 
     private fun nearestStopIds(lat: Double, lon: Double, stops: List<JourneyStopDto>): List<String> {

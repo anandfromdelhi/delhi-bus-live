@@ -14,6 +14,13 @@ sealed interface JourneyAlertEvent {
         val distanceLeftToDestM: Double,
     ) : JourneyAlertEvent
 
+    data class TwoStopsBeforeDestination(
+        val nextStopName: String,
+        val destinationName: String,
+        val minutesLeft: Int,
+        val distanceLeftM: Double,
+    ) : JourneyAlertEvent
+
     data class OneStopBeforeDestination(
         val destinationName: String,
         val minutesLeft: Int,
@@ -23,15 +30,17 @@ sealed interface JourneyAlertEvent {
 
 /**
  * Evaluates journey progress snapshots and emits deduplicated tray alert events:
- * - 2 minutes before reaching an intermediate bus stop (single vibration).
- * - 1 stop before reaching the destination (flashing + multiple vibrations).
+ * - 2 minutes before reaching an intermediate bus stop.
+ * - At the last 2 stops before reaching the destination (2 stops left and 1 stop left).
  */
 class JourneyAlertEvaluator {
     private val alertedTwoMinStopIndices = mutableSetOf<Int>()
+    private var alertedTwoStopsBeforeDest = false
     private var alertedOneStopBeforeDest = false
 
     fun reset() {
         alertedTwoMinStopIndices.clear()
+        alertedTwoStopsBeforeDest = false
         alertedOneStopBeforeDest = false
     }
 
@@ -62,9 +71,24 @@ class JourneyAlertEvaluator {
             return events
         }
 
-        // Rule 2: 2 minutes before reaching an upcoming stop (when > 1 stop remains)
+        // Rule 2: 2 stops before destination
+        if (snapshot.stopsLeftToDestination == 2 && !alertedTwoStopsBeforeDest) {
+            alertedTwoStopsBeforeDest = true
+            val minsLeft = ceil(snapshot.etaToDestSec / 60.0).toInt().coerceAtLeast(1)
+            events.add(
+                JourneyAlertEvent.TwoStopsBeforeDestination(
+                    nextStopName = nextStop.name,
+                    destinationName = destStop.name,
+                    minutesLeft = minsLeft,
+                    distanceLeftM = snapshot.distToDestM,
+                )
+            )
+            return events
+        }
+
+        // Rule 3: 2 minutes before reaching an upcoming intermediate stop (> 2 stops remain)
         if (
-            snapshot.stopsLeftToDestination > 1 &&
+            snapshot.stopsLeftToDestination > 2 &&
             snapshot.etaToNextStopSec <= TWO_MINUTES_SEC &&
             snapshot.nextStopIndex !in alertedTwoMinStopIndices
         ) {

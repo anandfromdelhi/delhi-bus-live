@@ -40,6 +40,23 @@ class JourneyAlertEvaluatorTest {
         // Repeated tick for same stop should not duplicate
         assertTrue(eval.evaluate(snap1.copy(etaToNextStopSec = 60), stops).isEmpty())
 
+        // 2 stops left -> emits TwoStopsBeforeDestination once
+        val snapTwoLeft = JourneyEstimateSnapshot(
+            currentStopIndex = 1,
+            nextStopIndex = 2,
+            stopsLeftToDestination = 2,
+            etaToNextStopSec = 100,
+            etaToDestSec = 210,
+            distToDestM = 1100.0,
+            source = JourneyPositionSource.GPS,
+        )
+        val twoLeftAlerts = eval.evaluate(snapTwoLeft, stops)
+        assertEquals(1, twoLeftAlerts.size)
+        val twoLeftEvent = twoLeftAlerts.first() as JourneyAlertEvent.TwoStopsBeforeDestination
+        assertEquals("INA", twoLeftEvent.nextStopName)
+        assertEquals("Destination", twoLeftEvent.destinationName)
+        assertTrue(eval.evaluate(snapTwoLeft.copy(etaToDestSec = 190), stops).isEmpty())
+
         // Reaching penultimate stop (INA) -> 1 stop left to Destination -> emits flashing alert once
         val snapPenultimate = JourneyEstimateSnapshot(
             currentStopIndex = 2,

@@ -24,11 +24,14 @@ import kotlin.math.roundToInt
 object JourneyNotifier {
     const val ONGOING_NOTIFICATION_ID = 4101
     private const val STOP_ALERT_NOTIFICATION_ID = 4102
-    private const val DEST_ALERT_NOTIFICATION_ID = 4103
+    private const val DEST_TWO_STOPS_NOTIFICATION_ID = 4103
+    private const val DEST_ALERT_NOTIFICATION_ID = 4104
 
     private const val CHANNEL_ONGOING = "journey_ongoing_v1"
     private const val CHANNEL_STOP_2MIN = "journey_stop_2min_v1"
+    private const val CHANNEL_STOP_SILENT = "journey_stop_silent_v1"
     private const val CHANNEL_DEST_1STOP = "journey_dest_1stop_v1"
+    private const val CHANNEL_DEST_SILENT = "journey_dest_silent_v1"
 
     fun ensureChannels(context: Context) {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -50,12 +53,26 @@ object JourneyNotifier {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_STOP_2MIN,
-                    "Upcoming Bus Stop (2 min)",
+                    "Upcoming Bus Stop Alerts",
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Pops up 2 minutes before reaching each bus stop"
+                    description = "Alerts before reaching each bus stop"
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0L, 320L)
+                }
+            )
+        }
+
+        if (mgr.getNotificationChannel(CHANNEL_STOP_SILENT) == null) {
+            mgr.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_STOP_SILENT,
+                    "Upcoming Bus Stop (Silent)",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Silent progress notifications before each bus stop"
+                    setSound(null, null)
+                    enableVibration(false)
                 }
             )
         }
@@ -64,14 +81,28 @@ object JourneyNotifier {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_DEST_1STOP,
-                    "Destination Next Stop Alert",
+                    "Destination Approaching Alerts",
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Flashing alert 1 stop before your destination"
+                    description = "Alert at the last 2 stops before your destination"
                     enableLights(true)
                     lightColor = Color.GREEN
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0L, 320L, 140L, 320L, 140L, 480L)
+                }
+            )
+        }
+
+        if (mgr.getNotificationChannel(CHANNEL_DEST_SILENT) == null) {
+            mgr.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_DEST_SILENT,
+                    "Destination Approaching (Silent)",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Silent notification at the last 2 stops before your destination"
+                    setSound(null, null)
+                    enableVibration(false)
                 }
             )
         }
@@ -131,9 +162,10 @@ object JourneyNotifier {
     fun showStopApproachingAlert(
         context: Context,
         event: JourneyAlertEvent.StopApproachingTwoMin,
+        silent: Boolean = false,
     ) {
         ensureChannels(context)
-        vibrateSingle(context)
+        if (!silent) vibrateSingle(context)
         if (!canPostNotifications(context)) return
 
         val distText = formatDistance(event.distanceLeftToDestM)
@@ -143,12 +175,14 @@ object JourneyNotifier {
             "Next stop: ${event.nextStopName}\n" +
             "${event.stopsLeftToDestination} stops left to destination • ~${event.minutesLeftToDest} min ($distText)"
 
-        val notif = NotificationCompat.Builder(context, CHANNEL_STOP_2MIN)
+        val channelId = if (silent) CHANNEL_STOP_SILENT else CHANNEL_STOP_2MIN
+        val notif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_bus)
             .setContentTitle(title)
             .setContentText(shortText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+            .setSilent(silent)
             .setAutoCancel(true)
             .build()
 
@@ -156,37 +190,71 @@ object JourneyNotifier {
             .notify(STOP_ALERT_NOTIFICATION_ID + event.stopIndex, notif)
     }
 
+    fun showTwoStopsBeforeDestinationAlert(
+        context: Context,
+        event: JourneyAlertEvent.TwoStopsBeforeDestination,
+        silent: Boolean = false,
+    ) {
+        ensureChannels(context)
+        if (!silent) vibrateSingle(context)
+        if (!canPostNotifications(context)) return
+
+        val distText = formatDistance(event.distanceLeftM)
+        val title = "2 stops before ${event.destinationName}"
+        val body = "Next: ${event.nextStopName} • ~${event.minutesLeft} min left ($distText)"
+
+        val channelId = if (silent) CHANNEL_DEST_SILENT else CHANNEL_DEST_1STOP
+        val notif = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_stat_bus)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+            .setSilent(silent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(DEST_TWO_STOPS_NOTIFICATION_ID, notif)
+    }
+
     fun showDestinationImminentAlert(
         context: Context,
         event: JourneyAlertEvent.OneStopBeforeDestination,
+        silent: Boolean = false,
     ) {
         ensureChannels(context)
-        vibrateMultiple(context)
+        if (!silent) vibrateMultiple(context)
         if (!canPostNotifications(context)) return
 
         val distText = formatDistance(event.distanceLeftM)
         val title = "Next stop is your destination!"
         val body = "${event.destinationName} • ~${event.minutesLeft} min left ($distText)"
 
-        val notif = NotificationCompat.Builder(context, CHANNEL_DEST_1STOP)
+        val channelId = if (silent) CHANNEL_DEST_SILENT else CHANNEL_DEST_1STOP
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_bus)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setLights(Color.GREEN, 500, 500)
+            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+            .setSilent(silent)
             .setAutoCancel(true)
-            .build()
-            .apply {
+        if (!silent) {
+            builder.setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setLights(Color.GREEN, 500, 500)
+        }
+        val notif = builder.build().apply {
+            if (!silent) {
                 flags = flags or Notification.FLAG_SHOW_LIGHTS
             }
+        }
 
         NotificationManagerCompat.from(context).notify(DEST_ALERT_NOTIFICATION_ID, notif)
     }
 
     fun cancelAllJourneyNotifications(context: Context) {
         NotificationManagerCompat.from(context).cancel(ONGOING_NOTIFICATION_ID)
+        NotificationManagerCompat.from(context).cancel(DEST_TWO_STOPS_NOTIFICATION_ID)
         NotificationManagerCompat.from(context).cancel(DEST_ALERT_NOTIFICATION_ID)
     }
 
