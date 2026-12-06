@@ -11,39 +11,50 @@
 ```mermaid
 flowchart LR
     subgraph Android["Android App (com.delhibus.live)"]
-        UI["Jetpack Compose UI\n(CorridorScreen / JourneyScreens)"]
-        VM["CorridorViewModel\n(8s polling loop)"]
-        FG["JourneyTrackingService\n(Foreground GPS + Cell Estimator)"]
+        UI["Jetpack Compose UI\n(Route Setup • Road/Map • Journey • WhatsApp Ticket)"]
+        MAP["MapLibre GL + Offline Cache\n(Delhi-NCR Bounds • mbgl-offline.db)"]
+        VM["CorridorViewModel\n(8s poll + multi-dest merge + expected ETA)"]
+        JFG["JourneyTrackingService\n(Foreground location + wake lock\n3rd & 2nd last stop lock-screen alerts)"]
+        BW["BusArrivalWatchService\n(Foreground dataSync + wake lock\n1-stop-earlier arrival alerts)"]
         WM["CellTowerSyncWorker\n(WorkManager 24h sync)"]
         UI <--> VM
-        VM <--> FG
+        UI <--> MAP
+        VM <--> JFG
+        VM <--> BW
     end
 
-    subgraph Backend["FastAPI Backend (backend.main:app)"]
-        API["REST Endpoints\n(/api/*, /ping, /health)"]
-        GTFS["GtfsIndex\n(data/gtfs_index.pkl)"]
-        RT["RealtimeTracker\n(15s async poller)"]
-        CORR["Corridor & Journey Builder\n(corridors.py)"]
-        CELL["CellTowerRepository\n(cell_towers.py)"]
-        API --> GTFS
-        API --> CORR
-        CORR --> RT
-        CORR --> GTFS
-        API --> CELL
+    subgraph OCI["Oracle Cloud VM (130.210.17.147)"]
+        CADDY["Caddy Reverse Proxy\n(Let's Encrypt HTTPS\n130-210-17-147.sslip.io)"]
+        subgraph Backend["FastAPI Backend (backend.main:app :8000)"]
+            API["REST Endpoints\n(/api/*, /ping, /health)"]
+            GTFS["GtfsIndex\n(data/gtfs_index.pkl)"]
+            RT["RealtimeTracker\n(15s async poller)"]
+            CORR["Corridor & Journey Builder\n(corridors.py + branch polylines)"]
+            CELL["CellTowerRepository\n(cell_towers.py)"]
+            API --> GTFS
+            API --> CORR
+            CORR --> RT
+            CORR --> GTFS
+            API --> CELL
+        end
+        CADDY --> API
     end
 
-    subgraph External["External Services"]
-        OTD["Delhi OTD API\n(otd.delhi.gov.in GTFS-RT .pb)"]
+    subgraph External["External Services & Storage"]
+        DTS["Delhi Transport Stack GTFS-RT\n(dts-backend.transportstack.in)"]
+        OFM["OpenFreeMap Vector Tiles\n(tiles.openfreemap.org)"]
         NEON["Neon PostgreSQL\n(cell_towers & cell_tower_stops)"]
         GHA["GitHub Actions\n(.github/workflows/wakeup.yml)"]
     end
 
-    VM -->|"HTTPS JSON (OkHttp)"| API
-    WM -->|"POST /api/cell-towers/upload"| API
-    FG -->|"GET /api/cell-towers/by-stops"| API
-    RT -->|"HTTPS GET every POLL_INTERVAL_SEC"| OTD
+    VM -->|"HTTPS JSON (OkHttp)"| CADDY
+    BW -->|"8s /api/bus-details"| CADDY
+    WM -->|"POST /api/cell-towers/upload"| CADDY
+    JFG -->|"GET /api/cell-towers/by-stops"| CADDY
+    MAP -->|"Style / PBF Tiles (cached in phone storage)"| OFM
+    RT -->|"HTTPS GET (x-api-key)"| DTS
     CELL -->|"psycopg (DATABASE_URL)"| NEON
-    GHA -->|"Daily cron /ping"| API
+    GHA -->|"Daily cron /ping"| CADDY
 ```
 
 ---
@@ -58,11 +69,11 @@ The backend is a **Python 3.12 + FastAPI** application served by **Uvicorn**.
 | :--- | :--- | :--- |
 | [main.py](backend/main.py) | FastAPI app initialization, non-blocking startup lifespan, CORS, and HTTP routes. | `lifespan`, `_initialize_app`, `_require_ready`, `AppState` |
 | [config.py](backend/config.py) | Loads `.env` and environment variables into an immutable dataclass. | `Settings`, `load_settings` |
-| [gtfs_index.py](backend/gtfs_index.py) | Parses `delhi_buses_gtfs.zip`, builds spatial stop lookup, route patterns, monotonic stop projections, stop bearings, and sibling stop grouping; caches to `gtfs_index.pkl`. | `GtfsIndex`, `StopInfo`, `RouteInfo`, `ShapePolyline`, `RoutePattern`, `load_or_build_gtfs_index` |
+| [gtfs_index.py](backend/gtfs_index.py) | Parses `delhi_buses_gtfs.zip`, builds spatial stop lookup, route patterns, monotonic stop projections, stop bearings, sibling stop grouping, and interchange candidates; caches to `gtfs_index.pkl`. | `GtfsIndex`, `StopInfo`, `RouteInfo`, `ShapePolyline`, `RoutePattern`, `load_or_build_gtfs_index`, `find_interchange_candidates` |
 | [prebuild.py](backend/prebuild.py) | CLI entry point executed at build time so `gtfs_index.pkl` is already warm when the server boots. | `main()` |
 | [geo.py](backend/geo.py) | Delhi-calibrated planar meter projection (`DELHI_COS_LAT`), Haversine distance, bearings, polyline interpolation, and fast bounding-box polyline projection. | `PreparedPolyline`, `prepare_polyline`, `project_point_to_prepared`, `approx_dist_m`, `haversine_m` |
-| [realtime.py](backend/realtime.py) | Background asyncio loop fetching OTD `VehiclePositions.pb` (or `LOCAL_PB_PATH`), snapping GPS pings onto GTFS route shapes, smoothing bus speed, and redacting secrets in error messages. | `RealtimeTracker`, `LiveVehicle`, `poll_once`, `_sanitize_error` |
-| [corridors.py](backend/corridors.py) | Matches origin-to-destination routes, expands across nearby opposite-side/junction stops, merges routes sharing upstream roads into road cards, clusters nearby buses, and builds journey polylines. | `build_corridors_response`, `build_bus_details_response`, `build_journey_route_response` |
+| [realtime.py](backend/realtime.py) | Background asyncio loop fetching GTFS-RT `VehiclePositions.pb` from Delhi Transport Stack (or `LOCAL_PB_PATH`), snapping GPS pings onto GTFS route shapes, smoothing bus speed, and redacting secrets in error messages. | `RealtimeTracker`, `LiveVehicle`, `poll_once`, `_sanitize_error` |
+| [corridors.py](backend/corridors.py) | Matches origin-to-destination routes, expands across nearby opposite-side/junction stops, merges routes sharing upstream roads into road cards, clusters nearby buses, computes expected bus positions/ETAs, clips per-branch GTFS shape `corridor_polylines`, and builds journey polylines. | `build_corridors_response`, `build_bus_details_response`, `build_journey_route_response`, `build_interchange_suggestions_response` |
 | [cell_towers.py](backend/cell_towers.py) | Thread-safe repository for crowdsourced cellular tower centroids and stop links, backed by Neon PostgreSQL (`psycopg`) with automatic SQLite fallback. | `CellTowerRepository`, `CellTowerPayload`, `_is_valid_cell_record` |
 
 ### 2.2 Startup & Non-Blocking Initialization
@@ -83,15 +94,16 @@ In [main.py](backend/main.py), `lifespan` schedules `_initialize_app()` as a bac
 | `GET /api/stops/search` | Searches stops by name (`q`), optionally filtered to stops reachable from `origin_stop_id`. |
 | `GET /api/stops/reachable` | Lists stops reachable from `origin_stop_id`. |
 | `GET /api/stops/nearby` | Spatial stop lookup around `(lat, lon)` within `radius_m`. |
-| `GET /api/corridors` | Core corridor endpoint: resolves origin (`origin_stop_id` or `lat`/`lon`) + destination (`dest_q`), groups routes by physical approach road (`ROAD_OVERLAP_THRESHOLD = 0.45`), clusters buses within `150m` (`CLUSTER_THRESHOLD_KM = 0.15`), and returns live ETAs. |
-| `GET /api/bus-details` | Full stop-by-stop timeline, route classification (`electric`, `ac`, `non_ac`, `devi`), and live coordinates for a route/vehicle. |
+| `GET /api/interchanges/suggest` | Suggests 1-transfer hub stops connecting `origin_stop_id` to `dest_q` / `dest_stop_id` with live leg counts. |
+| `GET /api/corridors` | Core corridor endpoint: resolves origin (`origin_stop_id` or `lat`/`lon`) + destination (`dest_q`, optional `via_stop_id`), groups routes by physical approach road (`ROAD_OVERLAP_THRESHOLD = 0.45`), clusters buses within `150m` (`CLUSTER_THRESHOLD_KM = 0.15`), and returns live + age-adjusted expected coordinates/ETAs, stop coordinates, and per-branch GTFS `corridor_polylines`. |
+| `GET /api/bus-details` | Full stop-by-stop timeline, route classification (`electric`, `ac`, `non_ac`, `devi`), and live + expected stop/ETA details for a route/vehicle. |
 | `GET /api/journey-route` | Returns clipped route polylines and ordered stops between origin and destination for in-bus Journey Mode. |
 | `POST /api/cell-towers/upload` | Merges up to 250 crowdsourced cell-tower observations into PostgreSQL/SQLite. |
 | `GET /api/cell-towers/by-stops` | Fetches mapped cell towers associated with a comma-separated list of `stop_ids` along a journey route. |
 
 ### 2.4 Real-Time Matching & Speed Estimation (`realtime.py`)
 
-- Polls `https://otd.delhi.gov.in/api/realtime/VehiclePositions.pb?key=...` every `POLL_INTERVAL_SEC` (15s in production configs; 10s default in `config.py`).
+- Polls `DEFAULT_OTD_REALTIME_URL` (`https://dts-backend.transportstack.in/api/dataset/otd/get-file?agency=delhi-buses&category=realtime_gtfs&filename=VehiclePositions.pb` with `x-api-key` header, or legacy `?key=` URLs via `OTD_REALTIME_URL`) every `POLL_INTERVAL_SEC` (15s in production configs; 10s default in `config.py`).
 - Filters stale pings older than `MAX_STALE_SEC` (360s) and off-route points farther than `MAX_OFF_ROUTE_M` (1000m in `render.yaml` / `Dockerfile`; 450m in `.env.example`).
 - Retains previously matched buses for `MISSING_GRACE_SEC = 45.0` if OTD drops 1–2 updates.
 - Clamps estimated speeds between `MIN_SPEED_MPS = 2.5` (9 km/h) and `MAX_SPEED_MPS = 14.0` (50 km/h) using smoothed history across consecutive pings.
@@ -116,28 +128,32 @@ If `DATABASE_URL` is empty or unreachable, it falls back automatically to local 
 
 ## 3. Android App Code Design (`android/`)
 
-Built with **Kotlin 21**, **Jetpack Compose + Material 3**, **OkHttp**, **kotlinx.serialization**, **Play Services Location**, and **WorkManager** (`minSdk = 26`, `compileSdk = 36`, `targetSdk = 36`, `applicationId = "com.delhibus.live"`).
+Built with **Kotlin 21**, **Jetpack Compose + Material 3**, **MapLibre GL (`13.8.0`)**, **OkHttp**, **kotlinx.serialization**, **Play Services Location**, and **WorkManager** (`minSdk = 26`, `compileSdk = 36`, `targetSdk = 36`, `applicationId = "com.delhibus.live"`).
 
 ### 3.1 Package Structure (`android/app/src/main/kotlin/com/delhibus/live/`)
 
 | Package / File | Responsibility |
 | :--- | :--- |
-| `MainActivity.kt`, `Navigation.kt`, `NavigationKeys.kt` | Single-activity Compose entry point hosting `MainNavigation` -> `CorridorRoute`. |
-| `ui/corridor/CorridorViewModel.kt` | Central `AndroidViewModel` managing `CorridorUiState` across 5 steps (`ORIGIN_SETUP`, `DESTINATION_SETUP`, `MAIN_TRACK`, `JOURNEY_TRACK`, `JOURNEY_END`), `SharedPreferences` (`"delhi_bus_prefs"`), frequent stops/trip history, arrival alarms, and an 8-second (`POLL_INTERVAL_MS`) live corridor polling coroutine. |
-| `ui/corridor/CorridorScreen.kt`, `VerticalRoadLane.kt`, `StopGrouping.kt`, `SettingsScreens.kt` | Main UI: origin/destination selectors, swipeable physical approach-road cards (`VerticalRoadLane`), side-by-side bus clusters, settings (including custom server URL override and theme mode), and about screen. |
-| `ui/journey/JourneyScreens.kt` | In-bus Journey Mode route chooser, live progress view, and trip end summary. |
+| `MainActivity.kt`, `Navigation.kt`, `NavigationKeys.kt` | Single-activity Compose entry point hosting `SplashScreen` (1s animated launch overlay) and `MainNavigation` → `CorridorRoute`. |
+| `ui/corridor/CorridorViewModel.kt` | Central `AndroidViewModel` managing `CorridorUiState` across 4 steps (`ROUTE_SETUP`, `MAIN_TRACK`, `JOURNEY_TRACK`, `JOURNEY_END`), `SharedPreferences` (`"delhi_bus_prefs"`), multi-destination parallel queries, frequent/pinned trip history, expected-location toggle, destination pre-alert toggle (`journey_dest_pre_alert_v1`), and an 8-second (`POLL_INTERVAL_MS`) live corridor polling coroutine. |
+| `ui/corridor/CorridorScreen.kt`, `VerticalRoadLane.kt`, `StopGrouping.kt`, `SettingsScreens.kt`, `SplashScreen.kt` | Main UI: unified origin/multi-destination setup (`RouteSetupScreen`), Road View (`VerticalRoadLane`) vs. Delhi Map switcher, bus detail drawer, WhatsApp ticket dialog, server offline screen, 5-level journey alert slider in Settings, and About screen. |
+| `ui/corridor/MultiDestinationMerger.kt` | Deduplicates and merges corridor responses across multiple selected destinations into one unified track/map view. |
+| `ui/corridor/DelhiMapTrackView.kt`, `DelhiNcrMapConfig.kt` | MapLibre vector map (OpenFreeMap Liberty/Dark) rendering per-branch GTFS `corridor_polylines`, live/expected bus pills, camera bounds clamped to Delhi-NCR (`28.32..28.95` N, `76.80..77.58` E, zoom `9.8..17.5`), `setPrefetchZoomDelta(0)`, and `DelhiNcrMapCache` (150 MB ambient disk cache + base NCR offline region in `mbgl-offline.db`). |
+| `ui/corridor/WhatsAppTicketHelper.kt` | Launches pre-filled DTC WhatsApp ticketing flow (`wa.me/918744073223`) from Road/Map footer, Bus Details, or active Journey screen. |
+| `ui/journey/JourneyScreens.kt`, `DelhiJourneyMapView.kt` | In-bus Journey Mode route chooser, Timeline vs. Delhi Map view (passed/remaining polyline split), **"Alert before destination"** toggle (`Alert me` before 3rd & 2nd last stops), live progress view, and trip end summary. |
 | `network/DelhiBusApiClient.kt` | OkHttp client (15s connect, 70s read timeout to tolerate cold starts) + JSON deserialization into DTOs in `model/CorridorModels.kt`. |
 | `location/LocationHelper.kt` | Fused location wrapper and runtime permission checks (`ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`). |
 | `location/JourneyPositionEstimator.kt` | Pure-Kotlin 1D route-snapped estimator combining GPS polyline projection, alpha-beta velocity smoothing, dead reckoning between fixes, cell-tower fallback localization, and a 20-second grace window (`DEFAULT_LOSS_GRACE_MS`). |
 | `location/CellTowerScanner.kt` | Reads serving and neighbor cellular IDs (LTE, 5G NR, WCDMA, GSM) via `TelephonyManager` using `ACCESS_FINE_LOCATION` (no `READ_PHONE_STATE` required). |
 | `location/CellTowerStore.kt` | Bounded on-device JSON store caching observed cell-tower centroids and stop associations; marks records for upload. |
 | `location/CellTowerSyncWorker.kt` | `CoroutineWorker` scheduled periodically every 24 hours via WorkManager to batch-upload up to 200 pending cell-tower observations to `/api/cell-towers/upload`. |
-| `notifications/JourneyTrackingService.kt` | Foreground service (`foregroundServiceType="location"`) driving `JourneyPositionEstimator`, downloading route cell towers via `/api/cell-towers/by-stops`, scanning nearby towers when GPS is locked, and publishing state to `CorridorViewModel` via `JourneySessionBridge`. |
-| `notifications/JourneyNotifier.kt`, `JourneyAlertEvaluator.kt`, `BusAlarmNotifier.kt` | Ongoing journey progress notification, stop-proximity alerts (1-stop-away banner/alarm), and bus arrival alarms. |
+| `notifications/JourneyTrackingService.kt` | Foreground service (`foregroundServiceType="location"`) with `PARTIAL_WAKE_LOCK` driving `JourneyPositionEstimator`, downloading route cell towers via `/api/cell-towers/by-stops`, scanning nearby towers when GPS is absent, and publishing state to `CorridorViewModel` via `JourneySessionBridge`. |
+| `notifications/BusArrivalWatchService.kt` | Foreground service (`foregroundServiceType="dataSync"`) with `PARTIAL_WAKE_LOCK` polling `/api/bus-details` every 8s when a bus arrival alarm is armed, triggering lock-screen sound/vibration 1 stop before the user's boarding stop (`BusWatchBridge`). |
+| `notifications/JourneyNotifier.kt`, `JourneyAlertEvaluator.kt`, `BusAlarmNotifier.kt` | Evaluates intermediate + 3rd-last/2nd-last/final-destination stop alerts and posts lock-screen-visible (`VISIBILITY_PUBLIC`, `CATEGORY_ALARM`, `USAGE_ALARM` sound + vibration) notifications on channels `journey_dest_wakeup_v2` and `bus_arrivals_wakeup_v2`. |
 
 ### 3.2 Important Client URL Detail
 
-`DEFAULT_SERVER_URL` (`"https://130-210-17-147.sslip.io"`) is defined in [CorridorViewModel.kt](android/app/src/main/kotlin/com/delhibus/live/ui/corridor/CorridorViewModel.kt#L113).
+`DEFAULT_SERVER_URL` (`"https://130-210-17-147.sslip.io"`) is defined in [CorridorViewModel.kt](android/app/src/main/kotlin/com/delhibus/live/ui/corridor/CorridorViewModel.kt#L144).
 - `resolveInitialServerUrl()` caches the server URL in `SharedPreferences` (`KEY_SERVER_URL`) and uses a one-time `KEY_MIGRATED_OCI = "migrated_oci_v1"` flag to migrate existing installs off the legacy Render URL (`https://delhi-bus-live-api.onrender.com`) without overwriting custom user URLs.
 
 ---
@@ -146,7 +162,8 @@ Built with **Kotlin 21**, **Jetpack Compose + Material 3**, **OkHttp**, **kotlin
 
 | Service | Role | Tier / Limits & Notes |
 | :--- | :--- | :--- |
-| **Delhi OTD Portal (`otd.delhi.gov.in`)** | Source of GTFS static feed (`delhi_buses_gtfs.zip`) and live `VehiclePositions.pb` protobuf feed. | Requires a valid `OTD_API_KEY`. If the key expires or is revoked, `/health` reports `401 Unauthorized` and live buses drop to `0` (static route/stop search still works). |
+| **Delhi Transport Stack / OTD (`dts-backend.transportstack.in`)** | Source of GTFS static feed (`delhi_buses_gtfs.zip`) and live `VehiclePositions.pb` protobuf feed. | Requires a valid `OTD_API_KEY` (`x-api-key` header). If the key expires or is revoked, `/health` reports `401 Unauthorized` and live buses drop to `0` (static route/stop search still works). |
+| **OpenFreeMap (`tiles.openfreemap.org`)** | Vector styles (`liberty`, `dark`), glyphs, sprites, and OpenMapTiles PBF tiles for MapLibre. | Free public tiles without API key; constrained to Delhi-NCR bounds and cached locally in `mbgl-offline.db` (150 MB ambient + NCR overview region). |
 | **Neon (`neon.tech`)** | Managed serverless PostgreSQL hosting `cell_towers` and `cell_tower_stops`. | Persistent across backend container restarts/redeploys. Connected via `DATABASE_URL` secret. |
 | **Hugging Face Spaces (Docker)** | Paid container host (`PRO` plan required for Docker/Gradio; only Static Spaces are free). | Supports port `7860` via [Dockerfile](Dockerfile), but compute-backed Spaces are no longer free. |
 | **Oracle Cloud / GCP Always Free VM** | Recommended true 24/7 always-on Linux VM (`OCI` Ampere/AMD or `GCP` `e2-micro`). | Never sleeps, runs [Dockerfile](Dockerfile) or `uvicorn` directly via `systemd`; requires card verification (no charge on Always Free). |
@@ -159,7 +176,8 @@ Built with **Kotlin 21**, **Jetpack Compose + Material 3**, **OkHttp**, **kotlin
 
 | Variable | Default (`config.py` / `Dockerfile`) | Purpose |
 | :--- | :--- | :--- |
-| `OTD_API_KEY` | `""` (required for live buses) | API key passed to `otd.delhi.gov.in` as `?key=...`. **Secret.** |
+| `OTD_API_KEY` | `""` (required for live buses) | API key sent via `x-api-key` (Transport Stack) or `?key=` (legacy OTD). **Secret.** |
+| `OTD_REALTIME_URL` | `DEFAULT_OTD_REALTIME_URL` (`dts-backend.transportstack.in`) | Override GTFS-RT `VehiclePositions.pb` endpoint URL. |
 | `DATABASE_URL` | `""` (falls back to SQLite) | Neon PostgreSQL connection string (`postgresql://...?sslmode=require`). **Secret.** |
 | `GTFS_ZIP_PATH` | `data/delhi_buses_gtfs.zip` | Path to static GTFS zip archive (~29 MB). |
 | `GTFS_CACHE_PATH` | `data/gtfs_index.pkl` | Pre-built pickled `GtfsIndex` (~30 MB). |
