@@ -1590,7 +1590,7 @@ private fun MainTrackScreen(
                                     text = if (alarm.triggered) {
                                         "Alert sent for ${alarm.routeNumber} (${alarm.vehicleId})"
                                     } else {
-                                        "Watching ${alarm.routeNumber} (${alarm.vehicleId}) • alert 1 stop away"
+                                        "Watching ${alarm.routeNumber} (${alarm.vehicleId}) • alerts 1 stop earlier (locked OK)"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
@@ -2282,9 +2282,9 @@ private fun BusDetailsSheetContent(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (isWatched) {
-                                    "Alarm active • will notify 1 stop away (Tap to turn off)"
+                                    "Alarm active • alerts 1 stop earlier (even locked)"
                                 } else {
-                                    "Notify me when 1 stop away"
+                                    "Alert me 1 stop before my stop (works if locked)"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,

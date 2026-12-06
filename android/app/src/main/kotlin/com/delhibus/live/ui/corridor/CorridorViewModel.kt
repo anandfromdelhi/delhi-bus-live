@@ -27,8 +27,12 @@ import com.delhibus.live.model.WatchedBusAlarm
 import com.delhibus.live.network.DelhiBusApiClient
 import com.delhibus.live.notifications.ActiveJourneySession
 import com.delhibus.live.notifications.BusAlarmNotifier
+import com.delhibus.live.notifications.BusArrivalWatchService
+import com.delhibus.live.notifications.BusWatchBridge
 import com.delhibus.live.notifications.JourneySessionBridge
 import com.delhibus.live.notifications.JourneyTrackingService
+import com.delhibus.live.notifications.evaluateBusDetailsForAlarm
+import com.delhibus.live.notifications.evaluateCorridorBusForAlarm
 import com.delhibus.live.ui.theme.AppThemeMode
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -203,6 +207,12 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            BusWatchBridge.alarmState.collect { alarm ->
+                _uiState.update { it.copy(watchedAlarm = alarm) }
             }
         }
     }
@@ -899,14 +909,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleBusAlarm(bus: ApproachingBusDto) {
-        val current = _uiState.value.watchedAlarm
+        val state = _uiState.value
+        val current = state.watchedAlarm
         if (current != null && current.vehicleId == bus.vehicleId) {
-            _uiState.update { it.copy(watchedAlarm = null) }
+            clearWatchedAlarm()
             return
         }
-        val targetName = _uiState.value.corridors?.origin?.name
-            ?: _uiState.value.selectedOriginStop?.name
-            ?: "your bus stop"
+        val origin = state.corridors?.origin ?: state.selectedOriginStop
+        val targetName = origin?.name ?: "your bus stop"
         val alarm = WatchedBusAlarm(
             vehicleId = bus.vehicleId,
             routeId = bus.routeId,
@@ -914,16 +924,48 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             targetStopName = targetName,
             triggered = false,
         )
-        _uiState.update { it.copy(watchedAlarm = alarm) }
-        BusAlarmNotifier.ensureChannel(getApplication())
-        // Trigger immediately if already <= 1 stop / <= 0.5 km away
-        if (bus.distanceKm <= 0.5 || bus.etaMinutes <= 2) {
+        val ctx = getApplication<Application>()
+        BusAlarmNotifier.ensureChannel(ctx)
+
+        val loadedDetails = state.busDetails?.takeIf {
+            it.routeId == bus.routeId && it.vehicle?.vehicleId == bus.vehicleId
+        }
+        val eval = if (loadedDetails != null) {
+            evaluateBusDetailsForAlarm(loadedDetails, state.useExpectedBusLocation)
+        } else {
+            evaluateCorridorBusForAlarm(bus, state.useExpectedBusLocation)
+        }
+
+        BusWatchBridge.startWatching(
+            alarm = alarm,
+            originStopId = origin?.stopId,
+            serverUrl = state.serverUrl,
+            useExpectedLocation = state.useExpectedBusLocation,
+        )
+
+        if (eval.shouldTrigger) {
             fireAlarmIfNeeded(alarm, bus)
+        } else {
+            runCatching {
+                ContextCompat.startForegroundService(ctx, Intent(ctx, BusArrivalWatchService::class.java))
+            }
         }
     }
 
     fun clearWatchedAlarm() {
+        val hadWatch = BusWatchBridge.config.value != null
+        BusWatchBridge.clear()
         _uiState.update { it.copy(watchedAlarm = null) }
+        if (hadWatch) {
+            val ctx = getApplication<Application>()
+            runCatching {
+                ctx.startService(
+                    Intent(ctx, BusArrivalWatchService::class.java).apply {
+                        action = BusArrivalWatchService.ACTION_STOP_WATCH
+                    }
+                )
+            }
+        }
     }
 
     fun onBusClicked(bus: ApproachingBusDto) {
@@ -1156,10 +1198,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         val match = resp.corridors
             .flatMap { it.approachingBuses }
             .firstOrNull { it.vehicleId == alarm.vehicleId } ?: return
-        val useExpected = _uiState.value.useExpectedBusLocation
-        val distKm = if (useExpected) match.expectedDistanceKm ?: match.distanceKm else match.distanceKm
-        val etaMin = if (useExpected) match.expectedEtaMinutes ?: match.etaMinutes else match.etaMinutes
-        if (distKm <= 0.5 || etaMin <= 2) {
+        val eval = evaluateCorridorBusForAlarm(match, _uiState.value.useExpectedBusLocation)
+        if (eval.shouldTrigger) {
             fireAlarmIfNeeded(alarm, match)
         }
     }
@@ -1167,13 +1207,23 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     private fun fireAlarmIfNeeded(alarm: WatchedBusAlarm, bus: ApproachingBusDto) {
         BusAlarmNotifier.triggerArrivalAlert(
             context = getApplication(),
-            title = "Bus ${bus.routeNumber} arriving soon!",
+            title = "Bus ${bus.routeNumber} • 1 stop away!",
             body = "${bus.vehicleId} is near ${bus.nearStop.ifBlank { alarm.targetStopName }} (~${bus.etaMinutes} min).",
         )
+        BusWatchBridge.markTriggered(alarm.vehicleId)
         _uiState.update { it.copy(watchedAlarm = alarm.copy(triggered = true)) }
+        val ctx = getApplication<Application>()
+        runCatching {
+            ctx.startService(
+                Intent(ctx, BusArrivalWatchService::class.java).apply {
+                    action = BusArrivalWatchService.ACTION_STOP_WATCH
+                }
+            )
+        }
     }
 
     fun startJourney(routeIds: List<String>, targetStop: StopDto? = null) {
+        clearWatchedAlarm()
         val state = _uiState.value
         val origin = state.corridors?.origin ?: state.selectedOriginStop
         val matchedTargets = if (targetStop != null) {

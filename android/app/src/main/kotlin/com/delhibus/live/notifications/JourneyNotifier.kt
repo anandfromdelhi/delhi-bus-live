@@ -321,6 +321,14 @@ object JourneyNotifier {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    internal fun vibrateWakeup(context: Context, strong: Boolean) {
+        if (strong) {
+            vibrateMultiple(context, alarmUsage = true)
+        } else {
+            vibrateSingle(context, alarmUsage = true)
+        }
+    }
+
     private fun vibrateSingle(context: Context, alarmUsage: Boolean = false) {
         vibrateEffect(
             context,

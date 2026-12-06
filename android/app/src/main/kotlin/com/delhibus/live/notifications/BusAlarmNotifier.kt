@@ -1,40 +1,104 @@
 package com.delhibus.live.notifications
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.delhibus.live.MainActivity
 import com.delhibus.live.R
 
 object BusAlarmNotifier {
-    private const val CHANNEL_ID = "bus_arrivals"
+    const val WATCH_ONGOING_NOTIFICATION_ID = 4201
+    private const val CHANNEL_WATCH_ONGOING = "bus_watch_ongoing_v1"
+    private const val CHANNEL_ID = "bus_arrivals_wakeup_v2"
 
     fun ensureChannel(context: Context) {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (mgr.getNotificationChannel(CHANNEL_WATCH_ONGOING) == null) {
+            mgr.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_WATCH_ONGOING,
+                    "Watching Approaching Bus",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Keeps checking your selected bus while screen is locked"
+                    setShowBadge(false)
+                }
+            )
+        }
         if (mgr.getNotificationChannel(CHANNEL_ID) == null) {
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Bus Arrival Alerts",
+                "Bus Arrival Wake-Up Alerts",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Alerts when your watched bus is 1 stop away"
+                description = "Sound & vibration alert when your watched bus is 1 stop away (works when locked)"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                enableLights(true)
+                lightColor = Color.GREEN
                 enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 420L, 160L, 420L, 160L, 520L)
+                setSound(soundUri, audioAttrs)
             }
             mgr.createNotificationChannel(channel)
         }
     }
 
+    fun buildWatchingNotification(
+        context: Context,
+        routeNumber: String,
+        vehicleId: String,
+        targetStopName: String,
+        statusText: String,
+    ): Notification {
+        ensureChannel(context)
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            200,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopIntent = PendingIntent.getService(
+            context,
+            201,
+            Intent(context, BusArrivalWatchService::class.java).apply {
+                action = BusArrivalWatchService.ACTION_STOP_WATCH
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(context, CHANNEL_WATCH_ONGOING)
+            .setSmallIcon(R.drawable.ic_stat_bus)
+            .setContentTitle("Watching Bus $routeNumber ($vehicleId)")
+            .setContentText(statusText.ifBlank { "Will alert 1 stop before $targetStopName" })
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent)
+            .addAction(0, "Stop Alert", stopIntent)
+            .build()
+    }
+
     fun triggerArrivalAlert(context: Context, title: String, body: String) {
         ensureChannel(context)
-        vibrateOnce(context)
+        JourneyNotifier.vibrateWakeup(context, strong = true)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -44,29 +108,28 @@ object BusAlarmNotifier {
             if (!granted) return
         }
 
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            202,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bus)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setLights(Color.GREEN, 500, 500)
+            .setContentIntent(openAppIntent)
             .setAutoCancel(true)
             .build()
 
         NotificationManagerCompat.from(context).notify(title.hashCode(), notif)
-    }
-
-    private fun vibrateOnce(context: Context) {
-        try {
-            val effect = VibrationEffect.createWaveform(longArrayOf(0, 220, 120, 260), -1)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vm.defaultVibrator.vibrate(effect)
-            } else {
-                @Suppress("DEPRECATION")
-                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                v.vibrate(effect)
-            }
-        } catch (_: Exception) {
-        }
     }
 }
