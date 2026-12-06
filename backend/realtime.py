@@ -132,10 +132,17 @@ class RealtimeTracker:
             for attempt in range(2):
                 try:
                     async with httpx.AsyncClient(timeout=15.0) as client:
-                        resp = await client.get(
-                            self.settings.otd_realtime_url,
-                            params={"key": self.settings.otd_api_key},
-                        )
+                        url = self.settings.otd_realtime_url
+                        if "otd.delhi.gov.in" in url:
+                            resp = await client.get(
+                                url,
+                                params={"key": self.settings.otd_api_key},
+                            )
+                        else:
+                            resp = await client.get(
+                                url,
+                                headers={"x-api-key": self.settings.otd_api_key},
+                            )
                         resp.raise_for_status()
                         raw_bytes = resp.content
                         self.source_mode = "otd_live"

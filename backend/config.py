@@ -9,6 +9,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 
+DEFAULT_OTD_REALTIME_URL = (
+    "https://dts-backend.transportstack.in/api/dataset/otd/get-file"
+    "?agency=delhi-buses&category=realtime_gtfs&filename=VehiclePositions.pb"
+)
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings for GTFS static data and OTD realtime polling."""
@@ -23,13 +29,14 @@ class Settings:
     default_speed_mps: float
     database_url: str = ""
     cell_db_path: Path = BASE_DIR / "data" / "cell_towers.db"
-    otd_realtime_url: str = "https://otd.delhi.gov.in/api/realtime/VehiclePositions.pb"
+    otd_realtime_url: str = DEFAULT_OTD_REALTIME_URL
 
 
 def load_settings() -> Settings:
     """Build Settings from environment variables with sensible defaults."""
     local_pb_raw = os.getenv("LOCAL_PB_PATH", "").strip()
     cell_db_raw = os.getenv("CELL_DB_PATH", "").strip()
+    realtime_url_raw = os.getenv("OTD_REALTIME_URL", "").strip()
     return Settings(
         otd_api_key=os.getenv("OTD_API_KEY", "").strip(),
         gtfs_zip_path=BASE_DIR / os.getenv("GTFS_ZIP_PATH", "data/delhi_buses_gtfs.zip"),
@@ -41,4 +48,5 @@ def load_settings() -> Settings:
         default_speed_mps=float(os.getenv("DEFAULT_SPEED_MPS", "5.0")),
         database_url=os.getenv("DATABASE_URL", "").strip(),
         cell_db_path=Path(cell_db_raw) if cell_db_raw else (BASE_DIR / "data" / "cell_towers.db"),
+        otd_realtime_url=realtime_url_raw or DEFAULT_OTD_REALTIME_URL,
     )

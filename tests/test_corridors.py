@@ -568,3 +568,74 @@ def test_expected_location_extrapolation(gtfs_index: GtfsIndex) -> None:
     )
     assert details["vehicle"]["distance_to_origin_km"] == pytest.approx(1.8, abs=0.05)
     assert details["vehicle"]["expected_distance_to_origin_km"] == pytest.approx(1.2, abs=0.05)
+
+
+def test_realtime_poller_uses_x_api_key_for_transport_stack(gtfs_index: GtfsIndex, monkeypatch) -> None:
+    import asyncio
+    from google.transit import gtfs_realtime_pb2
+    from backend import realtime as rt_mod
+
+    feed = gtfs_realtime_pb2.FeedMessage()
+    feed.header.gtfs_realtime_version = "2.0"
+    feed.header.timestamp = 1_796_560_949
+    raw_feed = feed.SerializeToString()
+
+    captured_calls: list[dict] = []
+
+    class _FakeResp:
+        content = raw_feed
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def get(self, url, **kwargs):
+            captured_calls.append({"url": url, **kwargs})
+            return _FakeResp()
+
+    monkeypatch.setattr(rt_mod.httpx, "AsyncClient", _FakeClient)
+
+    ts_settings = Settings(
+        otd_api_key="test_secret_key",
+        gtfs_zip_path=BASE_DIR / "data" / "delhi_buses_gtfs.zip",
+        gtfs_cache_path=BASE_DIR / "data" / "gtfs_index.pkl",
+        local_pb_path=None,
+        poll_interval_sec=15,
+        max_stale_sec=360,
+        max_off_route_m=1000.0,
+        default_speed_mps=5.0,
+    )
+    tracker = RealtimeTracker(gtfs_index, ts_settings)
+    asyncio.run(tracker.poll_once())
+
+    assert len(captured_calls) == 1
+    assert "dts-backend.transportstack.in" in captured_calls[0]["url"]
+    assert captured_calls[0]["headers"] == {"x-api-key": "test_secret_key"}
+    assert "params" not in captured_calls[0]
+    assert tracker.source_mode == "otd_live"
+    assert tracker.last_error is None
+
+    legacy_settings = Settings(
+        otd_api_key="test_secret_key",
+        gtfs_zip_path=BASE_DIR / "data" / "delhi_buses_gtfs.zip",
+        gtfs_cache_path=BASE_DIR / "data" / "gtfs_index.pkl",
+        local_pb_path=None,
+        poll_interval_sec=15,
+        max_stale_sec=360,
+        max_off_route_m=1000.0,
+        default_speed_mps=5.0,
+        otd_realtime_url="https://otd.delhi.gov.in/api/realtime/VehiclePositions.pb",
+    )
+    legacy_tracker = RealtimeTracker(gtfs_index, legacy_settings)
+    asyncio.run(legacy_tracker.poll_once())
+    assert captured_calls[1]["params"] == {"key": "test_secret_key"}
+    assert "headers" not in captured_calls[1]
