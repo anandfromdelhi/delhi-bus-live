@@ -9,7 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -26,11 +29,12 @@ object JourneyNotifier {
     private const val STOP_ALERT_NOTIFICATION_ID = 4102
     private const val DEST_TWO_STOPS_NOTIFICATION_ID = 4103
     private const val DEST_ALERT_NOTIFICATION_ID = 4104
+    private const val DEST_THREE_STOPS_NOTIFICATION_ID = 4105
 
     private const val CHANNEL_ONGOING = "journey_ongoing_v1"
     private const val CHANNEL_STOP_2MIN = "journey_stop_2min_v1"
     private const val CHANNEL_STOP_SILENT = "journey_stop_silent_v1"
-    private const val CHANNEL_DEST_1STOP = "journey_dest_1stop_v1"
+    private const val CHANNEL_DEST_WAKEUP = "journey_dest_wakeup_v2"
     private const val CHANNEL_DEST_SILENT = "journey_dest_silent_v1"
 
     fun ensureChannels(context: Context) {
@@ -77,18 +81,25 @@ object JourneyNotifier {
             )
         }
 
-        if (mgr.getNotificationChannel(CHANNEL_DEST_1STOP) == null) {
+        if (mgr.getNotificationChannel(CHANNEL_DEST_WAKEUP) == null) {
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
             mgr.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_DEST_1STOP,
-                    "Destination Approaching Alerts",
+                    CHANNEL_DEST_WAKEUP,
+                    "Destination Wake-Up Alerts",
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Alert at the last 2 stops before your destination"
+                    description = "Sound & vibration alert just before 3rd last and 2nd last stops (works when locked)"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     enableLights(true)
                     lightColor = Color.GREEN
                     enableVibration(true)
-                    vibrationPattern = longArrayOf(0L, 320L, 140L, 320L, 140L, 480L)
+                    vibrationPattern = longArrayOf(0L, 420L, 160L, 420L, 160L, 520L)
+                    setSound(soundUri, audioAttrs)
                 }
             )
         }
@@ -190,31 +201,36 @@ object JourneyNotifier {
             .notify(STOP_ALERT_NOTIFICATION_ID + event.stopIndex, notif)
     }
 
+    fun showThreeStopsBeforeDestinationAlert(
+        context: Context,
+        event: JourneyAlertEvent.ThreeStopsBeforeDestination,
+        silent: Boolean = false,
+    ) {
+        val distText = formatDistance(event.distanceLeftM)
+        showDestinationWakeupNotification(
+            context = context,
+            notificationId = DEST_THREE_STOPS_NOTIFICATION_ID,
+            title = "3rd last stop next: ${event.thirdLastStopName}",
+            body = "Approaching 3rd last stop before ${event.destinationName} • ~${event.minutesLeft} min ($distText)",
+            silent = silent,
+            strongVibration = false,
+        )
+    }
+
     fun showTwoStopsBeforeDestinationAlert(
         context: Context,
         event: JourneyAlertEvent.TwoStopsBeforeDestination,
         silent: Boolean = false,
     ) {
-        ensureChannels(context)
-        if (!silent) vibrateSingle(context)
-        if (!canPostNotifications(context)) return
-
         val distText = formatDistance(event.distanceLeftM)
-        val title = "2 stops before ${event.destinationName}"
-        val body = "Next: ${event.nextStopName} • ~${event.minutesLeft} min left ($distText)"
-
-        val channelId = if (silent) CHANNEL_DEST_SILENT else CHANNEL_DEST_1STOP
-        val notif = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_stat_bus)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
-            .setSilent(silent)
-            .setAutoCancel(true)
-            .build()
-
-        NotificationManagerCompat.from(context).notify(DEST_TWO_STOPS_NOTIFICATION_ID, notif)
+        showDestinationWakeupNotification(
+            context = context,
+            notificationId = DEST_TWO_STOPS_NOTIFICATION_ID,
+            title = "2nd last stop next: ${event.nextStopName}",
+            body = "Get ready before ${event.destinationName} • ~${event.minutesLeft} min left ($distText)",
+            silent = silent,
+            strongVibration = true,
+        )
     }
 
     fun showDestinationImminentAlert(
@@ -222,21 +238,50 @@ object JourneyNotifier {
         event: JourneyAlertEvent.OneStopBeforeDestination,
         silent: Boolean = false,
     ) {
+        val distText = formatDistance(event.distanceLeftM)
+        showDestinationWakeupNotification(
+            context = context,
+            notificationId = DEST_ALERT_NOTIFICATION_ID,
+            title = "Next stop is your destination!",
+            body = "${event.destinationName} • ~${event.minutesLeft} min left ($distText)",
+            silent = silent,
+            strongVibration = true,
+        )
+    }
+
+    private fun showDestinationWakeupNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        body: String,
+        silent: Boolean,
+        strongVibration: Boolean,
+    ) {
         ensureChannels(context)
-        if (!silent) vibrateMultiple(context)
+        if (!silent) {
+            if (strongVibration) vibrateMultiple(context, alarmUsage = true)
+            else vibrateSingle(context, alarmUsage = true)
+        }
         if (!canPostNotifications(context)) return
 
-        val distText = formatDistance(event.distanceLeftM)
-        val title = "Next stop is your destination!"
-        val body = "${event.destinationName} • ~${event.minutesLeft} min left ($distText)"
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            100,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
-        val channelId = if (silent) CHANNEL_DEST_SILENT else CHANNEL_DEST_1STOP
+        val channelId = if (silent) CHANNEL_DEST_SILENT else CHANNEL_DEST_WAKEUP
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_bus)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openAppIntent)
             .setSilent(silent)
             .setAutoCancel(true)
         if (!silent) {
@@ -249,11 +294,12 @@ object JourneyNotifier {
             }
         }
 
-        NotificationManagerCompat.from(context).notify(DEST_ALERT_NOTIFICATION_ID, notif)
+        NotificationManagerCompat.from(context).notify(notificationId, notif)
     }
 
     fun cancelAllJourneyNotifications(context: Context) {
         NotificationManagerCompat.from(context).cancel(ONGOING_NOTIFICATION_ID)
+        NotificationManagerCompat.from(context).cancel(DEST_THREE_STOPS_NOTIFICATION_ID)
         NotificationManagerCompat.from(context).cancel(DEST_TWO_STOPS_NOTIFICATION_ID)
         NotificationManagerCompat.from(context).cancel(DEST_ALERT_NOTIFICATION_ID)
     }
@@ -275,29 +321,49 @@ object JourneyNotifier {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun vibrateSingle(context: Context) {
+    private fun vibrateSingle(context: Context, alarmUsage: Boolean = false) {
         vibrateEffect(
             context,
-            VibrationEffect.createOneShot(320L, VibrationEffect.DEFAULT_AMPLITUDE),
+            VibrationEffect.createOneShot(420L, VibrationEffect.DEFAULT_AMPLITUDE),
+            alarmUsage = alarmUsage,
         )
     }
 
-    private fun vibrateMultiple(context: Context) {
+    private fun vibrateMultiple(context: Context, alarmUsage: Boolean = false) {
         vibrateEffect(
             context,
-            VibrationEffect.createWaveform(longArrayOf(0L, 320L, 140L, 320L, 140L, 480L), -1),
+            VibrationEffect.createWaveform(longArrayOf(0L, 420L, 160L, 420L, 160L, 520L), -1),
+            alarmUsage = alarmUsage,
         )
     }
 
-    private fun vibrateEffect(context: Context, effect: VibrationEffect) {
+    private fun vibrateEffect(
+        context: Context,
+        effect: VibrationEffect,
+        alarmUsage: Boolean = false,
+    ) {
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vm.defaultVibrator.vibrate(effect)
+                vm.defaultVibrator
             } else {
                 @Suppress("DEPRECATION")
-                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                v.vibrate(effect)
+                context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (alarmUsage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_ALARM)
+                    .build()
+                vibrator.vibrate(effect, attrs)
+            } else if (alarmUsage) {
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(effect, audioAttrs)
+            } else {
+                vibrator.vibrate(effect)
             }
         }
     }

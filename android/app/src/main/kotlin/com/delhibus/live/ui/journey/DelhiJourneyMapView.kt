@@ -28,6 +28,8 @@ import com.delhibus.live.location.JourneyEstimateSnapshot
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.ui.corridor.OPENFREEMAP_DARK_STYLE
 import com.delhibus.live.ui.corridor.OPENFREEMAP_LIBERTY_STYLE
+import com.delhibus.live.ui.corridor.clampLatLngToDelhiNcr
+import com.delhibus.live.ui.corridor.configureDelhiNcrMap
 import com.delhibus.live.ui.corridor.createMapPointerPillBitmap
 import com.delhibus.live.ui.corridor.createMapTextBadgeBitmap
 import com.delhibus.live.ui.corridor.rememberManagedMapView
@@ -149,6 +151,7 @@ fun DelhiJourneyMapView(
 
     val bitmapCache = remember { HashMap<String, Bitmap>() }
     val mapView = rememberManagedMapView(
+        styleUrl = styleUrl,
         onDisposeExtra = { bitmapCache.clear() },
     )
 
@@ -174,14 +177,14 @@ fun DelhiJourneyMapView(
 
     fun fitJourneyCamera(map: MapLibreMap, animate: Boolean) {
         val points = buildList {
-            latestBusPos?.let { add(LatLng(it.first, it.second)) }
+            latestBusPos?.let { add(clampLatLngToDelhiNcr(it.first, it.second)) }
             latestRoute.stops
                 .drop(latestCurrentIdx.coerceIn(0, (latestRoute.stops.size - 1).coerceAtLeast(0)))
                 .filter { !(it.lat == 0.0 && it.lon == 0.0) }
-                .forEach { add(LatLng(it.lat, it.lon)) }
+                .forEach { add(clampLatLngToDelhiNcr(it.lat, it.lon)) }
             if (isEmpty()) {
-                latestSplit.remaining.forEach { add(LatLng(it.first, it.second)) }
-                latestSplit.passed.forEach { add(LatLng(it.first, it.second)) }
+                latestSplit.remaining.forEach { add(clampLatLngToDelhiNcr(it.first, it.second)) }
+                latestSplit.passed.forEach { add(clampLatLngToDelhiNcr(it.first, it.second)) }
             }
         }
         val padPx = with(density) { 52.dp.roundToPx() }
@@ -418,6 +421,7 @@ fun DelhiJourneyMapView(
                 mapView.apply {
                     getMapAsync { map ->
                         mapLibreRef = map
+                        configureDelhiNcrMap(map)
                         map.uiSettings.isRotateGesturesEnabled = false
                         map.uiSettings.isTiltGesturesEnabled = false
                         map.uiSettings.isAttributionEnabled = false

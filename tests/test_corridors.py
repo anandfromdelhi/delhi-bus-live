@@ -690,3 +690,24 @@ def test_interchange_suggestions_and_via_corridors(gtfs_index: GtfsIndex) -> Non
         )
         assert r_corr.status_code == 200
         assert r_corr.json()["interchange"]["stop_id"] == via_stop_id
+
+
+def test_corridor_polylines_separate_branches_without_zigzag(gtfs_index: GtfsIndex) -> None:
+    resp = build_corridors_response(
+        index=gtfs_index,
+        vehicles_by_route={},
+        dest_query="Gagan Cinema",
+        origin_stop_id="9103",
+        max_km=7.0,
+    )
+    assert resp["error"] is None
+    assert len(resp["corridors"]) >= 1
+    polylines_seen = [c.get("corridor_polylines", []) for c in resp["corridors"]]
+    assert any(len(p) >= 2 for p in polylines_seen)
+    for polys in polylines_seen:
+        for branch in polys:
+            assert len(branch) >= 2
+            for pt in branch:
+                assert len(pt) == 2
+                assert 28.0 <= pt[0] <= 29.8
+                assert 76.5 <= pt[1] <= 77.8

@@ -10,44 +10,74 @@ import org.junit.Test
 class JourneyAlertEvaluatorTest {
 
     private val stops = listOf(
-        JourneyStopDto("s0", "Origin", 28.56, 77.20, 1, 0.0),
-        JourneyStopDto("s1", "Green Park", 28.57, 77.20, 2, 600.0),
-        JourneyStopDto("s2", "INA", 28.58, 77.20, 3, 1200.0),
-        JourneyStopDto("s3", "Destination", 28.59, 77.20, 4, 1800.0),
+        JourneyStopDto("s0", "Origin", 28.55, 77.20, 1, 0.0),
+        JourneyStopDto("s1", "Hauz Khas", 28.56, 77.20, 2, 600.0),
+        JourneyStopDto("s2", "Green Park", 28.57, 77.20, 3, 1200.0),
+        JourneyStopDto("s3", "INA", 28.58, 77.20, 4, 1800.0),
+        JourneyStopDto("s4", "Destination", 28.59, 77.20, 5, 2400.0),
     )
 
     @Test
-    fun emitsTwoMinAlertOncePerStopAndFlashingAlertOneStopBeforeDest() {
+    fun emitsIntermediateAndThirdSecondFirstLastStopAlertsWithoutDuplicates() {
         val eval = JourneyAlertEvaluator()
 
-        // 90 seconds before Green Park (2+ stops left) -> emits 2-min approaching alert once
-        val snap1 = JourneyEstimateSnapshot(
+        // 4 stops left, 90s before Hauz Khas -> emits 2-min approaching alert once
+        val snapFourLeft = JourneyEstimateSnapshot(
             currentStopIndex = 0,
             nextStopIndex = 1,
-            stopsLeftToDestination = 3,
+            stopsLeftToDestination = 4,
             etaToNextStopSec = 90,
-            etaToDestSec = 300,
-            distToDestM = 1400.0,
+            etaToDestSec = 420,
+            distToNextStopM = 350.0,
+            distToDestM = 2000.0,
             source = JourneyPositionSource.GPS,
         )
-        val firstAlerts = eval.evaluate(snap1, stops)
+        val firstAlerts = eval.evaluate(snapFourLeft, stops)
         assertEquals(1, firstAlerts.size)
         val approaching = firstAlerts.first() as JourneyAlertEvent.StopApproachingTwoMin
         assertEquals("Origin", approaching.currentStopName)
-        assertEquals("Green Park", approaching.nextStopName)
-        assertEquals(3, approaching.stopsLeftToDestination)
+        assertEquals("Hauz Khas", approaching.nextStopName)
+        assertEquals(4, approaching.stopsLeftToDestination)
 
         // Repeated tick for same stop should not duplicate
-        assertTrue(eval.evaluate(snap1.copy(etaToNextStopSec = 60), stops).isEmpty())
+        assertTrue(eval.evaluate(snapFourLeft.copy(etaToNextStopSec = 60), stops).isEmpty())
 
-        // 2 stops left -> emits TwoStopsBeforeDestination once
-        val snapTwoLeft = JourneyEstimateSnapshot(
+        // 3 stops left (approaching 3rd last stop Green Park) while still far -> waits
+        val snapThreeFar = JourneyEstimateSnapshot(
             currentStopIndex = 1,
             nextStopIndex = 2,
+            stopsLeftToDestination = 3,
+            etaToNextStopSec = 240,
+            etaToDestSec = 400,
+            distToNextStopM = 950.0,
+            distToDestM = 2150.0,
+            source = JourneyPositionSource.GPS,
+        )
+        assertTrue(eval.evaluate(snapThreeFar, stops).isEmpty())
+
+        // Just before 3rd last stop (Green Park) -> emits ThreeStopsBeforeDestination once
+        val snapThreeClose = snapThreeFar.copy(
+            etaToNextStopSec = 75,
+            etaToDestSec = 260,
+            distToNextStopM = 380.0,
+            distToDestM = 1580.0,
+        )
+        val threeLeftAlerts = eval.evaluate(snapThreeClose, stops)
+        assertEquals(1, threeLeftAlerts.size)
+        val threeLeftEvent = threeLeftAlerts.first() as JourneyAlertEvent.ThreeStopsBeforeDestination
+        assertEquals("Green Park", threeLeftEvent.thirdLastStopName)
+        assertEquals("Destination", threeLeftEvent.destinationName)
+        assertTrue(eval.evaluate(snapThreeClose.copy(etaToNextStopSec = 30), stops).isEmpty())
+
+        // Just before 2nd last stop (INA) -> emits TwoStopsBeforeDestination once
+        val snapTwoLeft = JourneyEstimateSnapshot(
+            currentStopIndex = 2,
+            nextStopIndex = 3,
             stopsLeftToDestination = 2,
-            etaToNextStopSec = 100,
+            etaToNextStopSec = 95,
             etaToDestSec = 210,
-            distToDestM = 1100.0,
+            distToNextStopM = 420.0,
+            distToDestM = 1020.0,
             source = JourneyPositionSource.GPS,
         )
         val twoLeftAlerts = eval.evaluate(snapTwoLeft, stops)
@@ -57,13 +87,14 @@ class JourneyAlertEvaluatorTest {
         assertEquals("Destination", twoLeftEvent.destinationName)
         assertTrue(eval.evaluate(snapTwoLeft.copy(etaToDestSec = 190), stops).isEmpty())
 
-        // Reaching penultimate stop (INA) -> 1 stop left to Destination -> emits flashing alert once
+        // Reaching 2nd last stop (INA) -> 1 stop left to Destination -> emits OneStopBeforeDestination once
         val snapPenultimate = JourneyEstimateSnapshot(
-            currentStopIndex = 2,
-            nextStopIndex = 3,
+            currentStopIndex = 3,
+            nextStopIndex = 4,
             stopsLeftToDestination = 1,
             etaToNextStopSec = 100,
             etaToDestSec = 100,
+            distToNextStopM = 550.0,
             distToDestM = 550.0,
             source = JourneyPositionSource.GPS,
         )

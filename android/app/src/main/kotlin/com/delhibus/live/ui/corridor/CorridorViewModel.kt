@@ -120,6 +120,7 @@ data class CorridorUiState(
     val isLoadingJourneyRoute: Boolean = false,
     val journeyError: String? = null,
     val activeJourneySession: ActiveJourneySession? = null,
+    val destPreAlertEnabled: Boolean = true,
     val journeySummary: JourneySummaryData? = null,
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
 )
@@ -133,6 +134,7 @@ private const val KEY_FREQ_DESTS = "freq_dests_v1"
 private const val KEY_TRIP_PAIRS = "trip_pairs_v1"
 private const val KEY_THEME_MODE = "theme_mode_v1"
 private const val KEY_JOURNEY_ALERT_MODE = "journey_alert_mode_v1"
+private const val KEY_DEST_PRE_ALERT_ENABLED = "journey_dest_pre_alert_v1"
 private const val KEY_USE_EXPECTED_BUS_LOCATION = "use_expected_bus_location_v1"
 private const val KEY_DEFAULT_TRACK_VIEW_MODE = "default_track_view_mode_v1"
 const val DEFAULT_SERVER_URL = "https://130-210-17-147.sslip.io"
@@ -244,6 +246,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             frequentDestOptions = freqDests.take(3).map { it.stop },
             themeMode = resolveThemeMode(),
             journeyAlertMode = resolveJourneyAlertMode(),
+            destPreAlertEnabled = prefs.getBoolean(KEY_DEST_PRE_ALERT_ENABLED, true),
             useExpectedBusLocation = resolveUseExpectedBusLocation(),
             defaultTrackViewMode = defaultViewMode,
             activeTrackViewMode = defaultViewMode,
@@ -845,6 +848,12 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(journeyAlertMode = mode) }
     }
 
+    fun setDestPreAlertEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DEST_PRE_ALERT_ENABLED, enabled).apply()
+        _uiState.update { it.copy(destPreAlertEnabled = enabled) }
+        JourneySessionBridge.updateSession { it.copy(destPreAlertEnabled = enabled) }
+    }
+
     fun updateUseExpectedBusLocation(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_USE_EXPECTED_BUS_LOCATION, enabled).apply()
         _uiState.update { it.copy(useExpectedBusLocation = enabled) }
@@ -1273,6 +1282,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             originName = originName,
             destinationName = destName,
             serverUrl = _uiState.value.serverUrl,
+            destPreAlertEnabled = _uiState.value.destPreAlertEnabled,
         )
         val intent = Intent(ctx, JourneyTrackingService::class.java)
         ContextCompat.startForegroundService(ctx, intent)

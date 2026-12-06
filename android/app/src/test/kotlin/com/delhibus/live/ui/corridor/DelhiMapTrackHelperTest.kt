@@ -6,8 +6,10 @@ import com.delhibus.live.model.CorridorsResponse
 import com.delhibus.live.model.RoadCorridorDto
 import com.delhibus.live.model.StopDto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DelhiMapTrackHelperTest {
@@ -106,5 +108,61 @@ class DelhiMapTrackHelperTest {
         assertEquals(28.558 to 77.206, lines[0][0])
         assertEquals(28.562 to 77.207, lines[0][1])
         assertEquals(origin.lat to origin.lon, lines[0][2])
+    }
+
+    @Test
+    fun buildCorridorMapPolylines_prefersPerBranchCorridorPolylinesOverMergedStops() {
+        val branchA = listOf(listOf(28.5955, 77.3349), listOf(28.6173, 77.3219), listOf(28.6471, 77.3176))
+        val branchB = listOf(listOf(28.6144, 77.2909), listOf(28.6153, 77.3218), listOf(28.6471, 77.3176))
+        val resp = CorridorsResponse(
+            origin = origin,
+            corridors = listOf(
+                RoadCorridorDto(
+                    corridorId = "road_0",
+                    roadLabel = "via Noida & Mayur Vihar",
+                    corridorStops = listOf(
+                        CorridorStopDto("s1", "Noida Sec 12", 6.8, lat = 28.5945, lon = 77.3336),
+                        CorridorStopDto("s2", "Mayur Vihar", 6.5, lat = 28.6133, lon = 77.2956),
+                    ),
+                    corridorPolylines = listOf(branchA, branchB),
+                )
+            ),
+        )
+
+        val lines = buildCorridorMapPolylines(resp)
+        assertEquals(2, lines.size)
+        assertEquals(listOf(28.5955 to 77.3349, 28.6173 to 77.3219, 28.6471 to 77.3176), lines[0])
+        assertEquals(listOf(28.6144 to 77.2909, 28.6153 to 77.3218, 28.6471 to 77.3176), lines[1])
+    }
+
+    @Test
+    fun delhiNcrBounds_coversNcrCitiesAndExcludesOutsideStates() {
+        // Core NCR hubs: Delhi (CP), Gurgaon, Noida, Ghaziabad, Faridabad, Greater Noida, Bahadurgarh
+        assertTrue(isInsideDelhiNcr(28.6315, 77.2167)) // Connaught Place, Delhi
+        assertTrue(isInsideDelhiNcr(28.4595, 77.0266)) // Gurugram
+        assertTrue(isInsideDelhiNcr(28.5355, 77.3910)) // Noida
+        assertTrue(isInsideDelhiNcr(28.6692, 77.4538)) // Ghaziabad
+        assertTrue(isInsideDelhiNcr(28.4089, 77.3178)) // Faridabad
+        assertTrue(isInsideDelhiNcr(28.4744, 77.5040)) // Greater Noida
+        assertTrue(isInsideDelhiNcr(28.6924, 76.9200)) // Bahadurgarh
+
+        // Other cities/states outside NCR
+        assertFalse(isInsideDelhiNcr(26.9124, 75.7873)) // Jaipur
+        assertFalse(isInsideDelhiNcr(27.1767, 78.0081)) // Agra
+        assertFalse(isInsideDelhiNcr(30.7333, 76.7794)) // Chandigarh
+        assertFalse(isInsideDelhiNcr(29.6909, 76.9879)) // Karnal
+    }
+
+    @Test
+    fun clampToDelhiNcr_preservesInsidePointsAndClampsOutliers() {
+        assertEquals(28.56725 to 77.20773, clampToDelhiNcr(28.56725, 77.20773))
+        assertEquals(
+            DELHI_NCR_LAT_NORTH to DELHI_NCR_LON_WEST,
+            clampToDelhiNcr(30.7333, 76.50),
+        )
+        assertEquals(
+            DELHI_NCR_LAT_SOUTH to DELHI_NCR_LON_EAST,
+            clampToDelhiNcr(26.9124, 78.50),
+        )
     }
 }

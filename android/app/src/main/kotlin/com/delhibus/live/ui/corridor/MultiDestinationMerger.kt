@@ -26,6 +26,7 @@ private data class CorridorAccumulator(
     val stopsById: LinkedHashMap<String, CorridorStopDto>,
     val busesByVehicleId: LinkedHashMap<String, ApproachingBusDto>,
     val destinationNames: LinkedHashSet<String>,
+    val polylines: MutableList<List<List<Double>>>,
 )
 
 /**
@@ -89,6 +90,11 @@ internal fun mergeCorridorResponses(
                 corridor.approachingBuses.forEach { bus ->
                     existing.busesByVehicleId.putIfAbsent(bus.vehicleId, bus)
                 }
+                corridor.corridorPolylines.forEach { poly ->
+                    if (poly.size >= 2 && existing.polylines.none { it == poly }) {
+                        existing.polylines.add(poly)
+                    }
+                }
                 if (destLabel.isNotBlank()) {
                     existing.destinationNames.add(destLabel)
                 }
@@ -110,6 +116,10 @@ internal fun mergeCorridorResponses(
                         destinationNames = LinkedHashSet<String>().apply {
                             if (destLabel.isNotBlank()) add(destLabel)
                         },
+                        polylines = corridor.corridorPolylines
+                            .filter { it.size >= 2 }
+                            .distinct()
+                            .toMutableList(),
                     )
                 )
             }
@@ -132,6 +142,7 @@ internal fun mergeCorridorResponses(
             approachingBuses = sortedBuses,
             busClusters = clusterApproachingBuses(sortedBuses),
             corridorKind = "direct",
+            corridorPolylines = acc.polylines.toList(),
         )
     }.sortedWith(
         compareBy<RoadCorridorDto>(

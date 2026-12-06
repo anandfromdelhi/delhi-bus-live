@@ -158,6 +158,7 @@ data class RoadCorridorDto(
     @SerialName("interchange_stop") val interchangeStop: StopDto? = null,
     @SerialName("onward_route_numbers") val onwardRouteNumbers: List<String> = emptyList(),
     @SerialName("onward_live_buses_count") val onwardLiveBusesCount: Int = 0,
+    @SerialName("corridor_polylines") val corridorPolylines: List<List<List<Double>>> = emptyList(),
 )
 
 @Immutable

@@ -123,6 +123,7 @@ class RoadCorridorView:
     interchange_stop: StopView | None = None
     onward_route_numbers: list[str] = field(default_factory=list)
     onward_live_buses_count: int = 0
+    corridor_polylines: list[list[list[float]]] = field(default_factory=list)
 
 
 def _classify_bus_type(
@@ -192,6 +193,7 @@ class _RouteMatchData:
     upstream_norm_names: set[str]
     near_upstream_norm_names: set[str]
     approaching: list[ApproachingBusView]
+    upstream_polyline: list[list[float]] = field(default_factory=list)
 
 
 def _overlap_score(a: set[str], b: set[str]) -> float:
@@ -222,6 +224,39 @@ def _merge_corridor_stops(group: list[_RouteMatchData]) -> list[CorridorStopView
 
     merged.sort(key=lambda s: s.distance_km, reverse=True)
     return merged
+
+
+def _merge_corridor_polylines(
+    group: list[_RouteMatchData],
+    max_branches: int = 6,
+    cover_radius_m: float = 180.0,
+) -> list[list[list[float]]]:
+    """Keep distinct road-following upstream branch polylines without zig-zagging across branches."""
+    ordered = sorted(group, key=lambda g: len(g.upstream_polyline), reverse=True)
+    kept: list[list[list[float]]] = []
+    for r in ordered:
+        poly = r.upstream_polyline
+        if len(poly) < 2:
+            continue
+        if kept:
+            stride = max(1, len(poly) // 25)
+            samples = poly[::stride]
+            if samples[-1] != poly[-1]:
+                samples = [*samples, poly[-1]]
+            covered = all(
+                any(
+                    approx_dist_m(pt[0], pt[1], kp[0], kp[1]) <= cover_radius_m
+                    for kpoly in kept
+                    for kp in kpoly
+                )
+                for pt in samples
+            )
+            if covered:
+                continue
+        kept.append(poly)
+        if len(kept) >= max_branches:
+            break
+    return kept
 
 
 def _build_road_label(stops: list[CorridorStopView], route_numbers: list[str]) -> str:
@@ -308,6 +343,7 @@ def _group_routes_by_physical_road(
                 interchange_stop=interchange_stop,
                 onward_route_numbers=list(onward_route_numbers or []),
                 onward_live_buses_count=onward_live_buses_count,
+                corridor_polylines=_merge_corridor_polylines(grp),
             )
         )
 
@@ -486,6 +522,34 @@ def _collect_route_matches(
         dest_stop_name = dest_stop.name if dest_stop else fallback_dest_label
 
         matched_origin_sid = pattern.stop_ids[origin_idx]
+        origin_stop = index.stops.get(matched_origin_sid)
+        fallback_poly_stops = [
+            {"lat": s.lat, "lon": s.lon, "distance_from_origin_m": 0.0}
+            for s in upstream_stops
+        ]
+        if origin_stop is not None:
+            fallback_poly_stops.append(
+                {"lat": origin_stop.lat, "lon": origin_stop.lon, "distance_from_origin_m": 0.0}
+            )
+        upstream_polyline: list[list[float]] = []
+        if origin_dist_m > min_corridor_m:
+            raw_poly = _clip_route_polyline(
+                index=index,
+                shape_id=pattern.shape_id,
+                start_m=min_corridor_m,
+                end_m=origin_dist_m,
+                fallback_stops=fallback_poly_stops,
+                min_spacing_m=60.0,
+            )
+            for pt in raw_poly:
+                pair = [round(float(pt["lat"]), 5), round(float(pt["lon"]), 5)]
+                if pair[0] == 0.0 and pair[1] == 0.0:
+                    continue
+                if not upstream_polyline or upstream_polyline[-1] != pair:
+                    upstream_polyline.append(pair)
+            if len(upstream_polyline) < 2:
+                upstream_polyline = []
+
         route_vehicles = vehicles_by_route.get(pattern.route_id, [])
         route_avg_speed_mps = _route_avg_speed_mps(route_vehicles)
         approaching: list[ApproachingBusView] = []
@@ -573,6 +637,7 @@ def _collect_route_matches(
                 upstream_norm_names=upstream_norm_names,
                 near_upstream_norm_names=near_upstream_norm_names,
                 approaching=approaching,
+                upstream_polyline=upstream_polyline,
             )
         )
     return route_matches

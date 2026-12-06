@@ -168,8 +168,24 @@ internal fun collectMapBusMarkers(
 
 internal fun buildCorridorMapPolylines(corridors: CorridorsResponse): List<List<Pair<Double, Double>>> {
     val origin = corridors.origin
-    val hasOrigin = origin != null && !(origin.lat == 0.0 && origin.lon == 0.0)
-    return corridors.corridors.mapNotNull { road ->
+    return corridors.corridors.flatMap { road ->
+        val shapeLines = road.corridorPolylines.mapNotNull { poly ->
+            val pts = poly.mapNotNull { pt ->
+                val lat = pt.getOrNull(0)
+                val lon = pt.getOrNull(1)
+                if (lat != null && lon != null && !(lat == 0.0 && lon == 0.0)) {
+                    lat to lon
+                } else {
+                    null
+                }
+            }
+            if (pts.size >= 2) pts else null
+        }
+        if (shapeLines.isNotEmpty()) {
+            return@flatMap shapeLines
+        }
+
+        // Legacy fallback when backend omits corridor_polylines
         val pts = road.corridorStops
             .sortedByDescending { it.distanceKm }
             .mapNotNull { stop ->
@@ -182,22 +198,32 @@ internal fun buildCorridorMapPolylines(corridors: CorridorsResponse): List<List<
                 }
             }
             .toMutableList()
-        if (hasOrigin && origin != null) {
+        if (origin != null && !(origin.lat == 0.0 && origin.lon == 0.0)) {
             pts.add(origin.lat to origin.lon)
         }
-        if (pts.size >= 2) pts else null
+        if (pts.size >= 2) listOf(pts) else emptyList()
     }
 }
 
 @Composable
 internal fun rememberManagedMapView(
+    styleUrl: String,
     onDisposeExtra: () -> Unit = {},
 ): MapView {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     remember(context) {
         MapLibre.getInstance(context.applicationContext)
+    }
+
+    LaunchedEffect(styleUrl) {
+        DelhiNcrMapCache.ensureCached(
+            context = context,
+            styleUrl = styleUrl,
+            pixelRatio = density.density,
+        )
     }
 
     val mapView = remember {
@@ -291,6 +317,7 @@ fun DelhiMapTrackView(
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
     val bitmapCache = remember { HashMap<String, Bitmap>() }
     val mapView = rememberManagedMapView(
+        styleUrl = styleUrl,
         onDisposeExtra = { bitmapCache.clear() },
     )
 
@@ -298,9 +325,9 @@ fun DelhiMapTrackView(
         val origin = latestCorridors.origin
         val points = buildList {
             if (origin != null && !(origin.lat == 0.0 && origin.lon == 0.0)) {
-                add(LatLng(origin.lat, origin.lon))
+                add(clampLatLngToDelhiNcr(origin.lat, origin.lon))
             }
-            latestBuses.forEach { add(LatLng(it.lat, it.lon)) }
+            latestBuses.forEach { add(clampLatLngToDelhiNcr(it.lat, it.lon)) }
         }
         val padPx = with(density) { 56.dp.roundToPx() }
         val update = when {
@@ -463,6 +490,7 @@ fun DelhiMapTrackView(
                     mapView.apply {
                         getMapAsync { map ->
                             mapLibreRef = map
+                            configureDelhiNcrMap(map)
                             map.uiSettings.isRotateGesturesEnabled = false
                             map.uiSettings.isTiltGesturesEnabled = false
                             map.uiSettings.isAttributionEnabled = false

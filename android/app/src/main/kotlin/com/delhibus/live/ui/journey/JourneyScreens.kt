@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -53,11 +54,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -106,8 +109,10 @@ fun JourneyTrackScreen(
     isLoading: Boolean,
     error: String?,
     session: ActiveJourneySession?,
+    destPreAlertEnabled: Boolean = true,
     defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
     onSelectRouteOption: (JourneyRouteOptionDto) -> Unit,
+    onToggleDestPreAlert: (Boolean) -> Unit = {},
     onEndJourney: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -326,6 +331,13 @@ fun JourneyTrackScreen(
                             }
                         }
                     }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                    DestinationPreAlertToggleStrip(
+                        enabled = destPreAlertEnabled,
+                        onToggle = onToggleDestPreAlert,
+                    )
                 }
 
                 if (session?.isOneStopDestinationBannerActive == true && estimate != null) {
@@ -516,6 +528,61 @@ private fun JourneyLiveStatusStrip(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DestinationPreAlertToggleStrip(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Surface(
+        onClick = { onToggle(!enabled) },
+        color = if (enabled) Celadon.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = if (enabled) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
+                    contentDescription = null,
+                    tint = if (enabled) DeepGreenAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Column {
+                    Text(
+                        text = "Alert before destination",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (enabled) {
+                            "Sound & vibrate before 3rd & 2nd last stop (even locked)"
+                        } else {
+                            "Off for this trip — tap to turn on"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
             )
         }
     }

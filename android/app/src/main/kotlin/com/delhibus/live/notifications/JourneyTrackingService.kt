@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import com.delhibus.live.location.CellStoreStats
@@ -48,6 +49,7 @@ data class ActiveJourneySession(
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
     val cellFetchCompleted: Boolean = false,
     val routeServerTowerCount: Int = 0,
+    val destPreAlertEnabled: Boolean = true,
 )
 
 /**
@@ -65,6 +67,7 @@ object JourneySessionBridge {
         originName: String,
         destinationName: String,
         serverUrl: String = DEFAULT_SERVER_URL,
+        destPreAlertEnabled: Boolean = true,
     ) {
         _completedSummary.value = null
         _activeSession.value = ActiveJourneySession(
@@ -73,6 +76,7 @@ object JourneySessionBridge {
             destinationName = destinationName,
             serverUrl = serverUrl,
             startedAtMs = System.currentTimeMillis(),
+            destPreAlertEnabled = destPreAlertEnabled,
             estimate = JourneyEstimateSnapshot(
                 totalDistM = route.totalDistanceM,
                 stopsLeftToDestination = (route.stops.size - 1).coerceAtLeast(0),
@@ -108,6 +112,7 @@ class JourneyTrackingService : Service() {
     private var gpsJob: Job? = null
     private var tickerJob: Job? = null
     private var routeCellDownloadJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var activeRouteId: String? = null
     private var towersMappedThisTrip = 0
     private var lastGpsTagMs = 0L
@@ -164,6 +169,7 @@ class JourneyTrackingService : Service() {
         gpsJob?.cancel()
         tickerJob?.cancel()
         routeCellDownloadJob?.cancel()
+        acquireTrackingWakeLock()
         estimator.reset(route.stops, route.polyline)
         alertEvaluator.reset()
 
@@ -287,6 +293,7 @@ class JourneyTrackingService : Service() {
 
                 val alerts = alertEvaluator.evaluate(snapshot, currentStops)
                 val alertMode = currentAlertMode()
+                val destPreAlertEnabled = session.destPreAlertEnabled
                 var destBannerActive = session.isOneStopDestinationBannerActive
                 for (alert in alerts) {
                     when (alert) {
@@ -303,47 +310,50 @@ class JourneyTrackingService : Service() {
                                 }
                             }
                         }
+                        is JourneyAlertEvent.ThreeStopsBeforeDestination -> {
+                            if (destPreAlertEnabled) {
+                                JourneyNotifier.showThreeStopsBeforeDestinationAlert(
+                                    applicationContext,
+                                    alert,
+                                    silent = false,
+                                )
+                            } else if (alertMode == JourneyAlertMode.SILENT_EVERY_STOP) {
+                                JourneyNotifier.showThreeStopsBeforeDestinationAlert(
+                                    applicationContext,
+                                    alert,
+                                    silent = true,
+                                )
+                            }
+                        }
                         is JourneyAlertEvent.TwoStopsBeforeDestination -> {
-                            when (alertMode) {
-                                JourneyAlertMode.OFF -> Unit
-                                JourneyAlertMode.SILENT_EVERY_STOP -> {
-                                    JourneyNotifier.showTwoStopsBeforeDestinationAlert(
-                                        applicationContext,
-                                        alert,
-                                        silent = true,
-                                    )
-                                }
-                                JourneyAlertMode.DESTINATION_ONLY,
-                                JourneyAlertMode.SILENT_STOPS_ALERT_DESTINATION,
-                                JourneyAlertMode.ALERT_EVERY_STOP -> {
-                                    JourneyNotifier.showTwoStopsBeforeDestinationAlert(
-                                        applicationContext,
-                                        alert,
-                                        silent = false,
-                                    )
-                                }
+                            if (destPreAlertEnabled) {
+                                JourneyNotifier.showTwoStopsBeforeDestinationAlert(
+                                    applicationContext,
+                                    alert,
+                                    silent = false,
+                                )
+                            } else if (alertMode == JourneyAlertMode.SILENT_EVERY_STOP) {
+                                JourneyNotifier.showTwoStopsBeforeDestinationAlert(
+                                    applicationContext,
+                                    alert,
+                                    silent = true,
+                                )
                             }
                         }
                         is JourneyAlertEvent.OneStopBeforeDestination -> {
                             destBannerActive = true
-                            when (alertMode) {
-                                JourneyAlertMode.OFF -> Unit
-                                JourneyAlertMode.SILENT_EVERY_STOP -> {
-                                    JourneyNotifier.showDestinationImminentAlert(
-                                        applicationContext,
-                                        alert,
-                                        silent = true,
-                                    )
-                                }
-                                JourneyAlertMode.DESTINATION_ONLY,
-                                JourneyAlertMode.SILENT_STOPS_ALERT_DESTINATION,
-                                JourneyAlertMode.ALERT_EVERY_STOP -> {
-                                    JourneyNotifier.showDestinationImminentAlert(
-                                        applicationContext,
-                                        alert,
-                                        silent = false,
-                                    )
-                                }
+                            if (destPreAlertEnabled) {
+                                JourneyNotifier.showDestinationImminentAlert(
+                                    applicationContext,
+                                    alert,
+                                    silent = false,
+                                )
+                            } else if (alertMode == JourneyAlertMode.SILENT_EVERY_STOP) {
+                                JourneyNotifier.showDestinationImminentAlert(
+                                    applicationContext,
+                                    alert,
+                                    silent = true,
+                                )
                             }
                         }
                     }
@@ -403,10 +413,35 @@ class JourneyTrackingService : Service() {
             .map { it.first }
     }
 
+    private fun acquireTrackingWakeLock() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val lock = wakeLock ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "DelhiBusLive:JourneyTrackingWakeLock",
+            ).apply {
+                setReferenceCounted(false)
+            }
+            wakeLock = lock
+            if (!lock.isHeld) {
+                lock.acquire(4L * 60L * 60L * 1000L)
+            }
+        }
+    }
+
+    private fun releaseTrackingWakeLock() {
+        runCatching {
+            wakeLock?.let {
+                if (it.isHeld) it.release()
+            }
+        }
+    }
+
     private fun stopJourneyAndPublishSummary(arrived: Boolean) {
         gpsJob?.cancel()
         tickerJob?.cancel()
         routeCellDownloadJob?.cancel()
+        releaseTrackingWakeLock()
         cellStore.flushIfDirty()
         val stats = cellStore.stats()
         val session = JourneySessionBridge.activeSession.value
@@ -443,6 +478,7 @@ class JourneyTrackingService : Service() {
         gpsJob?.cancel()
         tickerJob?.cancel()
         routeCellDownloadJob?.cancel()
+        releaseTrackingWakeLock()
         cellStore.flushIfDirty()
         serviceScope.cancel()
         super.onDestroy()

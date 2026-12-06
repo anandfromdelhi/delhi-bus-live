@@ -241,6 +241,12 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
             viewModel.startJourney(routeIds, targetStop)
         },
         onSelectJourneyRouteOption = viewModel::selectJourneyRouteOption,
+        onToggleDestPreAlert = { enabled ->
+            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            viewModel.setDestPreAlertEnabled(enabled)
+        },
         onEndJourney = viewModel::endJourney,
         onCloseJourneySummary = viewModel::closeJourneySummaryToTracker,
         onPlanReturnJourney = viewModel::startReturnTripFromSummary,
@@ -282,6 +288,7 @@ fun CorridorScreen(
     onClearWatchedAlarm: () -> Unit,
     onStartJourney: (List<String>, StopDto?) -> Unit,
     onSelectJourneyRouteOption: (JourneyRouteOptionDto) -> Unit,
+    onToggleDestPreAlert: (Boolean) -> Unit,
     onEndJourney: () -> Unit,
     onCloseJourneySummary: () -> Unit,
     onPlanReturnJourney: () -> Unit,
@@ -353,8 +360,10 @@ fun CorridorScreen(
                 isLoading = state.isLoadingJourneyRoute,
                 error = state.journeyError,
                 session = state.activeJourneySession,
+                destPreAlertEnabled = state.destPreAlertEnabled,
                 defaultTrackViewMode = state.defaultTrackViewMode,
                 onSelectRouteOption = onSelectJourneyRouteOption,
+                onToggleDestPreAlert = onToggleDestPreAlert,
                 onEndJourney = onEndJourney,
             )
         }
@@ -2581,6 +2590,7 @@ private fun SetupScreenPreview() {
             onClearWatchedAlarm = {},
             onStartJourney = { _, _ -> },
             onSelectJourneyRouteOption = {},
+            onToggleDestPreAlert = {},
             onEndJourney = {},
             onCloseJourneySummary = {},
             onPlanReturnJourney = {},
