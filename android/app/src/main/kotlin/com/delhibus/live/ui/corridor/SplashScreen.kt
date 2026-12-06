@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -22,6 +24,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -29,12 +33,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.delhibus.live.R
+import kotlinx.coroutines.delay
 
 /**
- * Full-screen 1-second launch splash showing a top-down DTC bus cruising along a Delhi road.
+ * Full-screen launch splash: plays a top-down DTC bus animation, fades out into the centered
+ * Delhi Bus Live logo with credit, then enters the app.
  */
 @Composable
 fun DelhiRoadSplashScreen(
@@ -42,12 +51,23 @@ fun DelhiRoadSplashScreen(
     modifier: Modifier = Modifier,
 ) {
     val progress = remember { Animatable(0f) }
+    val roadAlpha = remember { Animatable(1f) }
+    val logoAlpha = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1000, easing = LinearEasing),
+            animationSpec = tween(durationMillis = 950, easing = LinearEasing),
         )
+        roadAlpha.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 260, easing = LinearEasing),
+        )
+        logoAlpha.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 260, easing = LinearEasing),
+        )
+        delay(650L)
         onFinished()
     }
 
@@ -56,9 +76,59 @@ fun DelhiRoadSplashScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF1A2E1A)),
+            .background(Color(0xFF0F172A)),
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        // Stage 2: Centered Delhi Bus Live logo & credit (revealed as road animation fades out)
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .alpha(logoAlpha.value)
+                .padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(116.dp)
+                    .clip(RoundedCornerShape(28.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_launcher_background),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Image(
+                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                    contentDescription = "Delhi Bus Live Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "Delhi Bus Live",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "developed by An@nD",
+                style = MaterialTheme.typography.bodySmall,
+                fontSize = 12.sp,
+                color = Color(0xFF94A3B8),
+            )
+        }
+
+        // Stage 1: Animated Delhi road + DTC bus overlay
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(roadAlpha.value),
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
 
@@ -306,6 +376,7 @@ fun DelhiRoadSplashScreen(
                     )
                 }
             }
+        }
         }
     }
 }

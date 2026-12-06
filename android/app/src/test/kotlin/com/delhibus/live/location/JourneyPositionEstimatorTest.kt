@@ -68,4 +68,43 @@ class JourneyPositionEstimatorTest {
         assertTrue(lostSnap.isPositionLost)
         assertEquals(JourneyPositionSource.UNAVAILABLE, lostSnap.source)
     }
+
+    @Test
+    fun gpsOffWaitsForCellTowerFetchAndPromptsOnlyWhenCoverageMissing() {
+        val stops = sampleStops()
+        val estimator = JourneyPositionEstimator(graceLossTimeoutMs = 20_000L)
+        estimator.reset(stops, samplePolyline(stops), nowMs = 0L)
+
+        // While server cell-tower fetch is still running, do not prompt prematurely
+        val pendingSnap = estimator.tick(
+            nowMs = 2_000L,
+            isSystemLocationEnabled = false,
+            cellFetchCompleted = false,
+            hasRouteCellCoverage = false,
+        )
+        assertFalse(pendingSnap.isPositionLost)
+
+        // When server cell-tower fetch completes with coverage and returns a match, track via CELL_TOWER without prompt
+        estimator.onCellTowerEstimate(cellDistM = 480.0, spreadM = 180.0, nowMs = 3_000L)
+        val cellSnap = estimator.tick(
+            nowMs = 4_000L,
+            isSystemLocationEnabled = false,
+            cellFetchCompleted = true,
+            hasRouteCellCoverage = true,
+        )
+        assertFalse(cellSnap.isPositionLost)
+        assertEquals(JourneyPositionSource.CELL_TOWER, cellSnap.source)
+
+        // If GPS is off AND route has zero server cell-tower coverage with no fix, prompt right away
+        val noCoverageEstimator = JourneyPositionEstimator(graceLossTimeoutMs = 20_000L)
+        noCoverageEstimator.reset(stops, samplePolyline(stops), nowMs = 0L)
+        val promptSnap = noCoverageEstimator.tick(
+            nowMs = 2_000L,
+            isSystemLocationEnabled = false,
+            cellFetchCompleted = true,
+            hasRouteCellCoverage = false,
+        )
+        assertTrue(promptSnap.isPositionLost)
+        assertEquals(JourneyPositionSource.UNAVAILABLE, promptSnap.source)
+    }
 }

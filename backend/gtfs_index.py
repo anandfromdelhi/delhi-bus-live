@@ -419,6 +419,157 @@ class GtfsIndex:
         grouped = _group_adjacent_stops(candidates, lambda item: item[0], sort_cardinal=True)
         return grouped[:limit]
 
+    def find_interchange_candidates(
+        self,
+        origin_stop_id: str,
+        dest_stop_ids: set[str],
+        limit: int = 8,
+    ) -> list[dict]:
+        """Find major intermediate stops connecting origin_stop_id to dest_stop_ids in 1 transfer."""
+        origin = self.stops.get(origin_stop_id)
+        if origin is None or not dest_stop_ids:
+            return []
+
+        origin_ids = self.get_same_direction_origin_ids(origin_stop_id) or [origin_stop_id]
+        origin_id_set = set(origin_ids)
+
+        # Direct routes already serving origin -> dest (to prefer interchanges that add options)
+        direct_route_ids: set[str] = set()
+        for oid in origin_ids:
+            for pat, _, _ in self.find_matching_routes(oid, dest_stop_ids):
+                direct_route_ids.add(pat.route_id)
+
+        # Leg 1: stops reachable downstream from origin
+        leg1_routes: dict[str, set[str]] = defaultdict(set)
+        leg1_min_dist: dict[str, float] = {}
+        for oid in origin_ids:
+            for route_id, shape_id, o_idx in self.stop_to_variants.get(oid, []):
+                pat = self.pattern_by_route_shape.get((route_id, shape_id))
+                if pat is None:
+                    continue
+                o_dist = pat.stop_dists_m[o_idx]
+                for i in range(o_idx + 1, len(pat.stop_ids)):
+                    sid = pat.stop_ids[i]
+                    if sid in origin_id_set or sid in dest_stop_ids:
+                        continue
+                    d_m = max(0.0, pat.stop_dists_m[i] - o_dist)
+                    if d_m < 300.0:
+                        continue
+                    leg1_routes[sid].add(route_id)
+                    if sid not in leg1_min_dist or d_m < leg1_min_dist[sid]:
+                        leg1_min_dist[sid] = d_m
+
+        if not leg1_routes:
+            return []
+
+        # Leg 2: stops upstream of destination
+        leg2_routes: dict[str, set[str]] = defaultdict(set)
+        leg2_min_dist: dict[str, float] = {}
+        seen_dest_route_shape: set[tuple[str, str]] = set()
+        for did in dest_stop_ids:
+            for route_id, shape_id, d_idx in self.stop_to_variants.get(did, []):
+                if (route_id, shape_id) in seen_dest_route_shape:
+                    continue
+                seen_dest_route_shape.add((route_id, shape_id))
+                pat = self.pattern_by_route_shape.get((route_id, shape_id))
+                if pat is None:
+                    continue
+                d_dist = pat.stop_dists_m[d_idx]
+                for i in range(0, d_idx):
+                    sid = pat.stop_ids[i]
+                    if sid in origin_id_set or sid in dest_stop_ids:
+                        continue
+                    d_m = max(0.0, d_dist - pat.stop_dists_m[i])
+                    if d_m < 300.0:
+                        continue
+                    leg2_routes[sid].add(route_id)
+                    if sid not in leg2_min_dist or d_m < leg2_min_dist[sid]:
+                        leg2_min_dist[sid] = d_m
+
+        if not leg2_routes:
+            return []
+
+        dest_stops = [self.stops[did] for did in dest_stop_ids if did in self.stops]
+        direct_air_m = min(
+            (haversine_m(origin.lat, origin.lon, ds.lat, ds.lon) for ds in dest_stops),
+            default=1000.0,
+        )
+
+        # Match Leg 1 stops with Leg 2 at same stop or nearby transfer bay (<= 160m)
+        leg2_stops_list = [(sid, self.stops[sid]) for sid in leg2_routes if sid in self.stops]
+        candidates: list[dict] = []
+        for sid, l1_rids in leg1_routes.items():
+            stop = self.stops.get(sid)
+            if stop is None:
+                continue
+            # Skip stops right next to origin or destination
+            if haversine_m(origin.lat, origin.lon, stop.lat, stop.lon) < 350.0:
+                continue
+            if any(haversine_m(stop.lat, stop.lon, ds.lat, ds.lon) < 350.0 for ds in dest_stops):
+                continue
+
+            l2_rids: set[str] = set(leg2_routes.get(sid, ()))
+            l2_dist = leg2_min_dist.get(sid)
+            for l2_sid, l2_stop in leg2_stops_list:
+                if l2_sid == sid:
+                    continue
+                if abs(stop.lat - l2_stop.lat) > 0.002 or abs(stop.lon - l2_stop.lon) > 0.002:
+                    continue
+                if approx_dist_m(stop.lat, stop.lon, l2_stop.lat, l2_stop.lon) <= 160.0:
+                    l2_rids |= leg2_routes[l2_sid]
+                    d2 = leg2_min_dist.get(l2_sid, float("inf"))
+                    if l2_dist is None or d2 < l2_dist:
+                        l2_dist = d2
+
+            if not l2_rids or l2_dist is None:
+                continue
+
+            l1_dist = leg1_min_dist[sid]
+            total_trip_m = l1_dist + l2_dist
+            detour_ratio = total_trip_m / max(direct_air_m, 600.0)
+            if detour_ratio > 2.6:
+                continue
+
+            extra_l1 = l1_rids - direct_route_ids
+            if not extra_l1:
+                continue
+            # Prefer hubs with strong two-leg connectivity and non-direct routes
+            effective_l1 = len(extra_l1)
+            score = (
+                min(effective_l1, len(l2_rids)) * 4.0
+                + (len(extra_l1) + len(l2_rids)) * 0.4
+                - detour_ratio * 3.0
+            )
+            candidates.append(
+                {
+                    "stop": stop,
+                    "leg1_route_ids": sorted(l1_rids),
+                    "leg2_route_ids": sorted(l2_rids),
+                    "extra_leg1_count": len(extra_l1),
+                    "leg1_dist_m": l1_dist,
+                    "leg2_dist_m": l2_dist,
+                    "score": score,
+                }
+            )
+
+        candidates.sort(key=lambda c: (-c["score"], c["leg1_dist_m"] + c["leg2_dist_m"]))
+
+        # Deduplicate stops at the same junction/name cluster (within 400m)
+        deduped: list[dict] = []
+        for cand in candidates:
+            cs: StopInfo = cand["stop"]
+            if any(
+                approx_dist_m(cs.lat, cs.lon, kept["stop"].lat, kept["stop"].lon) <= 400.0
+                and are_similar_stop_names(cs.name, kept["stop"].name)
+                for kept in deduped
+            ):
+                continue
+            deduped.append(cand)
+            if len(deduped) >= limit:
+                break
+
+        return deduped
+
 
 def _clean_route_number(gtfs_name: str) -> str:
     cleaned = _DIR_SUFFIX_RE.sub("", gtfs_name.strip())

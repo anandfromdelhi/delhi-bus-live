@@ -14,6 +14,7 @@ from backend.config import load_settings
 from backend.corridors import (
     build_bus_details_response,
     build_corridors_response,
+    build_interchange_suggestions_response,
     build_journey_route_response,
 )
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
@@ -228,6 +229,27 @@ async def nearby_stops(
     }
 
 
+@app.get("/api/interchanges/suggest")
+async def suggest_interchanges(
+    origin_stop_id: str = Query(..., min_length=1, description="Current stop_id"),
+    dest_q: str = Query("", description="Final destination stop name or query"),
+    dest_stop_id: str | None = Query(None, description="Optional exact final destination stop_id"),
+    limit: int = Query(5, ge=1, le=10),
+) -> dict:
+    if not dest_q.strip() and not dest_stop_id:
+        return {"error": None, "origin_stop_id": origin_stop_id, "suggestions": []}
+    index, tracker = await _require_ready()
+    return await asyncio.to_thread(
+        build_interchange_suggestions_response,
+        index=index,
+        vehicles_by_route=tracker.vehicles_by_route,
+        origin_stop_id=origin_stop_id,
+        dest_query=dest_q,
+        dest_stop_id=dest_stop_id,
+        limit=limit,
+    )
+
+
 @app.get("/api/corridors")
 async def get_corridors(
     dest_q: str = Query(..., min_length=1, description="Destination stop name or query"),
@@ -235,6 +257,7 @@ async def get_corridors(
     lat: float | None = Query(None, ge=-90.0, le=90.0),
     lon: float | None = Query(None, ge=-180.0, le=180.0),
     max_km: float = Query(5.0, ge=0.5, le=20.0),
+    via_stop_id: str | None = Query(None, description="Optional intermediate interchange stop_id"),
 ) -> dict:
     if origin_stop_id is None and (lat is None or lon is None):
         raise HTTPException(
@@ -251,6 +274,7 @@ async def get_corridors(
         user_lat=lat,
         user_lon=lon,
         max_km=max_km,
+        via_stop_id=via_stop_id,
     )
 
 

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,12 +32,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,9 +83,30 @@ import com.delhibus.live.ui.theme.Periwinkle
 import com.delhibus.live.ui.theme.PinkOrchid
 import com.delhibus.live.ui.theme.SkyBlueLight
 import com.delhibus.live.ui.theme.SoftCyan
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+
+internal fun formatStopNameTwoLines(name: String): String {
+    val trimmed = name.trim()
+    val words = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.size <= 2) return trimmed
+    var bestSplit = 1
+    var bestDiff = Int.MAX_VALUE
+    for (idx in 1 until words.size) {
+        val leftLen = words.subList(0, idx).sumOf { it.length } + (idx - 1)
+        val rightLen = words.subList(idx, words.size).sumOf { it.length } + (words.size - idx - 1)
+        val diff = abs(leftLen - rightLen)
+        if (diff < bestDiff) {
+            bestDiff = diff
+            bestSplit = idx
+        }
+    }
+    return words.subList(0, bestSplit).joinToString(" ") +
+        "\n" +
+        words.subList(bestSplit, words.size).joinToString(" ")
+}
 
 internal data class EffectiveBusView(
     val distanceKm: Double,
@@ -141,11 +159,9 @@ private data class PlacedBusGroup(
 fun VerticalRoadLane(
     corridor: RoadCorridorDto,
     originName: String,
-    hasAlternateOrigin: Boolean,
     watchedVehicleId: String?,
     useExpectedBusLocation: Boolean = true,
     lastPollWallMs: Long = 0L,
-    onSwitchRoad: () -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -247,6 +263,30 @@ fun VerticalRoadLane(
                 }
             }
 
+            // Interchange transfer strip when this corridor leads to a transfer hub
+            if (corridor.corridorKind == "interchange" && corridor.interchangeStop != null) {
+                val onwardRoutes = corridor.onwardRouteNumbers.take(4).joinToString(", ")
+                val onwardInfo = if (onwardRoutes.isNotBlank()) {
+                    "Change for $onwardRoutes (${corridor.onwardLiveBusesCount} live)"
+                } else {
+                    "Transfer stop"
+                }
+                Surface(
+                    color = if (isDark) DeepTealAccent.copy(alpha = 0.25f) else SkyBlueLight.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Via ${corridor.interchangeStop.name} • $onwardInfo",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) SkyBlueLight else DeepTealAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
             // Slim sticky "Next Bus" banner
             if (nextBusPair != null) {
                 val (nextBus, nextView) = nextBusPair
@@ -309,7 +349,7 @@ fun VerticalRoadLane(
                     }
                 }
 
-                val busMinY = if (hasAlternateOrigin) topPadDp + 24.dp else topPadDp
+                val busMinY = topPadDp
                 val placedGroups = remember(
                     effectiveBuses,
                     stopPositions,
@@ -332,17 +372,25 @@ fun VerticalRoadLane(
                     )
                 }
 
-                val roadCenterDp = viewportWidthDp * 0.66f
                 val roadClearanceDp = 18.dp
-                val leftWidth = (roadCenterDp - roadClearanceDp).coerceAtLeast(120.dp)
+                val leftWidth = maxOf(viewportWidthDp * 0.5f - roadClearanceDp, 210.dp)
+                val roadCenterDp = leftWidth + roadClearanceDp
                 val rightStartX = roadCenterDp + roadClearanceDp
                 val rightStartXPx = with(density) { rightStartX.roundToPx() }
                 val maxBusesInRow = placedGroups.maxOfOrNull { it.buses.size } ?: 1
-                val neededBusAreaWidth = (maxBusesInRow * 106).dp + 14.dp
-                val virtualWidthDp = maxOf(viewportWidthDp, rightStartX + neededBusAreaWidth)
+                val neededBusAreaWidth = maxOf(
+                    viewportWidthDp * 0.5f - roadClearanceDp,
+                    (maxBusesInRow * 106).dp + 14.dp,
+                )
+                val virtualWidthDp = rightStartX + neededBusAreaWidth
 
                 LaunchedEffect(trackHeightDp) {
                     verticalScrollState.scrollTo(verticalScrollState.maxValue)
+                }
+
+                LaunchedEffect(corridor.corridorId, viewportWidthDp, roadCenterDp) {
+                    val centerScrollPx = with(density) { (roadCenterDp - viewportWidthDp * 0.5f).roundToPx() }
+                    horizontalScrollState.scrollTo(centerScrollPx.coerceIn(0, horizontalScrollState.maxValue))
                 }
 
                 Box(
@@ -406,6 +454,7 @@ fun VerticalRoadLane(
                         stopPositions.forEach { (stop, yDp) ->
                             key(stop.stopId) {
                                 val yPx = with(density) { (yDp - 10.dp).coerceAtLeast(0.dp).roundToPx() }
+                                val displayStopName = remember(stop.name) { formatStopNameTwoLines(stop.name) }
                                 Row(
                                     modifier = Modifier
                                         .width(leftWidth)
@@ -414,7 +463,7 @@ fun VerticalRoadLane(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = stop.name,
+                                        text = displayStopName,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontSize = 11.sp,
                                         lineHeight = 13.sp,
@@ -429,6 +478,7 @@ fun VerticalRoadLane(
                         }
 
                         val originYPx = with(density) { (bottomYDp - 14.dp).coerceAtLeast(0.dp).roundToPx() }
+                        val formattedOriginName = remember(originName) { formatStopNameTwoLines(originName) }
                         Column(
                             modifier = Modifier
                                 .width(leftWidth)
@@ -436,7 +486,7 @@ fun VerticalRoadLane(
                             horizontalAlignment = Alignment.End,
                         ) {
                             Text(
-                                text = originName,
+                                text = formattedOriginName,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 11.sp,
                                 lineHeight = 13.sp,
@@ -522,6 +572,21 @@ fun VerticalRoadLane(
                     )
                 }
 
+                // Soft left edge fade when long stop names extend off-screen left
+                if (horizontalScrollState.canScrollBackward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(20.dp)
+                            .fillMaxHeight()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(trackSurfaceBg, trackSurfaceBg.copy(alpha = 0f))
+                                )
+                            )
+                    )
+                }
+
                 // Soft right edge fade when extra horizontal buses sit off-screen
                 if (horizontalScrollState.canScrollForward) {
                     Box(
@@ -535,35 +600,6 @@ fun VerticalRoadLane(
                                 )
                             )
                     )
-                }
-
-                // Switch Road button pinned at top-right of visible viewport
-                if (hasAlternateOrigin) {
-                    OutlinedButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSwitchRoad()
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .widthIn(max = (viewportWidthDp - rightStartX).coerceAtLeast(88.dp)),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SwapHoriz,
-                            contentDescription = "Switch Road",
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = "Switch Road",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
                 }
             }
         }
@@ -826,9 +862,7 @@ private fun VerticalRoadLanePreview() {
         VerticalRoadLane(
             corridor = SampleCorridorData.previewResponse.corridors.first(),
             originName = "Safdurjung Hospital / AIIMS",
-            hasAlternateOrigin = true,
             watchedVehicleId = "DL51EV2044",
-            onSwitchRoad = {},
             onBusClick = {},
             modifier = Modifier.padding(8.dp),
         )

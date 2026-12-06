@@ -3,10 +3,8 @@ package com.delhibus.live.ui.corridor
 import android.Manifest
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -41,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessTime
@@ -60,7 +59,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Update
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -107,6 +105,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.delhibus.live.R
@@ -114,6 +113,7 @@ import com.delhibus.live.location.LocationHelper
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
+import com.delhibus.live.model.InterchangeSuggestionDto
 import com.delhibus.live.model.JourneyAlertMode
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.RouteStopDetailDto
@@ -123,11 +123,6 @@ import com.delhibus.live.model.StopDto
 import com.delhibus.live.model.WatchedBusAlarm
 import com.delhibus.live.ui.journey.JourneyEndScreen
 import com.delhibus.live.ui.journey.JourneyTrackScreen
-import com.google.android.gms.common.api.ResolvableApiException
-import com.google.android.gms.location.LocationRequest
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.LocationSettingsRequest
-import com.google.android.gms.location.Priority
 import com.delhibus.live.ui.theme.AppThemeMode
 import com.delhibus.live.ui.theme.BabyBlueIce
 import com.delhibus.live.ui.theme.Celadon
@@ -155,58 +150,6 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingGpsUserTap by remember { mutableStateOf(false) }
-    var pendingJourneyRouteIds by remember { mutableStateOf<List<String>?>(null) }
-    var showBatterySaverDialog by remember { mutableStateOf(false) }
-    var batterySaverTargetRouteIds by remember { mutableStateOf<List<String>>(emptyList()) }
-
-    fun proceedBatteryCheckOrStart(routeIds: List<String>) {
-        if (LocationHelper.isBatterySaverEnabled(context)) {
-            batterySaverTargetRouteIds = routeIds
-            showBatterySaverDialog = true
-        } else {
-            viewModel.startJourney(routeIds)
-        }
-    }
-
-    val gpsSettingsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) {
-        val routeIds = pendingJourneyRouteIds
-        pendingJourneyRouteIds = null
-        if (routeIds != null) {
-            proceedBatteryCheckOrStart(routeIds)
-        }
-    }
-
-    fun checkGpsAndStartJourney(routeIds: List<String>) {
-        val req = LocationSettingsRequest.Builder()
-            .addLocationRequest(
-                LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2_500L).build()
-            )
-            .setAlwaysShow(true)
-            .build()
-
-        LocationServices.getSettingsClient(context)
-            .checkLocationSettings(req)
-            .addOnSuccessListener {
-                proceedBatteryCheckOrStart(routeIds)
-            }
-            .addOnFailureListener { exc ->
-                if (exc is ResolvableApiException) {
-                    pendingJourneyRouteIds = routeIds
-                    runCatching {
-                        gpsSettingsLauncher.launch(
-                            IntentSenderRequest.Builder(exc.resolution).build()
-                        )
-                    }.onFailure {
-                        pendingJourneyRouteIds = null
-                        proceedBatteryCheckOrStart(routeIds)
-                    }
-                } else {
-                    proceedBatteryCheckOrStart(routeIds)
-                }
-            }
-    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -214,15 +157,10 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         val ok = (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
             (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
         val fromTap = pendingGpsUserTap
-        val journeyRoutes = pendingJourneyRouteIds
         pendingGpsUserTap = false
         viewModel.onLocationPermissionResult(ok)
         if (ok && fromTap) {
             viewModel.fetchViaGps(autoSelectIfEmpty = false, showResults = true)
-        }
-        if (journeyRoutes != null) {
-            pendingJourneyRouteIds = null
-            checkGpsAndStartJourney(journeyRoutes)
         }
     }
 
@@ -234,42 +172,6 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         if (state.hasLocationPermission) {
             viewModel.fetchViaGps(autoSelectIfEmpty = true, showResults = false)
         }
-    }
-
-    if (showBatterySaverDialog) {
-        AlertDialog(
-            onDismissRequest = { showBatterySaverDialog = false },
-            title = { Text("Turn Off Battery Saver") },
-            text = {
-                Text(
-                    "Battery Saver is currently ON. It can restrict GPS and stop alerts during your journey. " +
-                        "Turn it off for accurate live tracking."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showBatterySaverDialog = false
-                        runCatching {
-                            context.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
-                        }
-                        viewModel.startJourney(batterySaverTargetRouteIds)
-                    }
-                ) {
-                    Text("Battery Saver Settings")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showBatterySaverDialog = false
-                        viewModel.startJourney(batterySaverTargetRouteIds)
-                    }
-                ) {
-                    Text("Continue Anyway")
-                }
-            },
-        )
     }
 
     if (!state.showSettingsScreen && !state.showAboutScreen) {
@@ -285,6 +187,9 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         state = state,
         onOriginQueryChanged = viewModel::onOriginQueryChanged,
         onSelectOriginStop = { stop -> viewModel.selectOriginStop(stop, advanceToDestination = false) },
+        onInterchangeQueryChanged = viewModel::onInterchangeQueryChanged,
+        onSelectInterchangeStop = { stop -> viewModel.selectInterchangeStop(stop, launchIfOnMain = true) },
+        onClearInterchangeStop = viewModel::clearInterchangeStop,
         onSetActiveSetupField = viewModel::setActiveSetupField,
         onSwapOriginAndDestination = viewModel::swapOriginAndDestination,
         onLaunchTripPair = viewModel::launchTripPair,
@@ -308,7 +213,6 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onSelectDestStop = viewModel::selectDestStop,
         onGoToMainScreen = viewModel::openMainScreen,
         onBackToSetup = viewModel::backToOriginStep,
-        onSwitchRoad = viewModel::switchRoadSide,
         onRefreshNow = viewModel::refreshNow,
         onOpenSettings = { viewModel.setShowSettingsScreen(true) },
         onCloseSettings = { viewModel.setShowSettingsScreen(false) },
@@ -326,22 +230,11 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
             viewModel.toggleBusAlarm(bus)
         },
         onClearWatchedAlarm = viewModel::clearWatchedAlarm,
-        onStartJourney = { routeIds ->
-            val perms = buildList {
-                if (!LocationHelper.hasFineLocationPermission(context)) {
-                    add(Manifest.permission.ACCESS_FINE_LOCATION)
-                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    add(Manifest.permission.POST_NOTIFICATIONS)
-                }
+        onStartJourney = { routeIds, targetStop ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            if (perms.isNotEmpty()) {
-                pendingJourneyRouteIds = routeIds
-                permissionLauncher.launch(perms.toTypedArray())
-            } else {
-                checkGpsAndStartJourney(routeIds)
-            }
+            viewModel.startJourney(routeIds, targetStop)
         },
         onSelectJourneyRouteOption = viewModel::selectJourneyRouteOption,
         onEndJourney = viewModel::endJourney,
@@ -356,6 +249,9 @@ fun CorridorScreen(
     state: CorridorUiState,
     onOriginQueryChanged: (String) -> Unit,
     onSelectOriginStop: (StopDto) -> Unit,
+    onInterchangeQueryChanged: (String) -> Unit,
+    onSelectInterchangeStop: (StopDto) -> Unit,
+    onClearInterchangeStop: () -> Unit,
     onSetActiveSetupField: (SetupField?) -> Unit,
     onSwapOriginAndDestination: () -> Unit,
     onLaunchTripPair: (SavedTripPair) -> Unit,
@@ -367,7 +263,6 @@ fun CorridorScreen(
     onSelectDestStop: (StopDto) -> Unit,
     onGoToMainScreen: () -> Unit,
     onBackToSetup: () -> Unit,
-    onSwitchRoad: (StopDto) -> Unit,
     onRefreshNow: () -> Unit,
     onOpenSettings: () -> Unit,
     onCloseSettings: () -> Unit,
@@ -380,7 +275,7 @@ fun CorridorScreen(
     onDismissBusDetails: () -> Unit,
     onToggleBusAlarm: (ApproachingBusDto) -> Unit,
     onClearWatchedAlarm: () -> Unit,
-    onStartJourney: (List<String>) -> Unit,
+    onStartJourney: (List<String>, StopDto?) -> Unit,
     onSelectJourneyRouteOption: (JourneyRouteOptionDto) -> Unit,
     onEndJourney: () -> Unit,
     onCloseJourneySummary: () -> Unit,
@@ -418,6 +313,9 @@ fun CorridorScreen(
                 state = state,
                 onOriginQueryChanged = onOriginQueryChanged,
                 onSelectOriginStop = onSelectOriginStop,
+                onInterchangeQueryChanged = onInterchangeQueryChanged,
+                onSelectInterchangeStop = onSelectInterchangeStop,
+                onClearInterchangeStop = onClearInterchangeStop,
                 onDestQueryChanged = onDestQueryChanged,
                 onSelectDestStop = onSelectDestStop,
                 onSetActiveSetupField = onSetActiveSetupField,
@@ -434,7 +332,8 @@ fun CorridorScreen(
             MainTrackScreen(
                 state = state,
                 onBackToSetup = onBackToSetup,
-                onSwitchRoad = onSwitchRoad,
+                onSelectInterchangeStop = onSelectInterchangeStop,
+                onClearInterchangeStop = onClearInterchangeStop,
                 onRefreshNow = onRefreshNow,
                 onOpenSettings = onOpenSettings,
                 onBusClick = onBusClick,
@@ -604,6 +503,9 @@ private fun RouteSetupScreen(
     state: CorridorUiState,
     onOriginQueryChanged: (String) -> Unit,
     onSelectOriginStop: (StopDto) -> Unit,
+    onInterchangeQueryChanged: (String) -> Unit,
+    onSelectInterchangeStop: (StopDto) -> Unit,
+    onClearInterchangeStop: () -> Unit,
     onDestQueryChanged: (String) -> Unit,
     onSelectDestStop: (StopDto) -> Unit,
     onSetActiveSetupField: (SetupField?) -> Unit,
@@ -698,7 +600,7 @@ private fun RouteSetupScreen(
                         shape = RoundedCornerShape(14.dp),
                         placeholder = {
                             Text(
-                                text = "Start bus stop",
+                                text = "Current bus stop",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -753,6 +655,60 @@ private fun RouteSetupScreen(
                     )
                 }
 
+                // Optional interchange stop input
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedTextField(
+                        value = state.interchangeQuery,
+                        onValueChange = onInterchangeQueryChanged,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    onSetActiveSetupField(SetupField.INTERCHANGE)
+                                }
+                            },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        placeholder = {
+                            Text(
+                                text = "Interchange bus stop (optional)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        leadingIcon = {
+                            if (activeField == SetupField.INTERCHANGE) {
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onSetActiveSetupField(null)
+                                    },
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Done")
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.AltRoute,
+                                    contentDescription = null,
+                                    tint = DeepTealAccent,
+                                )
+                            }
+                        },
+                        trailingIcon = {
+                            if (state.interchangeQuery.isNotEmpty() || state.selectedInterchangeStop != null) {
+                                IconButton(onClick = onClearInterchangeStop) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear interchange")
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    )
+                }
+
                 // Swap button + destination input
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -774,9 +730,9 @@ private fun RouteSetupScreen(
                         placeholder = {
                             Text(
                                 text = if (state.selectedOriginStop != null) {
-                                    "Destination on this side of road"
+                                    "Final bus stop on this route"
                                 } else {
-                                    "Destination bus stop"
+                                    "Final bus stop"
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -825,6 +781,23 @@ private fun RouteSetupScreen(
                                 if (canSearchBuses) onGoToMainScreen()
                             },
                         ),
+                    )
+                }
+
+                if (!isExpanded &&
+                    state.selectedInterchangeStop == null &&
+                    state.selectedOriginStop != null &&
+                    state.destQuery.isNotBlank() &&
+                    (state.isLoadingInterchangeSuggestions || state.interchangeSuggestions.isNotEmpty())
+                ) {
+                    InterchangeSuggestionsPromptCard(
+                        suggestions = state.interchangeSuggestions,
+                        isLoading = state.isLoadingInterchangeSuggestions,
+                        onSelectInterchange = { sugg ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            focusManager.clearFocus()
+                            onSelectInterchangeStop(sugg.stop)
+                        },
                     )
                 }
 
@@ -956,6 +929,112 @@ private fun RouteSetupScreen(
                                     onSelectOriginStop(stop)
                                 },
                             )
+                        }
+                    }
+                }
+            }
+
+            SetupField.INTERCHANGE -> {
+                val showSuggested = state.interchangeQuery.isBlank()
+                val searchList = state.interchangeSearchResults
+                val fallbackReachable = state.reachableDestStops
+                val isLoading = if (showSuggested) {
+                    state.isLoadingInterchangeSuggestions || state.isLoadingReachableDests
+                } else {
+                    state.isInterchangeSearching
+                }
+
+                if (isLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (showSuggested) {
+                            if (state.interchangeSuggestions.isNotEmpty()) {
+                                "Recommended interchange stops"
+                            } else {
+                                "Intermediate stops on this route"
+                            }
+                        } else {
+                            "Matching interchange stops"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = {
+                        focusManager.clearFocus()
+                        onSetActiveSetupField(null)
+                    }) {
+                        Text("Done")
+                    }
+                }
+                if (showSuggested && state.interchangeSuggestions.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(state.interchangeSuggestions, key = { "via_sugg_${it.stop.stopId}" }) { sugg ->
+                            InterchangeSuggestionRowCard(
+                                suggestion = sugg,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    focusManager.clearFocus()
+                                    onSelectInterchangeStop(sugg.stop)
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    val listToShow = if (showSuggested) fallbackReachable else searchList
+                    val grouped = remember(listToShow) { groupOppositeRoadStops(listToShow) }
+                    if (listToShow.isEmpty() && !isLoading) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Text(
+                                text = "Type an intermediate interchange stop name above.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(grouped, key = { "via_${it.key}" }) { group ->
+                                StopGroupCard(
+                                    group = group,
+                                    selectedStopId = state.selectedInterchangeStop?.stopId,
+                                    onSelectStop = { stop ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        focusManager.clearFocus()
+                                        onSelectInterchangeStop(stop)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1178,16 +1257,24 @@ private fun FrequentRouteCard(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
+                val subtitle = buildString {
+                    if (pair.viaStop != null) {
+                        append("Via ${pair.viaStop.name} • ")
+                    }
+                    append(
+                        when {
+                            isReturnSuggestion -> "Suggested return trip"
+                            pair.count > 1 -> "Taken ${pair.count} times"
+                            else -> "Recent trip"
+                        }
+                    )
+                }
                 Text(
-                    text = if (isReturnSuggestion) {
-                        "Suggested return trip"
-                    } else if (pair.count > 1) {
-                        "Taken ${pair.count} times"
-                    } else {
-                        "Recent trip"
-                    },
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (onTogglePin != null) {
@@ -1366,15 +1453,163 @@ private fun StopOptionRowContent(stop: StopDto) {
 }
 
 @Composable
+private fun InterchangeSuggestionsPromptCard(
+    suggestions: List<InterchangeSuggestionDto>,
+    isLoading: Boolean,
+    onSelectInterchange: (InterchangeSuggestionDto) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = SkyBlueLight.copy(alpha = 0.25f),
+        border = BorderStroke(1.dp, DeepTealAccent.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.AltRoute,
+                    contentDescription = null,
+                    tint = DeepTealAccent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "More buses via an interchange stop",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (isLoading && suggestions.isEmpty()) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                Text(
+                    text = "Tap a stop to also see buses that take you there for an onward transfer:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(suggestions, key = { it.stop.stopId }) { sugg ->
+                        val totalLive = sugg.leg1LiveBuses + sugg.leg2LiveBuses
+                        Surface(
+                            onClick = { onSelectInterchange(sugg) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, DeepTealAccent.copy(alpha = 0.4f)),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = sugg.stop.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DeepTealAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val badge = buildString {
+                                    append("+${sugg.extraLeg1Count.coerceAtLeast(1)} routes")
+                                    if (totalLive > 0) append(" • $totalLive live")
+                                }
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InterchangeSuggestionRowCard(
+    suggestion: InterchangeSuggestionDto,
+    onClick: () -> Unit,
+) {
+    val l1Text = suggestion.leg1RouteNumbers.take(3).joinToString(", ")
+    val l2Text = suggestion.leg2RouteNumbers.take(3).joinToString(", ")
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, DeepTealAccent.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.AltRoute,
+                contentDescription = null,
+                tint = DeepTealAccent,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = suggestion.stop.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Leg 1: ${suggestion.leg1RouteCount} routes ($l1Text) → Leg 2: ${suggestion.leg2RouteCount} routes ($l2Text)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val live = suggestion.leg1LiveBuses + suggestion.leg2LiveBuses
+            if (live > 0) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Celadon,
+                ) {
+                    Text(
+                        text = "$live live",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = DeepInk,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MainTrackScreen(
     state: CorridorUiState,
     onBackToSetup: () -> Unit,
-    onSwitchRoad: (StopDto) -> Unit,
+    onSelectInterchangeStop: (StopDto) -> Unit,
+    onClearInterchangeStop: () -> Unit,
     onRefreshNow: () -> Unit,
     onOpenSettings: () -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     onClearWatchedAlarm: () -> Unit,
-    onStartJourney: (List<String>) -> Unit,
+    onStartJourney: (List<String>, StopDto?) -> Unit,
 ) {
     val originDisplay = state.corridors?.origin?.name
         ?: state.selectedOriginStop?.name
@@ -1461,6 +1696,89 @@ private fun MainTrackScreen(
                             contentDescription = "Settings",
                             modifier = Modifier.size(20.dp),
                         )
+                    }
+                }
+
+                // Selected interchange chip or suggested interchange banner
+                val activeInterchange = state.corridors?.interchange ?: state.selectedInterchangeStop
+                val mainSuggested = state.corridors?.suggestedInterchanges.orEmpty()
+                val directLiveCount = state.corridors?.corridors
+                    ?.filter { it.corridorKind != "interchange" }
+                    ?.sumOf { it.approachingBuses.size } ?: 0
+
+                if (activeInterchange != null) {
+                    Surface(
+                        color = SkyBlueLight.copy(alpha = 0.32f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.AltRoute,
+                                    contentDescription = null,
+                                    tint = DeepTealAccent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Via interchange: ${activeInterchange.name}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = "Remove",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepOrchidAccent,
+                                modifier = Modifier
+                                    .clickable { onClearInterchangeStop() }
+                                    .padding(horizontal = 6.dp),
+                            )
+                        }
+                    }
+                } else if (state.corridors != null && directLiveCount == 0 && mainSuggested.isNotEmpty()) {
+                    val topSugg = mainSuggested.first()
+                    Surface(
+                        color = SkyBlueLight.copy(alpha = 0.25f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "More buses via ${topSugg.stop.name} (+${topSugg.extraLeg1Count.coerceAtLeast(1)} routes)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "Show via",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepTealAccent,
+                                modifier = Modifier
+                                    .clickable { onSelectInterchangeStop(topSugg.stop) }
+                                    .padding(horizontal = 6.dp),
+                            )
+                        }
                     }
                 }
 
@@ -1565,7 +1883,7 @@ private fun MainTrackScreen(
                     }
                 }
                 state.corridors != null && state.corridors.corridors.isEmpty() -> {
-                    val alternates = state.corridors.alternateOrigins
+                    val topSugg = state.corridors.suggestedInterchanges.firstOrNull()
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -1575,17 +1893,23 @@ private fun MainTrackScreen(
                         Text(
                             text = "No direct buses from ${state.corridors.origin?.name ?: "this stop"} to ${state.destQuery}.",
                             style = MaterialTheme.typography.titleSmall,
+                            textAlign = TextAlign.Center,
                         )
-                        if (alternates.isNotEmpty()) {
+                        if (topSugg != null) {
                             Spacer(Modifier.height(10.dp))
-                            Button(onClick = { onSwitchRoad(alternates.first()) }) {
-                                Text("Switch Road (${alternates.first().name})")
+                            Button(onClick = { onSelectInterchangeStop(topSugg.stop) }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.AltRoute,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Try via ${topSugg.stop.name}")
                             }
-                        } else {
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedButton(onClick = onBackToSetup) {
-                                Text("Change Stops")
-                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(onClick = onBackToSetup) {
+                            Text("Change Stops")
                         }
                     }
                 }
@@ -1595,7 +1919,6 @@ private fun MainTrackScreen(
                         watchedVehicleId = state.watchedAlarm?.vehicleId,
                         useExpectedBusLocation = state.useExpectedBusLocation,
                         lastPollWallMs = state.lastPollWallMs,
-                        onSwitchRoad = onSwitchRoad,
                         onBusClick = onBusClick,
                         onStartJourney = onStartJourney,
                     )
@@ -1611,28 +1934,21 @@ private fun MultiRoadPagerContent(
     watchedVehicleId: String?,
     useExpectedBusLocation: Boolean,
     lastPollWallMs: Long,
-    onSwitchRoad: (StopDto) -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
-    onStartJourney: (List<String>) -> Unit,
+    onStartJourney: (List<String>, StopDto?) -> Unit,
 ) {
     val roads = corridors.corridors
     val originName = corridors.origin?.name ?: "Your Stop"
-    val alternates = corridors.alternateOrigins
-    val onSwitchAction = {
-        alternates.firstOrNull()?.let { onSwitchRoad(it) }
-        Unit
-    }
 
     if (roads.size == 1) {
+        val road = roads.first()
         Column(modifier = Modifier.fillMaxSize()) {
             VerticalRoadLane(
-                corridor = roads.first(),
+                corridor = road,
                 originName = originName,
-                hasAlternateOrigin = alternates.isNotEmpty(),
                 watchedVehicleId = watchedVehicleId,
                 useExpectedBusLocation = useExpectedBusLocation,
                 lastPollWallMs = lastPollWallMs,
-                onSwitchRoad = onSwitchAction,
                 onBusClick = onBusClick,
                 modifier = Modifier
                     .weight(1f)
@@ -1640,7 +1956,10 @@ private fun MultiRoadPagerContent(
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             StartJourneyFooter(
-                onClick = { onStartJourney(roads.first().routeIds) },
+                onClick = {
+                    val target = if (road.corridorKind == "interchange") road.interchangeStop else null
+                    onStartJourney(road.routeIds, target)
+                },
             )
         }
         return
@@ -1663,12 +1982,17 @@ private fun MultiRoadPagerContent(
                     .minOfOrNull { resolveEffectiveBusView(it, useExpectedBusLocation).etaMinutes }
                     ?: road.soonestEtaMin
                 val etaText = chipEta?.let { if (it == 0) "DUE" else "${it}m" } ?: "--"
+                val prefix = if (road.corridorKind == "interchange" && road.interchangeStop != null) {
+                    "Via ${road.interchangeStop.name}"
+                } else {
+                    "Road ${idx + 1}"
+                }
                 FilterChip(
                     selected = selected,
                     onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
                     label = {
                         Text(
-                            text = "Road ${idx + 1} • $etaText",
+                            text = "$prefix • $etaText",
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
                     },
@@ -1688,11 +2012,9 @@ private fun MultiRoadPagerContent(
             VerticalRoadLane(
                 corridor = roads[page],
                 originName = originName,
-                hasAlternateOrigin = alternates.isNotEmpty(),
                 watchedVehicleId = watchedVehicleId,
                 useExpectedBusLocation = useExpectedBusLocation,
                 lastPollWallMs = lastPollWallMs,
-                onSwitchRoad = onSwitchAction,
                 onBusClick = onBusClick,
             )
         }
@@ -1700,7 +2022,8 @@ private fun MultiRoadPagerContent(
         StartJourneyFooter(
             onClick = {
                 val activeRoad = roads.getOrNull(pagerState.currentPage) ?: roads.first()
-                onStartJourney(activeRoad.routeIds)
+                val target = if (activeRoad.corridorKind == "interchange") activeRoad.interchangeStop else null
+                onStartJourney(activeRoad.routeIds, target)
             },
         )
     }
@@ -1727,28 +2050,39 @@ private fun StartJourneyFooter(
                 contentColor = Color.White,
             ),
             shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp),
+                .height(58.dp),
         ) {
-            Icon(
-                imageVector = Icons.Filled.DirectionsBus,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "Start Journey",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.ExtraBold,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DirectionsBus,
+                        contentDescription = null,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Start Journey",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+                Text(
+                    text = "tap after getting on bus",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.88f),
+                )
+            }
         }
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = "tap after getting on bus",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -2251,6 +2585,9 @@ private fun SetupScreenPreview() {
             ),
             onOriginQueryChanged = {},
             onSelectOriginStop = {},
+            onInterchangeQueryChanged = {},
+            onSelectInterchangeStop = {},
+            onClearInterchangeStop = {},
             onSetActiveSetupField = {},
             onSwapOriginAndDestination = {},
             onLaunchTripPair = {},
@@ -2262,7 +2599,6 @@ private fun SetupScreenPreview() {
             onSelectDestStop = {},
             onGoToMainScreen = {},
             onBackToSetup = {},
-            onSwitchRoad = {},
             onRefreshNow = {},
             onOpenSettings = {},
             onCloseSettings = {},
@@ -2275,7 +2611,7 @@ private fun SetupScreenPreview() {
             onDismissBusDetails = {},
             onToggleBusAlarm = {},
             onClearWatchedAlarm = {},
-            onStartJourney = {},
+            onStartJourney = { _, _ -> },
             onSelectJourneyRouteOption = {},
             onEndJourney = {},
             onCloseJourneySummary = {},

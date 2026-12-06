@@ -35,6 +35,7 @@ data class SavedTripPair(
     val count: Int,
     val lastUsedMs: Long,
     val pinned: Boolean = false,
+    val viaStop: StopDto? = null,
 )
 
 @Immutable
@@ -107,6 +108,29 @@ data class BusClusterDto(
 
 @Immutable
 @Serializable
+data class InterchangeSuggestionDto(
+    val stop: StopDto,
+    @SerialName("leg1_route_count") val leg1RouteCount: Int = 0,
+    @SerialName("leg2_route_count") val leg2RouteCount: Int = 0,
+    @SerialName("extra_leg1_count") val extraLeg1Count: Int = 0,
+    @SerialName("leg1_live_buses") val leg1LiveBuses: Int = 0,
+    @SerialName("leg2_live_buses") val leg2LiveBuses: Int = 0,
+    @SerialName("leg1_route_numbers") val leg1RouteNumbers: List<String> = emptyList(),
+    @SerialName("leg2_route_numbers") val leg2RouteNumbers: List<String> = emptyList(),
+    @SerialName("leg1_distance_km") val leg1DistanceKm: Double = 0.0,
+    @SerialName("leg2_distance_km") val leg2DistanceKm: Double = 0.0,
+)
+
+@Serializable
+data class InterchangeSuggestResponse(
+    val error: String? = null,
+    @SerialName("origin_stop_id") val originStopId: String = "",
+    @SerialName("destination_query") val destinationQuery: String = "",
+    val suggestions: List<InterchangeSuggestionDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
 data class RoadCorridorDto(
     @SerialName("corridor_id") val corridorId: String,
     @SerialName("road_label") val roadLabel: String,
@@ -116,6 +140,10 @@ data class RoadCorridorDto(
     @SerialName("corridor_stops") val corridorStops: List<CorridorStopDto> = emptyList(),
     @SerialName("approaching_buses") val approachingBuses: List<ApproachingBusDto> = emptyList(),
     @SerialName("bus_clusters") val busClusters: List<BusClusterDto> = emptyList(),
+    @SerialName("corridor_kind") val corridorKind: String = "direct",
+    @SerialName("interchange_stop") val interchangeStop: StopDto? = null,
+    @SerialName("onward_route_numbers") val onwardRouteNumbers: List<String> = emptyList(),
+    @SerialName("onward_live_buses_count") val onwardLiveBusesCount: Int = 0,
 )
 
 @Immutable
@@ -124,6 +152,8 @@ data class CorridorsResponse(
     val error: String? = null,
     val origin: StopDto? = null,
     @SerialName("alternate_origins") val alternateOrigins: List<StopDto> = emptyList(),
+    val interchange: StopDto? = null,
+    @SerialName("suggested_interchanges") val suggestedInterchanges: List<InterchangeSuggestionDto> = emptyList(),
     @SerialName("destination_query") val destinationQuery: String = "",
     @SerialName("max_km") val maxKm: Double = 5.0,
     @SerialName("total_matching_routes") val totalMatchingRoutes: Int = 0,

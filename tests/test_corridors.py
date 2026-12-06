@@ -639,3 +639,51 @@ def test_realtime_poller_uses_x_api_key_for_transport_stack(gtfs_index: GtfsInde
     asyncio.run(legacy_tracker.poll_once())
     assert captured_calls[1]["params"] == {"key": "test_secret_key"}
     assert "headers" not in captured_calls[1]
+
+
+def test_interchange_suggestions_and_via_corridors(gtfs_index: GtfsIndex) -> None:
+    from backend.corridors import build_interchange_suggestions_response
+
+    # Pick an origin and destination (e.g. AIIMS 2994 -> Kashmere Gate)
+    sugg_res = build_interchange_suggestions_response(
+        index=gtfs_index,
+        vehicles_by_route={},
+        origin_stop_id="2994",
+        dest_query="Kashmere Gate",
+        limit=4,
+    )
+    assert sugg_res["error"] is None
+    suggestions = sugg_res["suggestions"]
+    assert len(suggestions) >= 1
+    first_via = suggestions[0]
+    assert first_via["leg1_route_count"] >= 1
+    assert first_via["leg2_route_count"] >= 1
+    via_stop_id = first_via["stop"]["stop_id"]
+
+    # Passing via_stop_id to build_corridors_response includes interchange metadata and Leg-1 corridors
+    corr_res = build_corridors_response(
+        index=gtfs_index,
+        vehicles_by_route={},
+        dest_query="Kashmere Gate",
+        origin_stop_id="2994",
+        via_stop_id=via_stop_id,
+    )
+    assert corr_res["error"] is None
+    assert corr_res["interchange"] is not None
+    assert corr_res["interchange"]["stop_id"] == via_stop_id
+    assert any(c["corridor_kind"] == "interchange" for c in corr_res["corridors"])
+
+    with TestClient(app) as client:
+        r_sugg = client.get(
+            "/api/interchanges/suggest",
+            params={"origin_stop_id": "2994", "dest_q": "Kashmere Gate", "limit": 3},
+        )
+        assert r_sugg.status_code == 200
+        assert len(r_sugg.json()["suggestions"]) >= 1
+
+        r_corr = client.get(
+            "/api/corridors",
+            params={"origin_stop_id": "2994", "dest_q": "Kashmere Gate", "via_stop_id": via_stop_id},
+        )
+        assert r_corr.status_code == 200
+        assert r_corr.json()["interchange"]["stop_id"] == via_stop_id

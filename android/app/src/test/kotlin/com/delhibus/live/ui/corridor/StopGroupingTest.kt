@@ -86,4 +86,13 @@ class StopGroupingTest {
         assertFalse(areSimilarStopNames("Rohini Sec 7", "Rohini Sec 8"))
         assertTrue(areSimilarStopNames("Rohini Sec 16/17 Xing", "Rohini Sec16 /17 Xing"))
     }
+
+    @Test
+    fun formatStopNameTwoLines_splitsMoreThanTwoWords() {
+        assertEquals("IIT Gate", formatStopNameTwoLines("IIT Gate"))
+        assertEquals("AIIMS", formatStopNameTwoLines("AIIMS"))
+        assertEquals("Mothers\nIntl School", formatStopNameTwoLines("Mothers Intl School"))
+        val multi = formatStopNameTwoLines("ISBT Kashmere Gate City Bus Terminal")
+        assertEquals(2, multi.lines().size)
+    }
 }

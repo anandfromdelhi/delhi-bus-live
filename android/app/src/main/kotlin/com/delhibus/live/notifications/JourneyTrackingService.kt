@@ -46,6 +46,8 @@ data class ActiveJourneySession(
     val isOneStopDestinationBannerActive: Boolean = false,
     val towersMappedThisTrip: Int = 0,
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
+    val cellFetchCompleted: Boolean = false,
+    val routeServerTowerCount: Int = 0,
 )
 
 /**
@@ -171,9 +173,11 @@ class JourneyTrackingService : Service() {
 
         val serverUrl = JourneySessionBridge.activeSession.value?.serverUrl ?: DEFAULT_SERVER_URL
         routeCellDownloadJob = serviceScope.launch(Dispatchers.IO) {
+            var fetchedCount = 0
             runCatching {
                 val stopIds = route.stops.map { it.stopId }
                 val resp = DelhiBusApiClient().fetchCellTowersByStops(serverUrl, stopIds)
+                fetchedCount = resp.records.size
                 if (resp.records.isNotEmpty()) {
                     val records = resp.records.map {
                         CellTowerRecord(
@@ -190,9 +194,28 @@ class JourneyTrackingService : Service() {
                     val merged = cellStore.mergeDownloadedRecords(records)
                     if (merged > 0) {
                         cellStore.flushIfDirty()
-                        JourneySessionBridge.updateSession {
-                            it.copy(cellStoreStats = cellStore.stats())
-                        }
+                    }
+                }
+            }
+            JourneySessionBridge.updateSession {
+                it.copy(
+                    cellStoreStats = cellStore.stats(),
+                    cellFetchCompleted = true,
+                    routeServerTowerCount = fetchedCount,
+                )
+            }
+            // Immediately attempt cell-tower localization with freshly downloaded route towers
+            val cells = CellTowerScanner.scanCells(applicationContext)
+            if (cells.isNotEmpty()) {
+                val currentSess = JourneySessionBridge.activeSession.value
+                if (currentSess != null) {
+                    val match = cellStore.estimateRoutePosition(
+                        cells,
+                        currentSess.route.stops,
+                        currentSess.estimate.estimatedDistM,
+                    )
+                    if (match != null) {
+                        estimator.onCellTowerEstimate(match.estimatedDistM, match.spreadM, System.currentTimeMillis())
                     }
                 }
             }
@@ -255,7 +278,12 @@ class JourneyTrackingService : Service() {
                 }
 
                 val locEnabled = LocationHelper.isSystemLocationEnabled(applicationContext)
-                val snapshot = estimator.tick(nowMs = now, isSystemLocationEnabled = locEnabled)
+                val snapshot = estimator.tick(
+                    nowMs = now,
+                    isSystemLocationEnabled = locEnabled,
+                    cellFetchCompleted = session.cellFetchCompleted,
+                    hasRouteCellCoverage = session.routeServerTowerCount > 0,
+                )
 
                 val alerts = alertEvaluator.evaluate(snapshot, currentStops)
                 val alertMode = currentAlertMode()

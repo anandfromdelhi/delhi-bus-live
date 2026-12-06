@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.delhibus.live.location.LocationHelper
 import com.delhibus.live.model.JourneyPositionSource
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneyStopDto
@@ -332,10 +333,17 @@ fun JourneyTrackScreen(
                     }
 
                     if (isLost) {
+                        val isBatterySaverOn = LocationHelper.isBatterySaverEnabled(context)
                         GpsUnavailableOverlay(
+                            isBatterySaverOn = isBatterySaverOn,
                             onEnableGpsClick = {
                                 runCatching {
                                     context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                }
+                            },
+                            onBatterySaverSettingsClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
                                 }
                             },
                             modifier = Modifier
@@ -358,9 +366,9 @@ private fun JourneyLiveStatusStrip(
 ) {
     val (sourceIcon, sourceLabel, sourceBg) = when (estimateSource) {
         JourneyPositionSource.GPS -> Triple(Icons.Filled.GpsFixed, "Live GPS", Celadon)
-        JourneyPositionSource.CELL_TOWER,
+        JourneyPositionSource.CELL_TOWER -> Triple(Icons.Filled.LocationSearching, "Cell Tower", SkyBlueLight)
         JourneyPositionSource.DEAD_RECKONING -> Triple(Icons.Filled.LocationSearching, "Estimating", SkyBlueLight)
-        JourneyPositionSource.UNAVAILABLE -> Triple(Icons.Filled.GpsOff, "GPS Unavailable", PinkOrchid)
+        JourneyPositionSource.UNAVAILABLE -> Triple(Icons.Filled.GpsOff, "Signal Needed", PinkOrchid)
     }
     val minsLeft = ceil(etaDestSec / 60.0).toInt().coerceAtLeast(if (stopsLeft == 0) 0 else 1)
 
@@ -641,7 +649,9 @@ private fun JourneyStopTrackRow(
 
 @Composable
 private fun GpsUnavailableOverlay(
+    isBatterySaverOn: Boolean,
     onEnableGpsClick: () -> Unit,
+    onBatterySaverSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -665,19 +675,30 @@ private fun GpsUnavailableOverlay(
                 modifier = Modifier.size(36.dp),
             )
             Text(
-                text = "GPS Signal Unavailable",
+                text = "Turn On GPS & Turn Off Battery Saver",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
             )
             Text(
-                text = "Waiting for GPS signal along this route. " +
-                    "Ensure Location is turned ON and Battery Saver is OFF.",
+                text = "GPS is unavailable and no cell-tower data is available on the server for this route. " +
+                    "Please turn ON GPS/Location and turn OFF Battery Saver for live stop tracking.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            Button(onClick = onEnableGpsClick) {
-                Text("Check Location Settings")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(onClick = onEnableGpsClick) {
+                    Text("Turn On GPS")
+                }
+                if (isBatterySaverOn) {
+                    OutlinedButton(onClick = onBatterySaverSettingsClick) {
+                        Text("Battery Saver Off")
+                    }
+                }
             }
         }
     }

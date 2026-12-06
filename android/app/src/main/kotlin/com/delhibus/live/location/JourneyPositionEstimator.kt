@@ -217,6 +217,8 @@ class JourneyPositionEstimator(
     fun tick(
         nowMs: Long = System.currentTimeMillis(),
         isSystemLocationEnabled: Boolean = true,
+        cellFetchCompleted: Boolean = true,
+        hasRouteCellCoverage: Boolean = false,
     ): JourneyEstimateSnapshot {
         if (stops.isEmpty()) return JourneyEstimateSnapshot()
 
@@ -235,7 +237,11 @@ class JourneyPositionEstimator(
 
         val isLost = when {
             !isSystemLocationEnabled && !cellFresh -> {
-                !hasAnyFix || timeSinceAnyFixMs >= graceLossTimeoutMs
+                if (!hasAnyFix) {
+                    (cellFetchCompleted && !hasRouteCellCoverage) || timeSinceStartMs >= graceLossTimeoutMs
+                } else {
+                    timeSinceAnyFixMs >= graceLossTimeoutMs
+                }
             }
             !hasAnyFix -> timeSinceStartMs >= graceLossTimeoutMs
             else -> timeSinceAnyFixMs >= graceLossTimeoutMs

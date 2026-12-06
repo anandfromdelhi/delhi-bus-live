@@ -1,9 +1,9 @@
 """Corridor matching, physical approach-road grouping, and full bus route details."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import re
 
-from backend.geo import interpolate_shape_point
+from backend.geo import approx_dist_m, interpolate_shape_point
 from backend.gtfs_index import GtfsIndex, RoutePattern, StopInfo, _meaningful_stop_tokens
 from backend.realtime import LiveVehicle
 
@@ -113,6 +113,10 @@ class RoadCorridorView:
     corridor_stops: list[CorridorStopView]
     approaching_buses: list[ApproachingBusView]
     bus_clusters: list[BusClusterView]
+    corridor_kind: str = "direct"
+    interchange_stop: StopView | None = None
+    onward_route_numbers: list[str] = field(default_factory=list)
+    onward_live_buses_count: int = 0
 
 
 def _classify_bus_type(
@@ -227,7 +231,13 @@ def _build_road_label(stops: list[CorridorStopView], route_numbers: list[str]) -
     return f"Originates here ({', '.join(route_numbers[:3])})"
 
 
-def _group_routes_by_physical_road(matches: list[_RouteMatchData]) -> list[RoadCorridorView]:
+def _group_routes_by_physical_road(
+    matches: list[_RouteMatchData],
+    corridor_kind: str = "direct",
+    interchange_stop: StopView | None = None,
+    onward_route_numbers: list[str] | None = None,
+    onward_live_buses_count: int = 0,
+) -> list[RoadCorridorView]:
     """Merge routes that approach from the same physical road into one track."""
     if not matches:
         return []
@@ -259,6 +269,7 @@ def _group_routes_by_physical_road(matches: list[_RouteMatchData]) -> list[RoadC
             groups.append([m])
 
     corridors: list[RoadCorridorView] = []
+    prefix = "via" if corridor_kind == "interchange" else "road"
     for idx, grp in enumerate(groups):
         merged_stops = _merge_corridor_stops(grp)
         all_buses: list[ApproachingBusView] = []
@@ -279,7 +290,7 @@ def _group_routes_by_physical_road(matches: list[_RouteMatchData]) -> list[RoadC
 
         corridors.append(
             RoadCorridorView(
-                corridor_id=f"road_{idx}_{'_'.join(route_ids[:3])}",
+                corridor_id=f"{prefix}_{idx}_{'_'.join(route_ids[:3])}",
                 road_label=_build_road_label(merged_stops, route_numbers),
                 route_numbers=route_numbers,
                 route_ids=route_ids,
@@ -287,6 +298,10 @@ def _group_routes_by_physical_road(matches: list[_RouteMatchData]) -> list[RoadC
                 corridor_stops=merged_stops,
                 approaching_buses=all_buses,
                 bus_clusters=_cluster_buses(all_buses),
+                corridor_kind=corridor_kind,
+                interchange_stop=interchange_stop,
+                onward_route_numbers=list(onward_route_numbers or []),
+                onward_live_buses_count=onward_live_buses_count,
             )
         )
 
@@ -415,48 +430,16 @@ def _resolve_origin_and_routes(
     return None, None, [], [], "Provide either origin_stop_id or (lat, lon)."
 
 
-def build_corridors_response(
+def _collect_route_matches(
     index: GtfsIndex,
     vehicles_by_route: dict[str, list[LiveVehicle]],
-    dest_query: str,
-    origin_stop_id: str | None = None,
-    user_lat: float | None = None,
-    user_lon: float | None = None,
-    max_km: float = 5.0,
-    nearby_radius_m: float = 500.0,
-) -> dict:
-    """Compute physical road corridors (each merging shared-road routes) for origin -> dest."""
-    dest_stop_ids = index.resolve_destination_stop_ids(dest_query)
-    if not dest_stop_ids:
-        return {
-            "error": f"No destination stops found matching '{dest_query}'.",
-            "origin": None,
-            "alternate_origins": [],
-            "destination_query": dest_query,
-            "max_km": max_km,
-            "total_matching_routes": 0,
-            "corridors": [],
-        }
-
-    selected_origin, selected_dist_m, alternate_origins, matched_routes, err = (
-        _resolve_origin_and_routes(
-            index, dest_stop_ids, origin_stop_id, user_lat, user_lon, nearby_radius_m
-        )
-    )
-    if err or selected_origin is None:
-        return {
-            "error": err,
-            "origin": None,
-            "alternate_origins": [],
-            "destination_query": dest_query,
-            "max_km": max_km,
-            "total_matching_routes": 0,
-            "corridors": [],
-        }
-
-    max_m = max_km * 1000.0
+    selected_origin: StopInfo,
+    matched_routes: list[tuple[RoutePattern, int, int]],
+    fallback_dest_label: str,
+    max_m: float,
+) -> list[_RouteMatchData]:
+    """Build _RouteMatchData entries with upstream stops and approaching live buses."""
     route_matches: list[_RouteMatchData] = []
-
     for pattern, origin_idx, dest_idx in matched_routes:
         route_info = index.routes.get(pattern.route_id)
         if route_info is None:
@@ -492,7 +475,7 @@ def build_corridors_response(
         last_stop = index.stops.get(pattern.stop_ids[-1]) if pattern.stop_ids else None
         last_stop_name = last_stop.name if last_stop else (route_info.headsign or route_info.desc)
         dest_stop = index.stops.get(pattern.stop_ids[dest_idx])
-        dest_stop_name = dest_stop.name if dest_stop else dest_query
+        dest_stop_name = dest_stop.name if dest_stop else fallback_dest_label
 
         matched_origin_sid = pattern.stop_ids[origin_idx]
         route_vehicles = vehicles_by_route.get(pattern.route_id, [])
@@ -505,7 +488,7 @@ def build_corridors_response(
                 alt_pat = index.pattern_by_route_shape.get((pattern.route_id, lv.shape_id))
                 if alt_pat is not None:
                     alt_oidx = alt_pat.stop_index.get(matched_origin_sid)
-                    if alt_oidx is None and selected_origin is not None:
+                    if alt_oidx is None:
                         alt_oidx = alt_pat.stop_index.get(selected_origin.stop_id)
                     if alt_oidx is None:
                         continue
@@ -573,8 +556,214 @@ def build_corridors_response(
                 approaching=approaching,
             )
         )
+    return route_matches
 
-    corridors = _group_routes_by_physical_road(route_matches)
+
+def _summarize_onward_leg(
+    index: GtfsIndex,
+    vehicles_by_route: dict[str, list[LiveVehicle]],
+    via_stop: StopInfo,
+    dest_stop_ids: set[str],
+) -> tuple[list[str], int]:
+    """Return (route_numbers, live_buses_count) for routes going from via_stop cluster to dest_stop_ids."""
+    via_ids = {via_stop.stop_id}
+    for cand, d_m in index.nearby_stops(via_stop.lat, via_stop.lon, radius_m=160.0, limit=10):
+        if d_m <= 160.0:
+            via_ids.add(cand.stop_id)
+
+    seen_rids: set[str] = set()
+    route_nums: list[str] = []
+    seen_nums: set[str] = set()
+    live_count = 0
+    for vid in via_ids:
+        for pat, o_idx, _ in index.find_matching_routes(vid, dest_stop_ids):
+            if pat.route_id in seen_rids:
+                continue
+            seen_rids.add(pat.route_id)
+            r_info = index.routes.get(pat.route_id)
+            if r_info and r_info.display_number not in seen_nums:
+                seen_nums.add(r_info.display_number)
+                route_nums.append(r_info.display_number)
+            o_dist = pat.stop_dists_m[o_idx]
+            for lv in vehicles_by_route.get(pat.route_id, []):
+                if lv.dist_along_m <= o_dist + PASSED_TOLERANCE_M:
+                    live_count += 1
+    return route_nums[:8], live_count
+
+
+def build_interchange_suggestions_response(
+    index: GtfsIndex,
+    vehicles_by_route: dict[str, list[LiveVehicle]],
+    origin_stop_id: str,
+    dest_query: str = "",
+    dest_stop_id: str | None = None,
+    limit: int = 5,
+) -> dict:
+    """Suggest major intermediate transfer stops between origin_stop_id and destination."""
+    if origin_stop_id not in index.stops:
+        return {"error": f"Unknown origin_stop_id '{origin_stop_id}'.", "suggestions": []}
+
+    dest_stop_ids: set[str] = set()
+    if dest_stop_id and dest_stop_id in index.stops:
+        dest_stop_ids.add(dest_stop_id)
+    if dest_query.strip():
+        dest_stop_ids |= index.resolve_destination_stop_ids(dest_query)
+    if not dest_stop_ids:
+        return {"error": None, "origin_stop_id": origin_stop_id, "suggestions": []}
+
+    raw_cands = index.find_interchange_candidates(origin_stop_id, dest_stop_ids, limit=max(limit * 2, 8))
+    suggestions: list[dict] = []
+    for cand in raw_cands:
+        stop: StopInfo = cand["stop"]
+        l1_rids: list[str] = cand["leg1_route_ids"]
+        l2_rids: list[str] = cand["leg2_route_ids"]
+
+        l1_nums = list(dict.fromkeys(
+            index.routes[rid].display_number for rid in l1_rids if rid in index.routes
+        ))
+        l2_nums = list(dict.fromkeys(
+            index.routes[rid].display_number for rid in l2_rids if rid in index.routes
+        ))
+        l1_live = sum(len(vehicles_by_route.get(rid, ())) for rid in l1_rids)
+        l2_live = sum(len(vehicles_by_route.get(rid, ())) for rid in l2_rids)
+
+        suggestions.append(
+            {
+                "stop": asdict(_stop_to_view(stop)),
+                "leg1_route_count": len(l1_rids),
+                "leg2_route_count": len(l2_rids),
+                "extra_leg1_count": cand["extra_leg1_count"],
+                "leg1_live_buses": l1_live,
+                "leg2_live_buses": l2_live,
+                "leg1_route_numbers": l1_nums[:5],
+                "leg2_route_numbers": l2_nums[:5],
+                "leg1_distance_km": round(cand["leg1_dist_m"] / 1000.0, 1),
+                "leg2_distance_km": round(cand["leg2_dist_m"] / 1000.0, 1),
+                "_sort_score": cand["score"] + min(l1_live, 4) * 1.5 + min(l2_live, 4) * 1.5,
+            }
+        )
+
+    suggestions.sort(key=lambda s: -s["_sort_score"])
+    for item in suggestions:
+        item.pop("_sort_score", None)
+
+    return {
+        "error": None,
+        "origin_stop_id": origin_stop_id,
+        "destination_query": dest_query,
+        "suggestions": suggestions[:limit],
+    }
+
+
+def build_corridors_response(
+    index: GtfsIndex,
+    vehicles_by_route: dict[str, list[LiveVehicle]],
+    dest_query: str,
+    origin_stop_id: str | None = None,
+    user_lat: float | None = None,
+    user_lon: float | None = None,
+    max_km: float = 5.0,
+    nearby_radius_m: float = 500.0,
+    via_stop_id: str | None = None,
+) -> dict:
+    """Compute physical road corridors (each merging shared-road routes) for origin -> dest (and optional interchange)."""
+    dest_stop_ids = index.resolve_destination_stop_ids(dest_query)
+    if not dest_stop_ids:
+        return {
+            "error": f"No destination stops found matching '{dest_query}'.",
+            "origin": None,
+            "alternate_origins": [],
+            "interchange": None,
+            "suggested_interchanges": [],
+            "destination_query": dest_query,
+            "max_km": max_km,
+            "total_matching_routes": 0,
+            "corridors": [],
+        }
+
+    selected_origin, selected_dist_m, alternate_origins, matched_routes, err = (
+        _resolve_origin_and_routes(
+            index, dest_stop_ids, origin_stop_id, user_lat, user_lon, nearby_radius_m
+        )
+    )
+    if err or selected_origin is None:
+        return {
+            "error": err,
+            "origin": None,
+            "alternate_origins": [],
+            "interchange": None,
+            "suggested_interchanges": [],
+            "destination_query": dest_query,
+            "max_km": max_km,
+            "total_matching_routes": 0,
+            "corridors": [],
+        }
+
+    max_m = max_km * 1000.0
+    direct_matches = _collect_route_matches(
+        index=index,
+        vehicles_by_route=vehicles_by_route,
+        selected_origin=selected_origin,
+        matched_routes=matched_routes,
+        fallback_dest_label=dest_query,
+        max_m=max_m,
+    )
+    corridors = _group_routes_by_physical_road(direct_matches, corridor_kind="direct")
+    total_routes = len(direct_matches)
+
+    interchange_view: StopView | None = None
+    via_stop = index.stops.get(via_stop_id) if via_stop_id else None
+    if via_stop is not None and via_stop.stop_id != selected_origin.stop_id:
+        interchange_view = _stop_to_view(via_stop)
+        via_target_ids = {via_stop.stop_id}
+        for cand, d_m in index.nearby_stops(via_stop.lat, via_stop.lon, radius_m=160.0, limit=8):
+            if d_m <= 160.0:
+                via_target_ids.add(cand.stop_id)
+
+        direct_route_ids = {m.pattern.route_id for m in direct_matches}
+        _, _, _, raw_via_matches, _ = _resolve_origin_and_routes(
+            index, via_target_ids, selected_origin.stop_id, None, None, nearby_radius_m
+        )
+        # Keep interchange leg routes that aren't already direct to final destination
+        extra_via_matches = [m for m in raw_via_matches if m[0].route_id not in direct_route_ids]
+        via_route_matches = _collect_route_matches(
+            index=index,
+            vehicles_by_route=vehicles_by_route,
+            selected_origin=selected_origin,
+            matched_routes=extra_via_matches,
+            fallback_dest_label=via_stop.name,
+            max_m=max_m,
+        )
+        onward_nums, onward_live = _summarize_onward_leg(
+            index, vehicles_by_route, via_stop, dest_stop_ids
+        )
+        via_corridors = _group_routes_by_physical_road(
+            via_route_matches,
+            corridor_kind="interchange",
+            interchange_stop=interchange_view,
+            onward_route_numbers=onward_nums,
+            onward_live_buses_count=onward_live,
+        )
+        total_routes += len(via_route_matches)
+        corridors.extend(via_corridors)
+        corridors.sort(
+            key=lambda c: (
+                0 if c.soonest_eta_min is not None else 1,
+                c.soonest_eta_min if c.soonest_eta_min is not None else 9999,
+                0 if c.corridor_kind == "direct" else 1,
+                -len(c.route_numbers),
+            )
+        )
+
+    suggested_interchanges: list[dict] = []
+    if via_stop is None:
+        suggested_interchanges = build_interchange_suggestions_response(
+            index=index,
+            vehicles_by_route=vehicles_by_route,
+            origin_stop_id=selected_origin.stop_id,
+            dest_query=dest_query,
+            limit=4,
+        ).get("suggestions", [])
 
     origin_view = _stop_to_view(selected_origin, selected_dist_m)
 
@@ -582,9 +771,11 @@ def build_corridors_response(
         "error": None,
         "origin": asdict(origin_view),
         "alternate_origins": [asdict(a) for a in alternate_origins],
+        "interchange": asdict(interchange_view) if interchange_view else None,
+        "suggested_interchanges": suggested_interchanges,
         "destination_query": dest_query,
         "max_km": max_km,
-        "total_matching_routes": len(route_matches),
+        "total_matching_routes": total_routes,
         "corridors": [asdict(c) for c in corridors],
     }
 

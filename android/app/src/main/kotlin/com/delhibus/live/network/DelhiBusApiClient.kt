@@ -6,6 +6,7 @@ import com.delhibus.live.model.CellTowerSyncDto
 import com.delhibus.live.model.CellTowerUploadRequest
 import com.delhibus.live.model.CellTowerUploadResponse
 import com.delhibus.live.model.CorridorsResponse
+import com.delhibus.live.model.InterchangeSuggestResponse
 import com.delhibus.live.model.JourneyPolylinePointDto
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneyRouteResponse
@@ -87,6 +88,24 @@ class DelhiBusApiClient {
         return executeGet(url)
     }
 
+    suspend fun suggestInterchanges(
+        baseUrl: String,
+        originStopId: String,
+        destQuery: String,
+        destStopId: String? = null,
+        limit: Int = 4,
+    ): InterchangeSuggestResponse {
+        val url = buildUrl(baseUrl, "api/interchanges/suggest") {
+            addQueryParameter("origin_stop_id", originStopId)
+            addQueryParameter("dest_q", destQuery)
+            if (!destStopId.isNullOrBlank()) {
+                addQueryParameter("dest_stop_id", destStopId)
+            }
+            addQueryParameter("limit", limit.toString())
+        }
+        return executeGet(url)
+    }
+
     suspend fun getCorridors(
         baseUrl: String,
         destQuery: String,
@@ -94,6 +113,7 @@ class DelhiBusApiClient {
         lat: Double?,
         lon: Double?,
         maxKm: Float,
+        viaStopId: String? = null,
     ): CorridorsResponse {
         val url = buildUrl(baseUrl, "api/corridors") {
             addQueryParameter("dest_q", destQuery)
@@ -103,6 +123,9 @@ class DelhiBusApiClient {
             } else if (lat != null && lon != null) {
                 addQueryParameter("lat", lat.toString())
                 addQueryParameter("lon", lon.toString())
+            }
+            if (!viaStopId.isNullOrBlank()) {
+                addQueryParameter("via_stop_id", viaStopId)
             }
         }
         return executeGet(url)
