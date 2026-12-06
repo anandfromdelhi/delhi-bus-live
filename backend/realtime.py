@@ -104,8 +104,15 @@ class RealtimeTracker:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self.last_error = f"OTD poll error: {exc}"
+            self.last_error = self._sanitize_error(f"OTD poll error: {exc}")
             logger.warning(self.last_error)
+
+    def _sanitize_error(self, message: str) -> str:
+        """Redact OTD_API_KEY from error strings before logging or exposing on /health."""
+        key = self.settings.otd_api_key
+        if key and key in message:
+            return message.replace(key, "***")
+        return message
 
     async def _poll_loop(self) -> None:
         await self._safe_poll_once()
@@ -139,7 +146,7 @@ class RealtimeTracker:
                     if attempt == 0:
                         await asyncio.sleep(0.5)
             if last_exc is not None:
-                self.last_error = f"OTD poll failed: {last_exc}"
+                self.last_error = self._sanitize_error(f"OTD poll failed: {last_exc}")
                 logger.warning(self.last_error)
         elif self.settings.local_pb_path and self.settings.local_pb_path.exists():
             raw_bytes = self.settings.local_pb_path.read_bytes()

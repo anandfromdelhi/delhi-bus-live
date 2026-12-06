@@ -1,8 +1,8 @@
-name: Wake Render Backend
+name: Check OCI Backend Health
 
 on:
   schedule:
-    # 23:15 UTC = 04:45 AM IST (gives headroom for GitHub Actions cron jitter before 05:00 AM IST)
+    # 23:15 UTC = 04:45 AM IST daily health check
     - cron: "15 23 * * *"
   workflow_dispatch:
 
@@ -11,19 +11,19 @@ permissions: {}
 jobs:
   wakeup:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Wake Render service and wait for HTTP 200
+      - name: Ping OCI backend and wait for HTTP 200
         run: |
-          echo "Pinging https://delhi-bus-live-api.onrender.com/ping ..."
+          echo "Pinging https://130-210-17-147.sslip.io/ping ..."
           curl -fsS -w "\n/ping HTTP %{http_code} in %{time_total}s\n" \
-            --max-time 240 \
+            --max-time 30 \
             --retry 3 \
-            --retry-delay 10 \
+            --retry-delay 5 \
             --retry-all-errors \
-            https://delhi-bus-live-api.onrender.com/ping
+            https://130-210-17-147.sslip.io/ping
 
       - name: Check /health status
         run: |
-          curl -fsS --max-time 30 https://delhi-bus-live-api.onrender.com/health
+          curl -fsS --max-time 30 https://130-210-17-147.sslip.io/health
           echo ""

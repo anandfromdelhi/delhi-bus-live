@@ -276,62 +276,6 @@ async def get_bus_details(
     return res
 
 
-class CellTowerRecordIn(BaseModel):
-    key: str
-    mean_lat: float
-    mean_lon: float
-    spread_radius_m: float = 250.0
-    sample_count: int = 1
-    last_seen_ms: int = 0
-    stop_ids: list[str] = Field(default_factory=list)
-
-
-class CellTowerUploadRequest(BaseModel):
-    records: list[CellTowerRecordIn] = Field(default_factory=list, max_length=250)
-
-
-@app.post("/api/cell-towers/upload")
-async def upload_cell_towers(body: CellTowerUploadRequest) -> dict:
-    index, _ = await _require_ready()
-    if state.cell_repo is None:
-        raise HTTPException(status_code=503, detail="Cell tower store unavailable.")
-    payloads = [
-        CellTowerPayload(
-            key=r.key,
-            mean_lat=r.mean_lat,
-            mean_lon=r.mean_lon,
-            spread_radius_m=r.spread_radius_m,
-            sample_count=r.sample_count,
-            last_seen_ms=r.last_seen_ms,
-            stop_ids=r.stop_ids,
-        )
-        for r in body.records
-    ]
-    accepted, rejected = await asyncio.to_thread(
-        state.cell_repo.merge_observations,
-        payloads,
-        set(index.stops.keys()),
-    )
-    return {
-        "accepted": accepted,
-        "rejected": rejected,
-        "backend": state.cell_repo.backend_name,
-    }
-
-
-@app.get("/api/cell-towers/by-stops")
-async def get_cell_towers_by_stops(
-    stop_ids: str = Query(..., min_length=1, description="Comma-separated stop_ids along the route"),
-    limit: int = Query(250, ge=1, le=500),
-) -> dict:
-    await _require_ready()
-    if state.cell_repo is None:
-        return {"records": []}
-    parsed_ids = [s.strip() for s in stop_ids.split(",") if s.strip()]
-    records = await asyncio.to_thread(state.cell_repo.get_towers_for_stops, parsed_ids, limit)
-    return {"records": records}
-
-
 @app.get("/api/journey-route")
 async def get_journey_route(
     origin_stop_id: str = Query(..., min_length=1),
