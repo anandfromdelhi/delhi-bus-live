@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -40,9 +39,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsOff
-import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -53,16 +50,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,9 +85,7 @@ import com.delhibus.live.model.JourneyStopDto
 import com.delhibus.live.model.JourneySummaryData
 import com.delhibus.live.model.LiveTrackViewMode
 import com.delhibus.live.notifications.ActiveJourneySession
-import com.delhibus.live.notifications.JourneyNotifier
 import com.delhibus.live.ui.corridor.TicketTripInfo
-import com.delhibus.live.ui.corridor.TrackViewModePill
 import com.delhibus.live.ui.corridor.WhatsAppTicketHelperDialog
 import com.delhibus.live.ui.theme.Celadon
 import com.delhibus.live.ui.theme.DeepBlueAccent
@@ -113,7 +105,7 @@ fun JourneyTrackScreen(
     isLoading: Boolean,
     error: String?,
     session: ActiveJourneySession?,
-    destPreAlertEnabled: Boolean = true,
+    destPreAlertEnabled: Boolean = false,
     defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
     onSelectRouteOption: (JourneyRouteOptionDto) -> Unit,
     onToggleDestPreAlert: (Boolean) -> Unit = {},
@@ -130,11 +122,16 @@ fun JourneyTrackScreen(
         onBackToTracker()
     }
 
+    val context = LocalContext.current
     val activeRoute = session?.route ?: routeOptions.firstOrNull { it.routeId == selectedRouteId }
         ?: routeOptions.firstOrNull()
     val estimate = session?.estimate
     val isLost = estimate?.isPositionLost == true
+    val isAlertAdded = session?.destPreAlertEnabled ?: destPreAlertEnabled
     val customAlertIndices = session?.customAlertStopIndices.orEmpty()
+    val destinationLabel = session?.destinationName?.takeIf { it.isNotBlank() }
+        ?: activeRoute?.stops?.lastOrNull()?.name
+        ?: stringResource(R.string.label_destination)
 
     if (showTicketDialog) {
         WhatsAppTicketHelperDialog(
@@ -148,13 +145,12 @@ fun JourneyTrackScreen(
     }
 
     if (showAddAlertDialog && activeRoute != null) {
-        AddJourneyAlertDialog(
-            stops = activeRoute.stops,
-            currentStopIndex = estimate?.currentStopIndex ?: 0,
-            destPreAlertEnabled = destPreAlertEnabled,
-            customAlertIndices = customAlertIndices,
-            onToggleDestPreAlert = onToggleDestPreAlert,
-            onToggleStopAlert = onToggleCustomStopAlert,
+        AddDestinationAlertDialog(
+            destinationName = destinationLabel,
+            onConfirm = {
+                onToggleDestPreAlert(true)
+                showAddAlertDialog = false
+            },
             onDismiss = { showAddAlertDialog = false },
         )
     }
@@ -230,6 +226,28 @@ fun JourneyTrackScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (estimate != null && activeRoute != null) {
+                                val minsLeft = ceil(estimate.etaToDestSec / 60.0)
+                                    .toInt()
+                                    .coerceAtLeast(if (estimate.stopsLeftToDestination == 0) 0 else 1)
+                                Text(
+                                    text = stringResource(
+                                        R.string.journey_status_summary,
+                                        estimate.stopsLeftToDestination,
+                                        minsLeft,
+                                        localizedFormatDistance(context, estimate.distToDestM),
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isLost) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        DeepGreenAccent
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
@@ -272,33 +290,8 @@ fun JourneyTrackScreen(
                     }
                 }
 
-                if (activeRoute != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TrackViewModePill(
-                            label = stringResource(R.string.tab_timeline),
-                            icon = Icons.Filled.Route,
-                            selected = journeyViewMode == LiveTrackViewMode.ROAD,
-                            onClick = { journeyViewMode = LiveTrackViewMode.ROAD },
-                            modifier = Modifier.weight(1f),
-                        )
-                        TrackViewModePill(
-                            label = stringResource(R.string.tab_delhi_map),
-                            icon = Icons.Filled.Map,
-                            selected = journeyViewMode == LiveTrackViewMode.MAP,
-                            onClick = { journeyViewMode = LiveTrackViewMode.MAP },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                if (estimate != null && activeRoute != null) {
-                    JourneyLiveStatusStrip(
-                        estimateSource = estimate.source,
+                if (estimate != null && estimate.isPositionLost && activeRoute != null) {
+                    JourneySignalNeededBar(
                         stopsLeft = estimate.stopsLeftToDestination,
                         etaDestSec = estimate.etaToDestSec,
                         distToDestM = estimate.distToDestM,
@@ -347,16 +340,22 @@ fun JourneyTrackScreen(
                             }
 
                             Surface(
-                                onClick = { showAddAlertDialog = true },
+                                onClick = {
+                                    if (isAlertAdded) {
+                                        onToggleDestPreAlert(false)
+                                    } else {
+                                        showAddAlertDialog = true
+                                    }
+                                },
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (customAlertIndices.isNotEmpty() || destPreAlertEnabled) {
+                                color = if (isAlertAdded) {
                                     SkyBlueLight
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
                                 border = BorderStroke(
                                     1.dp,
-                                    if (customAlertIndices.isNotEmpty() || destPreAlertEnabled) {
+                                    if (isAlertAdded) {
                                         DeepBlueAccent.copy(alpha = 0.45f)
                                     } else {
                                         MaterialTheme.colorScheme.outlineVariant
@@ -370,19 +369,16 @@ fun JourneyTrackScreen(
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.AddAlert,
+                                        imageVector = if (isAlertAdded) Icons.Filled.NotificationsOff else Icons.Filled.AddAlert,
                                         contentDescription = null,
                                         tint = DeepInk,
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Spacer(Modifier.width(5.dp))
-                                    val alertLabel = if (customAlertIndices.isNotEmpty()) {
-                                        stringResource(R.string.btn_add_alert_count, customAlertIndices.size)
-                                    } else {
-                                        stringResource(R.string.btn_add_alert)
-                                    }
                                     Text(
-                                        text = alertLabel,
+                                        text = stringResource(
+                                            if (isAlertAdded) R.string.btn_remove_alert else R.string.btn_add_alert
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = DeepInk,
@@ -392,13 +388,6 @@ fun JourneyTrackScreen(
                             }
                         }
                     }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-
-                    DestinationPreAlertToggleStrip(
-                        enabled = destPreAlertEnabled,
-                        onToggle = onToggleDestPreAlert,
-                    )
                 }
 
                 if (session?.isOneStopDestinationBannerActive == true && estimate != null) {
@@ -461,6 +450,7 @@ fun JourneyTrackScreen(
                             DelhiJourneyMapView(
                                 route = activeRoute,
                                 estimate = estimate,
+                                recenterButtonBottomPadding = 76.dp,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .alpha(if (isLost) 0.32f else 1f),
@@ -500,7 +490,7 @@ fun JourneyTrackScreen(
                                 start = 16.dp,
                                 end = 16.dp,
                                 top = 14.dp,
-                                bottom = if (isLost) 44.dp else 14.dp,
+                                bottom = 84.dp,
                             ),
                         ) {
                             itemsIndexed(stops, key = { idx, stop -> "${idx}_${stop.stopId}" }) { idx, stop ->
@@ -529,21 +519,39 @@ fun JourneyTrackScreen(
                         }
                     }
 
-                    if (isLost) {
-                        Text(
-                            text = stringResource(R.string.label_no_gps),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 10.dp)
-                                .background(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
+                    val showingMap = journeyViewMode == LiveTrackViewMode.MAP
+                    Surface(
+                        onClick = {
+                            journeyViewMode = if (showingMap) LiveTrackViewMode.ROAD else LiveTrackViewMode.MAP
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        color = Celadon,
+                        border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.55f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 16.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showingMap) Icons.Filled.Route else Icons.Filled.Map,
+                                contentDescription = null,
+                                tint = DeepInk,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (showingMap) R.string.btn_track_view else R.string.btn_map_view
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DeepInk,
+                            )
+                        }
                     }
                 }
             }
@@ -552,23 +560,16 @@ fun JourneyTrackScreen(
 }
 
 @Composable
-private fun JourneyLiveStatusStrip(
-    estimateSource: JourneyPositionSource,
+private fun JourneySignalNeededBar(
     stopsLeft: Int,
     etaDestSec: Int,
     distToDestM: Double,
 ) {
     val context = LocalContext.current
-    val (sourceIcon, sourceLabel, sourceBg) = when (estimateSource) {
-        JourneyPositionSource.GPS -> Triple(Icons.Filled.GpsFixed, stringResource(R.string.status_live_gps), Celadon)
-        JourneyPositionSource.CELL_TOWER -> Triple(Icons.Filled.LocationSearching, stringResource(R.string.status_cell_tower), SkyBlueLight)
-        JourneyPositionSource.DEAD_RECKONING -> Triple(Icons.Filled.LocationSearching, stringResource(R.string.status_estimating), SkyBlueLight)
-        JourneyPositionSource.UNAVAILABLE -> Triple(Icons.Filled.GpsOff, stringResource(R.string.status_signal_needed), PinkOrchid)
-    }
     val minsLeft = ceil(etaDestSec / 60.0).toInt().coerceAtLeast(if (stopsLeft == 0) 0 else 1)
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = PinkOrchid.copy(alpha = 0.38f),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -580,7 +581,7 @@ private fun JourneyLiveStatusStrip(
         ) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = sourceBg,
+                color = PinkOrchid,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -588,13 +589,13 @@ private fun JourneyLiveStatusStrip(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = sourceIcon,
+                        imageVector = Icons.Filled.GpsOff,
                         contentDescription = null,
                         tint = DeepInk,
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = sourceLabel,
+                        text = stringResource(R.string.status_signal_needed),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = DeepInk,
@@ -612,59 +613,6 @@ private fun JourneyLiveStatusStrip(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
-}
-
-@Composable
-private fun DestinationPreAlertToggleStrip(
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    Surface(
-        onClick = { onToggle(!enabled) },
-        color = if (enabled) Celadon.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(
-                    imageVector = if (enabled) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
-                    contentDescription = null,
-                    tint = if (enabled) DeepGreenAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Column {
-                    Text(
-                        text = stringResource(R.string.alert_before_dest_title),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(
-                            if (enabled) R.string.alert_before_dest_on else R.string.alert_before_dest_off
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
             )
         }
     }
@@ -947,120 +895,35 @@ private fun JourneyStopTrackRow(
 }
 
 @Composable
-private fun AddJourneyAlertDialog(
-    stops: List<JourneyStopDto>,
-    currentStopIndex: Int,
-    destPreAlertEnabled: Boolean,
-    customAlertIndices: Set<Int>,
-    onToggleDestPreAlert: (Boolean) -> Unit,
-    onToggleStopAlert: (Int) -> Unit,
+private fun AddDestinationAlertDialog(
+    destinationName: String,
+    onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val upcomingStops = remember(stops, currentStopIndex) {
-        stops.mapIndexedNotNull { idx, stop ->
-            if (idx > currentStopIndex) idx to stop else null
-        }
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_journey_alerts_title)) },
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.NotificationsActive,
+                contentDescription = null,
+                tint = DeepGreenAccent,
+            )
+        },
+        title = { Text(stringResource(R.string.dialog_add_alert_title)) },
         text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Surface(
-                    onClick = { onToggleDestPreAlert(!destPreAlertEnabled) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (destPreAlertEnabled) Celadon.copy(alpha = 0.3f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.alert_before_dest_title),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = stringResource(R.string.dialog_journey_alerts_dest_sub),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = destPreAlertEnabled,
-                            onCheckedChange = onToggleDestPreAlert,
-                        )
-                    }
-                }
-
-                Text(
-                    text = stringResource(R.string.dialog_journey_alerts_pick_stops),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                if (upcomingStops.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.dialog_journey_alerts_no_stops),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(upcomingStops, key = { (idx, s) -> "${idx}_${s.stopId}" }) { (idx, stop) ->
-                            val checked = idx in customAlertIndices
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onToggleStopAlert(idx) }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { onToggleStopAlert(idx) },
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stop.name,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = localizedFormatDistance(context, stop.distanceFromOriginM),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Text(
+                text = stringResource(R.string.dialog_add_alert_body, destinationName),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         },
         confirmButton = {
-            Button(onClick = onDismiss) {
-                Text(stringResource(R.string.btn_done))
+            Button(onClick = onConfirm) {
+                Text(stringResource(R.string.btn_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.btn_cancel))
             }
         },
     )

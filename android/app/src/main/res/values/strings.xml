@@ -162,9 +162,15 @@
     <string name="label_start">Start</string>
     <string name="chip_bus_route">Bus %1$s</string>
     <string name="tab_timeline">Timeline</string>
+    <string name="btn_map_view">Map view</string>
+    <string name="btn_track_view">Track view</string>
     <string name="btn_buy_ticket">Buy Ticket</string>
     <string name="btn_add_alert">Add Alert</string>
+    <string name="btn_remove_alert">Remove Alert</string>
     <string name="btn_add_alert_count">Add Alert (%1$d)</string>
+    <string name="btn_ok">OK</string>
+    <string name="dialog_add_alert_title">Add Destination Alert?</string>
+    <string name="dialog_add_alert_body">When enabled, your phone will sound an alarm and vibrate (even when locked) at 3, 2, and 1 stop before %1$s, and show a flashing banner at the last stop.</string>
     <string name="loading_journey_stops">Loading journey route stops…</string>
     <string name="label_no_gps">No GPS</string>
     <string name="status_live_gps">Live GPS</string>

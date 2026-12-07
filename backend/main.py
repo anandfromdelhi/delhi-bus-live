@@ -1,12 +1,15 @@
 """FastAPI server exposing Delhi stop search and swipeable vertical bus corridors."""
 
 import asyncio
+from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime
 import hmac
 import logging
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,7 +27,7 @@ from backend.admin_auth import (
     require_admin_access,
     sign_admin_token,
 )
-from backend.cell_towers import CellTowerPayload, CellTowerRepository
+from backend.cell_towers import CellTowerPayload, CellTowerRepository, parse_cell_key
 from backend.config import load_settings
 from backend.corridors import (
     build_bus_details_response,
@@ -62,6 +65,8 @@ class AppState:
 
 state = AppState()
 _DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
+_CELL_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "cell_towers_dashboard.html"
+_IST = ZoneInfo("Asia/Kolkata")
 
 
 def _ensure_telemetry_ready() -> tuple[TelemetryRepository, str]:
@@ -70,6 +75,13 @@ def _ensure_telemetry_ready() -> tuple[TelemetryRepository, str]:
         state.telemetry_repo = TelemetryRepository(settings.database_url, settings.telemetry_db_path)
     state.admin_dashboard_key = settings.admin_dashboard_key
     return state.telemetry_repo, state.admin_dashboard_key
+
+
+def _ensure_cell_repo_ready() -> CellTowerRepository:
+    if state.cell_repo is None:
+        settings = load_settings()
+        state.cell_repo = CellTowerRepository(settings.database_url, settings.cell_db_path)
+    return state.cell_repo
 
 
 async def _initialize_app() -> None:
@@ -549,6 +561,19 @@ async def telemetry_dashboard(request: Request) -> Response:
     return HTMLResponse(content=html, status_code=200, headers=ADMIN_SECURITY_HEADERS)
 
 
+@app.get("/dashboard/cell-towers", response_class=HTMLResponse)
+async def cell_towers_dashboard(request: Request) -> Response:
+    _, admin_key = _ensure_telemetry_ready()
+    if not admin_key:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not is_admin_authenticated(request, admin_key):
+        return HTMLResponse(content=LOGIN_PAGE_HTML, status_code=200, headers=ADMIN_SECURITY_HEADERS)
+    if not _CELL_DASHBOARD_HTML_PATH.is_file():
+        raise HTTPException(status_code=500, detail="Cell towers dashboard template missing.")
+    html = await asyncio.to_thread(_CELL_DASHBOARD_HTML_PATH.read_text, encoding="utf-8")
+    return HTMLResponse(content=html, status_code=200, headers=ADMIN_SECURITY_HEADERS)
+
+
 @app.post("/admin/telemetry/login")
 async def admin_telemetry_login(request: Request, body: AdminLoginRequest) -> Response:
     _, admin_key = _ensure_telemetry_ready()
@@ -597,7 +622,79 @@ async def admin_telemetry_summary(
     repo, admin_key = _ensure_telemetry_ready()
     require_admin_access(request, admin_key)
     summary = await asyncio.to_thread(repo.get_dashboard_summary, range)
+    try:
+        cell_repo = _ensure_cell_repo_ready()
+        cell_summary = await asyncio.to_thread(cell_repo.get_dashboard_summary, 1)
+        summary.setdefault("overview", {})["cell_towers_total"] = cell_summary["total_towers"]
+        summary["overview"]["cell_stops_covered"] = cell_summary["unique_stops_covered"]
+    except Exception as exc:
+        logger.warning("Failed to fetch cell tower count for telemetry summary: %s", exc)
     return JSONResponse(summary, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.get("/admin/telemetry/cell-towers")
+async def admin_cell_towers(
+    request: Request,
+    limit: int = Query(2000, ge=1, le=5000),
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    cell_repo = _ensure_cell_repo_ready()
+    raw = await asyncio.to_thread(cell_repo.get_dashboard_summary, limit)
+
+    stops_lookup = state.index.stops if state.index is not None else {}
+    rat_counts: Counter[str] = Counter()
+    operator_counts: Counter[str] = Counter()
+    enriched: list[dict[str, Any]] = []
+
+    for tower in raw["towers"]:
+        meta = parse_cell_key(tower["key"])
+        rat_counts[meta["rat"]] += 1
+        operator_counts[meta["operator"]] += 1
+
+        last_ms = int(tower.get("last_seen_ms") or 0)
+        last_ist = (
+            datetime.fromtimestamp(last_ms / 1000.0, tz=_IST).strftime("%d %b %I:%M %p IST")
+            if last_ms > 0
+            else "Unknown"
+        )
+
+        stop_details: list[dict[str, Any]] = []
+        for sid in tower.get("stop_ids", []):
+            stop = stops_lookup.get(sid)
+            if stop is not None:
+                stop_details.append(
+                    {
+                        "stop_id": sid,
+                        "name": stop.name,
+                        "lat": round(float(stop.lat), 6),
+                        "lon": round(float(stop.lon), 6),
+                    }
+                )
+            else:
+                stop_details.append({"stop_id": sid, "name": f"Stop {sid}", "lat": None, "lon": None})
+
+        enriched.append(
+            {
+                **tower,
+                **meta,
+                "last_seen_ist": last_ist,
+                "stops": stop_details,
+            }
+        )
+
+    payload = {
+        "backend": raw["backend"],
+        "generated_at_ist": datetime.now(tz=_IST).strftime("%d %b %Y, %I:%M:%S %p IST"),
+        "total_towers": raw["total_towers"],
+        "total_observations": raw["total_observations"],
+        "total_stop_links": raw["total_stop_links"],
+        "unique_stops_covered": raw["unique_stops_covered"],
+        "by_rat": dict(rat_counts.most_common()),
+        "by_operator": dict(operator_counts.most_common()),
+        "towers": enriched,
+    }
+    return JSONResponse(payload, headers=ADMIN_SECURITY_HEADERS)
 
 
 @app.post("/admin/telemetry/issues/{fingerprint}/resolve")

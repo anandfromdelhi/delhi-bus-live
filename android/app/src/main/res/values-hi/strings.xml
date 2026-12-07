@@ -162,9 +162,15 @@
     <string name="label_start">शुरुआत</string>
     <string name="chip_bus_route">बस %1$s</string>
     <string name="tab_timeline">टाइमलाइन</string>
+    <string name="btn_map_view">मैप व्यू</string>
+    <string name="btn_track_view">ट्रैक व्यू</string>
     <string name="btn_buy_ticket">टिकट खरीदें</string>
     <string name="btn_add_alert">अलर्ट जोड़ें</string>
+    <string name="btn_remove_alert">अलर्ट हटाएँ</string>
     <string name="btn_add_alert_count">अलर्ट जोड़ें (%1$d)</string>
+    <string name="btn_ok">ठीक है</string>
+    <string name="dialog_add_alert_title">गंतव्य अलर्ट जोड़ें?</string>
+    <string name="dialog_add_alert_body">चालू करने पर, %1$s से 3, 2 और 1 स्टॉप पहले आपका फ़ोन (लॉक होने पर भी) आवाज़ और वाइब्रेशन से अलर्ट करेगा, और आखिरी स्टॉप पर चमकता हुआ रिमाइंडर दिखाएगा।</string>
     <string name="loading_journey_stops">यात्रा रूट के स्टॉप लोड हो रहे हैं…</string>
     <string name="label_no_gps">GPS नहीं है</string>
     <string name="status_live_gps">लाइव GPS</string>

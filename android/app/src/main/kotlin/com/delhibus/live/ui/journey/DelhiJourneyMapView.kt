@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.delhibus.live.R
@@ -148,6 +149,7 @@ fun DelhiJourneyMapView(
     route: JourneyRouteOptionDto,
     estimate: JourneyEstimateSnapshot?,
     modifier: Modifier = Modifier,
+    recenterButtonBottomPadding: Dp = 14.dp,
 ) {
     val isDark = LocalIsDarkTheme.current
     val density = LocalDensity.current
@@ -463,7 +465,7 @@ fun DelhiJourneyMapView(
             elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(14.dp)
+                .padding(end = 14.dp, bottom = recenterButtonBottomPadding)
                 .size(46.dp),
         ) {
             Icon(

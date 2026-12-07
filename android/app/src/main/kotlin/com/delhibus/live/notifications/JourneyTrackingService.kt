@@ -49,7 +49,7 @@ data class ActiveJourneySession(
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
     val cellFetchCompleted: Boolean = false,
     val routeServerTowerCount: Int = 0,
-    val destPreAlertEnabled: Boolean = true,
+    val destPreAlertEnabled: Boolean = false,
     val customAlertStopIndices: Set<Int> = emptySet(),
 )
 
@@ -68,7 +68,7 @@ object JourneySessionBridge {
         originName: String,
         destinationName: String,
         serverUrl: String = DEFAULT_SERVER_URL,
-        destPreAlertEnabled: Boolean = true,
+        destPreAlertEnabled: Boolean = false,
     ) {
         _completedSummary.value = null
         _activeSession.value = ActiveJourneySession(

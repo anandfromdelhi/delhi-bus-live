@@ -125,8 +125,10 @@ def test_telemetry_repository_ingest_and_summary(tmp_path: Path) -> None:
 def test_dashboard_auth_and_rate_limit(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setenv("TELEMETRY_DB_PATH", str(tmp_path / "api_tel.db"))
+    monkeypatch.setenv("CELL_DB_PATH", str(tmp_path / "api_cells.db"))
     monkeypatch.delenv("ADMIN_DASHBOARD_KEY", raising=False)
     state.telemetry_repo = None
+    state.cell_repo = None
 
     with TestClient(app) as client:
         # Disabled by default when ADMIN_DASHBOARD_KEY is unset
@@ -207,3 +209,80 @@ def test_dashboard_auth_and_rate_limit(monkeypatch, tmp_path: Path) -> None:
         logout_resp = client.post("/admin/telemetry/logout")
         assert logout_resp.status_code == 200
         assert client.get("/admin/telemetry/summary").status_code == 401
+
+
+def test_cell_towers_dashboard_auth_and_payload(monkeypatch, tmp_path: Path) -> None:
+    from backend.cell_towers import CellTowerPayload, CellTowerRepository, parse_cell_key
+
+    assert parse_cell_key("LTE:405-872-14-2848533") == {
+        "rat": "LTE",
+        "mcc": "405",
+        "mnc": "872",
+        "operator": "Jio",
+        "area_code": "14",
+        "cell_id": "2848533",
+    }
+    assert parse_cell_key("NR:404-10-20-999")["operator"] == "Airtel"
+
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("TELEMETRY_DB_PATH", str(tmp_path / "tel.db"))
+    monkeypatch.setenv("CELL_DB_PATH", str(tmp_path / "cells.db"))
+    monkeypatch.setenv("ADMIN_DASHBOARD_KEY", "cell-admin-key")
+    state.telemetry_repo = None
+    state.cell_repo = None
+
+    with TestClient(app) as client:
+        # Unauthenticated requests are blocked / redirected to login gate
+        assert client.get("/admin/telemetry/cell-towers").status_code == 401
+        login_page = client.get("/dashboard/cell-towers")
+        assert login_page.status_code == 200
+        assert "Enter your admin dashboard key" in login_page.text
+
+        # Seed a captured tower via CellTowerRepository
+        from backend.main import _ensure_cell_repo_ready
+
+        repo = _ensure_cell_repo_ready()
+        assert isinstance(repo, CellTowerRepository)
+        repo.merge_observations(
+            [
+                CellTowerPayload(
+                    key="LTE:405-872-14-2848533",
+                    mean_lat=28.6779,
+                    mean_lon=77.1066,
+                    spread_radius_m=145.0,
+                    sample_count=4,
+                    last_seen_ms=1_750_000_000_000,
+                    stop_ids=["1284"],
+                )
+            ]
+        )
+
+        # Authenticated API returns enriched tower + stop details
+        headers = {"Authorization": "Bearer cell-admin-key"}
+        resp = client.get("/admin/telemetry/cell-towers", headers=headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total_towers"] == 1
+        assert data["total_observations"] == 4
+        assert data["unique_stops_covered"] == 1
+        assert data["by_rat"]["LTE"] == 1
+        assert data["by_operator"]["Jio"] == 1
+        tower = data["towers"][0]
+        assert tower["operator"] == "Jio"
+        assert tower["cell_id"] == "2848533"
+        assert tower["area_code"] == "14"
+        assert len(tower["stops"]) == 1
+        assert tower["stops"][0]["stop_id"] == "1284"
+
+        # Telemetry summary also includes total tower count
+        sum_resp = client.get("/admin/telemetry/summary?range=7d", headers=headers)
+        assert sum_resp.status_code == 200
+        assert sum_resp.json()["overview"]["cell_towers_total"] == 1
+
+        # Authenticated HTML page serves the cell towers & map dashboard
+        state.login_limiter.clear("testclient")
+        assert client.post("/admin/telemetry/login", json={"key": "cell-admin-key"}).status_code == 200
+        html_resp = client.get("/dashboard/cell-towers")
+        assert html_resp.status_code == 200
+        assert "Captured Cell Towers" in html_resp.text
+        assert "delhiMap" in html_resp.text

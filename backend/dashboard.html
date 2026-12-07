@@ -308,6 +308,7 @@
         <button class="tab-btn active" data-range="7d">Last 7 Days</button>
         <button class="tab-btn" data-range="30d">Last 30 Days</button>
       </div>
+      <a class="btn" href="/dashboard/cell-towers" style="text-decoration:none;">Cell Towers &amp; Map</a>
       <button class="btn" id="refreshBtn">Refresh</button>
       <button class="btn btn-danger" id="logoutBtn">Logout</button>
     </div>
@@ -363,6 +364,11 @@
       <div class="kpi-val" id="kpiCrashFree">-</div>
       <div class="kpi-sub" id="kpiCrashCounts">-</div>
     </div>
+    <a class="card" href="/dashboard/cell-towers" style="text-decoration:none;color:inherit;">
+      <div class="kpi-label">Cell Towers Captured</div>
+      <div class="kpi-val" id="kpiCellTowers">-</div>
+      <div class="kpi-sub" id="kpiCellStops">View map &rarr;</div>
+    </a>
   </section>
 
   <section class="grid-2">
@@ -577,6 +583,9 @@
     document.getElementById('kpiJourneys').textContent = o.journeys_started;
     document.getElementById('kpiCrashFree').textContent = `${o.crash_free_users_pct}%`;
     document.getElementById('kpiCrashCounts').textContent = `${o.fatal_crashes} fatal · ${o.non_fatal_bugs} bugs`;
+    document.getElementById('kpiCellTowers').textContent = o.cell_towers_total ?? '-';
+    document.getElementById('kpiCellStops').textContent =
+      o.cell_stops_covered != null ? `${o.cell_stops_covered} stops · View map →` : 'View map →';
 
     renderTrend(d.timeseries, d.range);
     renderBars('osList', d.platforms.os_versions, '#38bdf8');

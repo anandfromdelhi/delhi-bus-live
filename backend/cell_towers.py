@@ -21,6 +21,128 @@ _MIN_SPREAD_M = 100.0
 _MAX_OUTLIER_SHIFT_M = 2500.0
 _MAX_STOPS_PER_TOWER = 10
 
+_INDIA_OPERATOR_BY_PLMN: dict[str, str] = {
+    # Reliance Jio
+    "405-840": "Jio",
+    "405-854": "Jio",
+    "405-855": "Jio",
+    "405-856": "Jio",
+    "405-857": "Jio",
+    "405-858": "Jio",
+    "405-859": "Jio",
+    "405-860": "Jio",
+    "405-861": "Jio",
+    "405-862": "Jio",
+    "405-863": "Jio",
+    "405-864": "Jio",
+    "405-865": "Jio",
+    "405-866": "Jio",
+    "405-867": "Jio",
+    "405-868": "Jio",
+    "405-869": "Jio",
+    "405-870": "Jio",
+    "405-871": "Jio",
+    "405-872": "Jio",
+    "405-873": "Jio",
+    "405-874": "Jio",
+    # Bharti Airtel
+    "404-02": "Airtel",
+    "404-03": "Airtel",
+    "404-10": "Airtel",
+    "404-16": "Airtel",
+    "404-31": "Airtel",
+    "404-40": "Airtel",
+    "404-45": "Airtel",
+    "404-49": "Airtel",
+    "404-70": "Airtel",
+    "404-90": "Airtel",
+    "404-92": "Airtel",
+    "404-93": "Airtel",
+    "404-94": "Airtel",
+    "404-95": "Airtel",
+    "404-96": "Airtel",
+    "404-97": "Airtel",
+    "404-98": "Airtel",
+    # Vodafone Idea (Vi)
+    "404-01": "Vi",
+    "404-05": "Vi",
+    "404-11": "Vi",
+    "404-13": "Vi",
+    "404-15": "Vi",
+    "404-20": "Vi",
+    "404-22": "Vi",
+    "404-24": "Vi",
+    "404-27": "Vi",
+    "404-30": "Vi",
+    "404-43": "Vi",
+    "404-46": "Vi",
+    "404-60": "Vi",
+    "404-84": "Vi",
+    "404-86": "Vi",
+    "404-88": "Vi",
+    "405-66": "Vi",
+    "405-67": "Vi",
+    "405-70": "Vi",
+    "405-750": "Vi",
+    "405-751": "Vi",
+    "405-752": "Vi",
+    "405-753": "Vi",
+    "405-754": "Vi",
+    "405-755": "Vi",
+    "405-756": "Vi",
+    "405-799": "Vi",
+    # MTNL Delhi
+    "404-68": "MTNL Delhi",
+    "404-69": "MTNL Delhi",
+    # BSNL
+    "404-34": "BSNL",
+    "404-38": "BSNL",
+    "404-51": "BSNL",
+    "404-53": "BSNL",
+    "404-54": "BSNL",
+    "404-55": "BSNL",
+    "404-57": "BSNL",
+    "404-58": "BSNL",
+    "404-59": "BSNL",
+    "404-62": "BSNL",
+    "404-64": "BSNL",
+    "404-66": "BSNL",
+    "404-71": "BSNL",
+    "404-72": "BSNL",
+    "404-73": "BSNL",
+    "404-74": "BSNL",
+    "404-75": "BSNL",
+    "404-76": "BSNL",
+    "404-77": "BSNL",
+    "404-78": "BSNL",
+    "404-79": "BSNL",
+    "404-80": "BSNL",
+    "404-81": "BSNL",
+}
+
+
+def parse_cell_key(cell_key: str) -> dict[str, str]:
+    """Decode `<RAT>:<MCC>-<MNC>-<TAC/LAC>-<CID>` into structured metadata."""
+    rat, _, rest = cell_key.partition(":")
+    parts = rest.split("-")
+    mcc = parts[0] if len(parts) >= 1 else ""
+    mnc = parts[1] if len(parts) >= 2 else ""
+    area_code = parts[2] if len(parts) >= 3 else ""
+    cell_id = "-".join(parts[3:]) if len(parts) >= 4 else ""
+    plmn = f"{mcc}-{mnc}" if mcc and mnc else ""
+    operator = _INDIA_OPERATOR_BY_PLMN.get(plmn)
+    if not operator and mnc.isdigit():
+        # Try zero-padded / unpadded 2-digit MNC normalization (e.g. 02 vs 2)
+        operator = _INDIA_OPERATOR_BY_PLMN.get(f"{mcc}-{int(mnc):02d}")
+    return {
+        "rat": rat or "UNKNOWN",
+        "mcc": mcc,
+        "mnc": mnc,
+        "operator": operator or (f"PLMN {plmn}" if plmn else "Unknown"),
+        "area_code": area_code,
+        "cell_id": cell_id,
+    }
+
 
 @dataclass(frozen=True)
 class CellTowerPayload:
@@ -402,6 +524,104 @@ class CellTowerRepository:
                 "INSERT OR IGNORE INTO cell_tower_stops (cell_key, stop_id) VALUES (?, ?)",
                 (cell_key, sid),
             )
+
+    def get_dashboard_summary(self, limit: int = 2000) -> dict[str, Any]:
+        """Return aggregate counts and captured cell towers for the admin dashboard."""
+        safe_limit = max(1, min(5000, int(limit)))
+
+        with self._lock:
+            if self._is_postgres:
+                def _query(conn: Any) -> tuple[int, int, int, int, list[Any], dict[str, list[str]]]:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT COUNT(*), COALESCE(SUM(sample_count), 0) FROM cell_towers"
+                        )
+                        tot_row = cur.fetchone()
+                        total_towers = int(tot_row[0] or 0)
+                        total_obs = int(tot_row[1] or 0)
+
+                        cur.execute(
+                            "SELECT COUNT(*), COUNT(DISTINCT stop_id) FROM cell_tower_stops"
+                        )
+                        stop_row = cur.fetchone()
+                        total_links = int(stop_row[0] or 0)
+                        unique_stops = int(stop_row[1] or 0)
+
+                        cur.execute(
+                            """
+                            SELECT cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at
+                            FROM cell_towers
+                            ORDER BY sample_count DESC, updated_at DESC
+                            LIMIT %s
+                            """,
+                            (safe_limit,),
+                        )
+                        rows = cur.fetchall()
+                        stop_map: dict[str, list[str]] = {}
+                        if rows:
+                            keys = [r[0] for r in rows]
+                            cur.execute(
+                                "SELECT cell_key, stop_id FROM cell_tower_stops WHERE cell_key = ANY(%s) ORDER BY stop_id",
+                                (keys,),
+                            )
+                            for ck, sid in cur.fetchall():
+                                stop_map.setdefault(ck, []).append(sid)
+                        return total_towers, total_obs, total_links, unique_stops, rows, stop_map
+
+                total_towers, total_obs, total_links, unique_stops, rows, stop_map = self._run_pg(_query)
+            else:
+                assert self._sqlite_conn is not None
+                tot_row = self._sqlite_conn.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(sample_count), 0) FROM cell_towers"
+                ).fetchone()
+                total_towers = int(tot_row[0] or 0)
+                total_obs = int(tot_row[1] or 0)
+
+                stop_row = self._sqlite_conn.execute(
+                    "SELECT COUNT(*), COUNT(DISTINCT stop_id) FROM cell_tower_stops"
+                ).fetchone()
+                total_links = int(stop_row[0] or 0)
+                unique_stops = int(stop_row[1] or 0)
+
+                rows = self._sqlite_conn.execute(
+                    """
+                    SELECT cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at
+                    FROM cell_towers
+                    ORDER BY sample_count DESC, updated_at DESC
+                    LIMIT ?
+                    """,
+                    (safe_limit,),
+                ).fetchall()
+                stop_map = {}
+                if rows:
+                    keys = [r[0] for r in rows]
+                    ph = ",".join("?" for _ in keys)
+                    for ck, sid in self._sqlite_conn.execute(
+                        f"SELECT cell_key, stop_id FROM cell_tower_stops WHERE cell_key IN ({ph}) ORDER BY stop_id",
+                        tuple(keys),
+                    ).fetchall():
+                        stop_map.setdefault(ck, []).append(sid)
+
+        towers = [
+            {
+                "key": r[0],
+                "mean_lat": round(float(r[1]), 6),
+                "mean_lon": round(float(r[2]), 6),
+                "spread_radius_m": round(float(r[3]), 1),
+                "sample_count": int(r[4]),
+                "last_seen_ms": int(r[5]),
+                "stop_ids": stop_map.get(r[0], []),
+            }
+            for r in rows
+        ]
+        return {
+            "backend": self.backend_name,
+            "total_towers": total_towers,
+            "total_observations": total_obs,
+            "total_stop_links": total_links,
+            "unique_stops_covered": unique_stops,
+            "towers": towers,
+        }
 
     def close(self) -> None:
         with self._lock:

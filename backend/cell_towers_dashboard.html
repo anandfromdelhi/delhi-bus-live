@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Delhi Bus Live — Captured Cell Towers</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121c2f;
+      --card-2: #18253d;
+      --border: #253655;
+      --text: #e6eefc;
+      --muted: #8ea3c7;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 18px 16px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .title-block h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .subtitle {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .tabs {
+      display: inline-flex;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+    }
+    .tab-btn, .btn, a.btn {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      padding: 7px 13px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 0.86rem;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #071324;
+    }
+    .btn, a.btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn:hover, a.btn:hover { background: var(--card-2); }
+    .btn-danger { color: #fca5a5; border-color: #7f1d1d; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px 16px;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.75rem; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .toolbar-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .search-input {
+      background: #080e1a;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.88rem;
+      min-width: 260px;
+    }
+    .search-input::placeholder { color: #64748b; }
+    .chk-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.83rem;
+      color: var(--muted);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .chk-label input { accent-color: var(--accent); }
+
+    #mapCard { margin-bottom: 16px; }
+    .map-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .map-head h2 {
+      margin: 0;
+      font-size: 0.96rem;
+      color: #cfe0ff;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      align-items: center;
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    #delhiMap {
+      width: 100%;
+      height: 480px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #080e1a;
+    }
+    .map-full #delhiMap {
+      height: 680px;
+    }
+    .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+      background: #121c2f;
+      color: #e6eefc;
+      border: 1px solid #253655;
+    }
+    .leaflet-popup-content {
+      margin: 10px 12px;
+      font-size: 0.82rem;
+      line-height: 1.45;
+    }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { padding: 8px 8px; text-align: left; border-bottom: 1px solid #1e2d47; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; white-space: nowrap; }
+    td.num, th.num { text-align: right; }
+    tr:hover td { background: rgba(56, 189, 248, 0.05); }
+
+    .badge {
+      display: inline-block;
+      font-size: 0.71rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+    .badge-lte { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border-color: #0284c7; }
+    .badge-nr { background: rgba(167, 139, 250, 0.2); color: #ddd6fe; border-color: #7c3aed; }
+    .badge-wcdma { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border-color: #d97706; }
+    .badge-gsm { background: rgba(34, 197, 94, 0.18); color: #86efac; border-color: #16a34a; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.79rem; }
+    .stop-chip {
+      display: inline-block;
+      background: #0b1424;
+      border: 1px solid #283a5c;
+      border-radius: 6px;
+      padding: 2px 7px;
+      font-size: 0.74rem;
+      color: #cbd5e1;
+      margin: 2px 4px 2px 0;
+    }
+    .empty { color: var(--muted); font-size: 0.88rem; padding: 14px 0; }
+    .hidden { display: none !important; }
+    @media (max-width: 640px) {
+      .search-input { min-width: 100%; }
+      #delhiMap { height: 360px; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-block">
+      <h1>Delhi Bus Live &middot; Captured Cell Towers</h1>
+      <div class="subtitle" id="metaLine">Loading captured cell towers...</div>
+    </div>
+    <div class="controls">
+      <a class="btn" href="/dashboard">&larr; Telemetry Dashboard</a>
+      <button class="btn" id="refreshBtn">Refresh</button>
+      <button class="btn btn-danger" id="logoutBtn">Logout</button>
+    </div>
+  </header>
+
+  <section class="kpi-grid">
+    <div class="card">
+      <div class="kpi-label">Total Cell Towers Captured</div>
+      <div class="kpi-val" id="kpiTotalTowers">-</div>
+      <div class="kpi-sub" id="kpiRadios">-</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Total Observations</div>
+      <div class="kpi-val" id="kpiTotalObs">-</div>
+      <div class="kpi-sub">Crowdsourced radio sightings</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Bus Stops Covered</div>
+      <div class="kpi-val" id="kpiStopsCovered">-</div>
+      <div class="kpi-sub" id="kpiStopLinks">- tower-stop links</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Operators Detected</div>
+      <div class="kpi-val" id="kpiOperatorCount">-</div>
+      <div class="kpi-sub" id="kpiOperatorNames">-</div>
+    </div>
+  </section>
+
+  <section class="toolbar">
+    <div class="toolbar-group">
+      <input type="text" class="search-input" id="searchInput" placeholder="Filter by tower ID, operator, or bus stop...">
+      <div class="tabs" id="ratTabs">
+        <button class="tab-btn active" data-rat="ALL">All</button>
+        <button class="tab-btn" data-rat="LTE">LTE (4G)</button>
+        <button class="tab-btn" data-rat="NR">NR (5G)</button>
+        <button class="tab-btn" data-rat="WCDMA">WCDMA</button>
+        <button class="tab-btn" data-rat="GSM">GSM</button>
+      </div>
+    </div>
+    <div class="toolbar-group">
+      <label class="chk-label"><input type="checkbox" id="chkRadius" checked> Coverage Radius</label>
+      <label class="chk-label"><input type="checkbox" id="chkStops" checked> Linked Bus Stops</label>
+      <div class="tabs" id="viewTabs">
+        <button class="tab-btn active" data-view="both">Map + Table</button>
+        <button class="tab-btn" data-view="map">Delhi Map</button>
+        <button class="tab-btn" data-view="table">Table</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="mapCard">
+    <div class="map-head">
+      <h2>Delhi Cell Tower Map Overlay (<span id="mapShowingCount">0</span> shown)</h2>
+      <div class="toolbar-group">
+        <div class="legend">
+          <span class="legend-item"><span class="swatch" style="background:#38bdf8"></span>LTE 4G</span>
+          <span class="legend-item"><span class="swatch" style="background:#a78bfa"></span>NR 5G</span>
+          <span class="legend-item"><span class="swatch" style="background:#f59e0b"></span>WCDMA</span>
+          <span class="legend-item"><span class="swatch" style="background:#22c55e"></span>GSM</span>
+          <span class="legend-item"><span class="swatch" style="background:#fb923c"></span>Bus Stop</span>
+        </div>
+        <button class="btn" id="toggleMapThemeBtn" type="button">Street Map</button>
+        <button class="btn" id="fitMapBtn" type="button">Fit Towers</button>
+      </div>
+    </div>
+    <div id="delhiMap"></div>
+  </section>
+
+  <section class="card" id="tableCard">
+    <div class="map-head">
+      <h2>Captured Cell Towers (<span id="tableShowingCount">0</span>)</h2>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Operator &amp; Radio</th>
+            <th>Tower Number / Key</th>
+            <th class="num">Samples</th>
+            <th class="num">Radius</th>
+            <th>Coordinates</th>
+            <th>Linked Bus Stops</th>
+            <th>Last Captured</th>
+            <th>Map</th>
+          </tr>
+        </thead>
+        <tbody id="towersBody"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<script>
+  const RAT_COLORS = {
+    LTE: '#38bdf8',
+    NR: '#a78bfa',
+    WCDMA: '#f59e0b',
+    GSM: '#22c55e'
+  };
+
+  let allTowers = [];
+  let currentRat = 'ALL';
+  let currentView = 'both';
+  let searchQuery = '';
+  let map = null;
+  let tileLayer = null;
+  let isDarkTiles = true;
+  let towerLayerGroup = null;
+  let radiusLayerGroup = null;
+  let stopLayerGroup = null;
+  const markerByKey = new Map();
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function ratBadge(rat) {
+    const cls = {
+      LTE: 'badge-lte',
+      NR: 'badge-nr',
+      WCDMA: 'badge-wcdma',
+      GSM: 'badge-gsm'
+    }[rat] || 'badge-lte';
+    return `<span class="badge ${cls}">${esc(rat)}</span>`;
+  }
+
+  function initMap() {
+    if (map || typeof L === 'undefined') return;
+    map = L.map('delhiMap', { center: [28.6139, 77.2090], zoom: 11 });
+    applyTileLayer();
+    radiusLayerGroup = L.layerGroup().addTo(map);
+    stopLayerGroup = L.layerGroup().addTo(map);
+    towerLayerGroup = L.layerGroup().addTo(map);
+  }
+
+  function applyTileLayer() {
+    if (!map || typeof L === 'undefined') return;
+    if (tileLayer) map.removeLayer(tileLayer);
+    const url = isDarkTiles
+      ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+      : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const attr = isDarkTiles
+      ? '&copy; OpenStreetMap &copy; CARTO'
+      : '&copy; OpenStreetMap contributors';
+    tileLayer = L.tileLayer(url, { attribution: attr, maxZoom: 19 }).addTo(map);
+    document.getElementById('toggleMapThemeBtn').textContent = isDarkTiles ? 'Street Map' : 'Dark Map';
+  }
+
+  function filteredTowers() {
+    const q = searchQuery.trim().toLowerCase();
+    return allTowers.filter(t => {
+      if (currentRat !== 'ALL' && t.rat !== currentRat) return false;
+      if (!q) return true;
+      const hay = [
+        t.key, t.operator, t.rat, t.mcc, t.mnc, t.area_code, t.cell_id,
+        ...(t.stops || []).map(s => `${s.stop_id} ${s.name}`)
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function renderMap(towers, fitBounds) {
+    document.getElementById('mapShowingCount').textContent = towers.length;
+    if (!map || typeof L === 'undefined') return;
+
+    towerLayerGroup.clearLayers();
+    radiusLayerGroup.clearLayers();
+    stopLayerGroup.clearLayers();
+    markerByKey.clear();
+
+    const showRadius = document.getElementById('chkRadius').checked;
+    const showStops = document.getElementById('chkStops').checked;
+    const bounds = [];
+    const drawnStops = new Set();
+
+    towers.forEach(t => {
+      const color = RAT_COLORS[t.rat] || '#38bdf8';
+      const latlng = [t.mean_lat, t.mean_lon];
+      bounds.push(latlng);
+
+      if (showRadius) {
+        L.circle(latlng, {
+          radius: t.spread_radius_m,
+          color: color,
+          weight: 1,
+          opacity: 0.45,
+          fillColor: color,
+          fillOpacity: 0.08
+        }).addTo(radiusLayerGroup);
+      }
+
+      if (showStops && t.stops) {
+        t.stops.forEach(s => {
+          if (s.lat == null || s.lon == null) return;
+          const stopLl = [s.lat, s.lon];
+          L.polyline([latlng, stopLl], {
+            color: '#fb923c',
+            weight: 1.2,
+            opacity: 0.45,
+            dashArray: '4 4'
+          }).addTo(stopLayerGroup);
+
+          if (!drawnStops.has(s.stop_id)) {
+            drawnStops.add(s.stop_id);
+            L.circleMarker(stopLl, {
+              radius: 4,
+              color: '#fff',
+              weight: 1,
+              fillColor: '#fb923c',
+              fillOpacity: 0.95
+            }).bindTooltip(`${esc(s.name)} (#${esc(s.stop_id)})`).addTo(stopLayerGroup);
+          }
+        });
+      }
+
+      const stopsHtml = (t.stops || []).length
+        ? (t.stops || []).map(s => `${esc(s.name)} <span style="color:#8ea3c7">(#${esc(s.stop_id)})</span>`).join('<br>')
+        : '<span style="color:#8ea3c7">None linked</span>';
+
+      const popup = `
+        <div>
+          <div style="font-weight:700;font-size:0.92rem;margin-bottom:4px;">
+            ${esc(t.operator)} &middot; ${esc(t.rat)}
+          </div>
+          <div class="mono" style="color:#7dd3fc;margin-bottom:6px;">${esc(t.key)}</div>
+          <div><strong>Cell ID:</strong> ${esc(t.cell_id || '-')} &middot; <strong>TAC/LAC:</strong> ${esc(t.area_code || '-')}</div>
+          <div><strong>Samples:</strong> ${t.sample_count} &middot; <strong>Radius:</strong> ${Math.round(t.spread_radius_m)} m</div>
+          <div><strong>Coords:</strong> ${t.mean_lat.toFixed(5)}, ${t.mean_lon.toFixed(5)}</div>
+          <div><strong>Last Seen:</strong> ${esc(t.last_seen_ist)}</div>
+          <div style="margin-top:6px;"><strong>Linked Bus Stops:</strong><br>${stopsHtml}</div>
+        </div>
+      `;
+
+      const markerRadius = Math.min(13, 6 + Math.floor(Math.sqrt(t.sample_count)));
+      const marker = L.circleMarker(latlng, {
+        radius: markerRadius,
+        color: '#ffffff',
+        weight: 1.5,
+        fillColor: color,
+        fillOpacity: 0.92
+      }).bindPopup(popup).addTo(towerLayerGroup);
+      markerByKey.set(t.key, marker);
+    });
+
+    if (fitBounds && bounds.length) {
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+    }
+  }
+
+  function focusTower(key) {
+    if (currentView === 'table') {
+      setView('both');
+    }
+    const marker = markerByKey.get(key);
+    if (!marker || !map) return;
+    map.invalidateSize();
+    map.setView(marker.getLatLng(), 15, { animate: true });
+    marker.openPopup();
+    document.getElementById('mapCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function renderTable(towers) {
+    document.getElementById('tableShowingCount').textContent = towers.length;
+    const body = document.getElementById('towersBody');
+    if (!towers.length) {
+      body.innerHTML = '<tr><td colspan="9" class="empty">No matching cell towers captured yet.</td></tr>';
+      return;
+    }
+    body.innerHTML = towers.map((t, idx) => {
+      const stopChips = (t.stops || []).length
+        ? t.stops.map(s => `<span class="stop-chip">${esc(s.name)} (${esc(s.stop_id)})</span>`).join('')
+        : '<span style="color:var(--muted)">—</span>';
+      return `<tr>
+        <td>${idx + 1}</td>
+        <td>
+          <strong>${esc(t.operator)}</strong><br>
+          ${ratBadge(t.rat)} <span class="mono" style="color:var(--muted)">PLMN ${esc(t.mcc)}-${esc(t.mnc)}</span>
+        </td>
+        <td>
+          <div><strong>CID:</strong> <span class="mono">${esc(t.cell_id || '-')}</span> &middot; <strong>TAC/LAC:</strong> <span class="mono">${esc(t.area_code || '-')}</span></div>
+          <div class="mono" style="color:var(--muted)">${esc(t.key)}</div>
+        </td>
+        <td class="num"><strong>${t.sample_count}</strong></td>
+        <td class="num">${Math.round(t.spread_radius_m)} m</td>
+        <td class="mono">${t.mean_lat.toFixed(5)}, ${t.mean_lon.toFixed(5)}</td>
+        <td>${stopChips}</td>
+        <td>${esc(t.last_seen_ist)}</td>
+        <td><button class="btn" type="button" onclick="focusTower('${esc(t.key)}')">Locate</button></td>
+      </tr>`;
+    }).join('');
+  }
+
+  function applyFilters(fitBounds) {
+    const list = filteredTowers();
+    renderMap(list, fitBounds);
+    renderTable(list);
+  }
+
+  function setView(view) {
+    currentView = view;
+    document.querySelectorAll('#viewTabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    const mapCard = document.getElementById('mapCard');
+    const tableCard = document.getElementById('tableCard');
+    mapCard.classList.toggle('hidden', view === 'table');
+    mapCard.classList.toggle('map-full', view === 'map');
+    tableCard.classList.toggle('hidden', view === 'map');
+    if (map && view !== 'table') {
+      setTimeout(() => map.invalidateSize(), 60);
+    }
+  }
+
+  async function loadCellTowers(fitBounds = true) {
+    const res = await fetch('/admin/telemetry/cell-towers');
+    if (res.status === 401) {
+      window.location.reload();
+      return;
+    }
+    const d = await res.json();
+    allTowers = d.towers || [];
+
+    document.getElementById('metaLine').textContent =
+      `DB: ${d.backend} · Updated: ${d.generated_at_ist}`;
+    document.getElementById('kpiTotalTowers').textContent = d.total_towers;
+    document.getElementById('kpiRadios').textContent = Object.entries(d.by_rat || {})
+      .map(([k, v]) => `${k}: ${v}`).join(' · ') || 'No towers yet';
+    document.getElementById('kpiTotalObs').textContent = d.total_observations;
+    document.getElementById('kpiStopsCovered').textContent = d.unique_stops_covered;
+    document.getElementById('kpiStopLinks').textContent = `${d.total_stop_links} tower-stop links`;
+
+    const ops = Object.entries(d.by_operator || {});
+    document.getElementById('kpiOperatorCount').textContent = ops.length;
+    document.getElementById('kpiOperatorNames').textContent = ops
+      .map(([k, v]) => `${k} (${v})`).join(' · ') || 'No operators yet';
+
+    applyFilters(fitBounds);
+  }
+
+  document.getElementById('ratTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-rat]');
+    if (!btn) return;
+    currentRat = btn.dataset.rat;
+    document.querySelectorAll('#ratTabs .tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+    applyFilters(true);
+  });
+
+  document.getElementById('viewTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-view]');
+    if (!btn) return;
+    setView(btn.dataset.view);
+  });
+
+  document.getElementById('searchInput').addEventListener('input', (e) => {
+    searchQuery = e.target.value;
+    applyFilters(false);
+  });
+
+  document.getElementById('chkRadius').addEventListener('change', () => applyFilters(false));
+  document.getElementById('chkStops').addEventListener('change', () => applyFilters(false));
+  document.getElementById('toggleMapThemeBtn').addEventListener('click', () => {
+    isDarkTiles = !isDarkTiles;
+    applyTileLayer();
+  });
+  document.getElementById('fitMapBtn').addEventListener('click', () => applyFilters(true));
+  document.getElementById('refreshBtn').addEventListener('click', () => loadCellTowers(false));
+  document.getElementById('logoutBtn').addEventListener('click', async () => {
+    await fetch('/admin/telemetry/logout', { method: 'POST' });
+    window.location.reload();
+  });
+
+  initMap();
+  loadCellTowers(true);
+</script>
+</body>
+</html>

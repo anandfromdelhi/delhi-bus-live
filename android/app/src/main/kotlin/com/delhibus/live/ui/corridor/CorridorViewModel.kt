@@ -130,7 +130,7 @@ data class CorridorUiState(
     val isLoadingJourneyRoute: Boolean = false,
     val journeyError: String? = null,
     val activeJourneySession: ActiveJourneySession? = null,
-    val destPreAlertEnabled: Boolean = true,
+    val destPreAlertEnabled: Boolean = false,
     val journeySummary: JourneySummaryData? = null,
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
 )
@@ -264,7 +264,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             themeMode = resolveThemeMode(),
             appLanguage = resolveAppLanguage(),
             journeyAlertMode = resolveJourneyAlertMode(),
-            destPreAlertEnabled = prefs.getBoolean(KEY_DEST_PRE_ALERT_ENABLED, true),
+            destPreAlertEnabled = false,
             useExpectedBusLocation = resolveUseExpectedBusLocation(),
             defaultTrackViewMode = defaultViewMode,
             activeTrackViewMode = defaultViewMode,
@@ -1389,12 +1389,13 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         )
         TelemetryManager.flushAsync(_uiState.value.serverUrl)
         val ctx = getApplication<Application>()
+        _uiState.update { it.copy(destPreAlertEnabled = false) }
         JourneySessionBridge.configureSession(
             route = route,
             originName = originName,
             destinationName = destName,
             serverUrl = _uiState.value.serverUrl,
-            destPreAlertEnabled = _uiState.value.destPreAlertEnabled,
+            destPreAlertEnabled = false,
         )
         val intent = Intent(ctx, JourneyTrackingService::class.java)
         ContextCompat.startForegroundService(ctx, intent)
