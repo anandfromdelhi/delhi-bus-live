@@ -182,14 +182,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             JourneySessionBridge.activeSession.collect { session ->
                 _uiState.update { state ->
-                    val nextStep = if (session != null && state.step == AppStep.MAIN_TRACK) {
-                        AppStep.JOURNEY_TRACK
-                    } else {
-                        state.step
-                    }
                     state.copy(
                         activeJourneySession = session,
-                        step = nextStep,
                         cellStoreStats = session?.cellStoreStats ?: state.cellStoreStats,
                     )
                 }
@@ -864,6 +858,17 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         JourneySessionBridge.updateSession { it.copy(destPreAlertEnabled = enabled) }
     }
 
+    fun toggleCustomJourneyStopAlert(stopIndex: Int) {
+        JourneySessionBridge.updateSession { session ->
+            val next = if (stopIndex in session.customAlertStopIndices) {
+                session.customAlertStopIndices - stopIndex
+            } else {
+                session.customAlertStopIndices + stopIndex
+            }
+            session.copy(customAlertStopIndices = next)
+        }
+    }
+
     fun updateUseExpectedBusLocation(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_USE_EXPECTED_BUS_LOCATION, enabled).apply()
         _uiState.update { it.copy(useExpectedBusLocation = enabled) }
@@ -1336,6 +1341,33 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         )
         val intent = Intent(ctx, JourneyTrackingService::class.java)
         ContextCompat.startForegroundService(ctx, intent)
+    }
+
+    fun returnToUpcomingBusesFromJourney() {
+        if (JourneySessionBridge.activeSession.value == null) {
+            journeyLoadJob?.cancel()
+        }
+        _uiState.update {
+            it.copy(
+                step = AppStep.MAIN_TRACK,
+                isLoadingJourneyRoute = false,
+                journeyError = null,
+            )
+        }
+        restartPolling()
+    }
+
+    fun resumeActiveJourney() {
+        if (JourneySessionBridge.activeSession.value != null) {
+            pollingJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    step = AppStep.JOURNEY_TRACK,
+                    showSettingsScreen = false,
+                    showAboutScreen = false,
+                )
+            }
+        }
     }
 
     fun endJourney() {

@@ -107,4 +107,27 @@ class JourneyAlertEvaluatorTest {
         // Repeated tick while 1 stop left should not duplicate
         assertTrue(eval.evaluate(snapPenultimate.copy(etaToDestSec = 45), stops).isEmpty())
     }
+
+    @Test
+    fun evaluate_emitsCustomStopAlertOnceWhenApproachingSelectedStop() {
+        val eval = JourneyAlertEvaluator()
+        val snap = JourneyEstimateSnapshot(
+            estimatedDistM = 900.0,
+            estimatedSpeedMps = 5.0,
+            currentStopIndex = 1,
+            nextStopIndex = 2,
+            stopsLeftToDestination = 3,
+            etaToNextStopSec = 60,
+            etaToDestSec = 300,
+            distToNextStopM = 300.0,
+            distToDestM = 1500.0,
+            source = JourneyPositionSource.GPS,
+        )
+
+        val events = eval.evaluate(snap, stops, customAlertStopIndices = setOf(2))
+        assertTrue(events.any { it is JourneyAlertEvent.CustomStopApproaching && it.stopIndex == 2 && it.stopName == "Green Park" })
+
+        val repeatEvents = eval.evaluate(snap.copy(estimatedDistM = 1000.0), stops, customAlertStopIndices = setOf(2))
+        assertTrue(repeatEvents.none { it is JourneyAlertEvent.CustomStopApproaching })
+    }
 }

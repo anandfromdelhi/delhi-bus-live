@@ -166,10 +166,39 @@ internal fun collectMapBusMarkers(
     return out
 }
 
+private const val MAX_POLYLINE_JUMP_METERS = 5000.0
+
+private fun approxSegmentMeters(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
+    val dLatM = (b.first - a.first) * 111_320.0
+    val meanLatRad = Math.toRadians((a.first + b.first) * 0.5)
+    val dLonM = (b.second - a.second) * 111_320.0 * cos(meanLatRad)
+    return kotlin.math.hypot(dLatM, dLonM)
+}
+
+internal fun splitPolylineOnJumps(
+    pts: List<Pair<Double, Double>>,
+    maxJumpMeters: Double = MAX_POLYLINE_JUMP_METERS,
+): List<List<Pair<Double, Double>>> {
+    if (pts.size < 2) return emptyList()
+    val segments = mutableListOf<List<Pair<Double, Double>>>()
+    var current = mutableListOf(pts.first())
+    for (i in 1 until pts.size) {
+        val next = pts[i]
+        if (approxSegmentMeters(current.last(), next) > maxJumpMeters) {
+            if (current.size >= 2) segments.add(current)
+            current = mutableListOf(next)
+        } else {
+            current.add(next)
+        }
+    }
+    if (current.size >= 2) segments.add(current)
+    return segments
+}
+
 internal fun buildCorridorMapPolylines(corridors: CorridorsResponse): List<List<Pair<Double, Double>>> {
     val origin = corridors.origin
     return corridors.corridors.flatMap { road ->
-        val shapeLines = road.corridorPolylines.mapNotNull { poly ->
+        val shapeLines = road.corridorPolylines.flatMap { poly ->
             val pts = poly.mapNotNull { pt ->
                 val lat = pt.getOrNull(0)
                 val lon = pt.getOrNull(1)
@@ -179,13 +208,18 @@ internal fun buildCorridorMapPolylines(corridors: CorridorsResponse): List<List<
                     null
                 }
             }
-            if (pts.size >= 2) pts else null
+            splitPolylineOnJumps(pts)
         }
         if (shapeLines.isNotEmpty()) {
             return@flatMap shapeLines
         }
 
-        // Legacy fallback when backend omits corridor_polylines
+        // Never connect merged stops across multiple routes/branches (causes zig-zags)
+        if (road.routeIds.size > 1) {
+            return@flatMap emptyList()
+        }
+
+        // Single-route legacy fallback when backend omits corridor_polylines
         val pts = road.corridorStops
             .sortedByDescending { it.distanceKm }
             .mapNotNull { stop ->
@@ -201,7 +235,7 @@ internal fun buildCorridorMapPolylines(corridors: CorridorsResponse): List<List<
         if (origin != null && !(origin.lat == 0.0 && origin.lon == 0.0)) {
             pts.add(origin.lat to origin.lon)
         }
-        if (pts.size >= 2) listOf(pts) else emptyList()
+        splitPolylineOnJumps(pts)
     }
 }
 

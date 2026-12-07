@@ -165,4 +165,35 @@ class DelhiMapTrackHelperTest {
             clampToDelhiNcr(26.9124, 78.50),
         )
     }
+
+    @Test
+    fun buildCorridorMapPolylines_omitsMultiRouteFallbackAndSplitsLargeJumps() {
+        val respMultiRouteNoShape = CorridorsResponse(
+            origin = origin,
+            corridors = listOf(
+                RoadCorridorDto(
+                    corridorId = "r_multi",
+                    roadLabel = "via Mundka & Kanjhawala",
+                    routeIds = listOf("R1", "R2"),
+                    corridorStops = listOf(
+                        CorridorStopDto("s1", "Jonti", 7.0, lat = 28.765, lon = 77.015),
+                        CorridorStopDto("s2", "Mundka", 6.8, lat = 28.682, lon = 77.024),
+                    ),
+                )
+            ),
+        )
+        assertTrue(buildCorridorMapPolylines(respMultiRouteNoShape).isEmpty())
+
+        val segments = splitPolylineOnJumps(
+            listOf(
+                28.730 to 77.010,
+                28.731 to 77.014,
+                28.682 to 77.024, // > 5 km jump
+                28.684 to 77.028,
+            )
+        )
+        assertEquals(2, segments.size)
+        assertEquals(listOf(28.730 to 77.010, 28.731 to 77.014), segments[0])
+        assertEquals(listOf(28.682 to 77.024, 28.684 to 77.028), segments[1])
+    }
 }

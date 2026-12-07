@@ -226,6 +226,28 @@ def _merge_corridor_stops(group: list[_RouteMatchData]) -> list[CorridorStopView
     return merged
 
 
+def _split_polyline_on_jumps(
+    poly: list[list[float]],
+    max_jump_m: float = 1500.0,
+) -> list[list[list[float]]]:
+    """Split a polyline at anomalous coordinate jumps so malformed GTFS shapes do not draw zig-zags."""
+    if len(poly) < 2:
+        return []
+    segments: list[list[list[float]]] = []
+    cur: list[list[float]] = [poly[0]]
+    for pt in poly[1:]:
+        prev = cur[-1]
+        if approx_dist_m(prev[0], prev[1], pt[0], pt[1]) > max_jump_m:
+            if len(cur) >= 2:
+                segments.append(cur)
+            cur = [pt]
+        else:
+            cur.append(pt)
+    if len(cur) >= 2:
+        segments.append(cur)
+    return segments
+
+
 def _merge_corridor_polylines(
     group: list[_RouteMatchData],
     max_branches: int = 6,
@@ -235,27 +257,25 @@ def _merge_corridor_polylines(
     ordered = sorted(group, key=lambda g: len(g.upstream_polyline), reverse=True)
     kept: list[list[list[float]]] = []
     for r in ordered:
-        poly = r.upstream_polyline
-        if len(poly) < 2:
-            continue
-        if kept:
-            stride = max(1, len(poly) // 25)
-            samples = poly[::stride]
-            if samples[-1] != poly[-1]:
-                samples = [*samples, poly[-1]]
-            covered = all(
-                any(
-                    approx_dist_m(pt[0], pt[1], kp[0], kp[1]) <= cover_radius_m
-                    for kpoly in kept
-                    for kp in kpoly
+        for poly in _split_polyline_on_jumps(r.upstream_polyline):
+            if kept:
+                stride = max(1, len(poly) // 25)
+                samples = poly[::stride]
+                if samples[-1] != poly[-1]:
+                    samples = [*samples, poly[-1]]
+                covered = all(
+                    any(
+                        approx_dist_m(pt[0], pt[1], kp[0], kp[1]) <= cover_radius_m
+                        for kpoly in kept
+                        for kp in kpoly
+                    )
+                    for pt in samples
                 )
-                for pt in samples
-            )
-            if covered:
-                continue
-        kept.append(poly)
-        if len(kept) >= max_branches:
-            break
+                if covered:
+                    continue
+            kept.append(poly)
+            if len(kept) >= max_branches:
+                return kept
     return kept
 
 
@@ -523,10 +543,15 @@ def _collect_route_matches(
 
         matched_origin_sid = pattern.stop_ids[origin_idx]
         origin_stop = index.stops.get(matched_origin_sid)
-        fallback_poly_stops = [
-            {"lat": s.lat, "lon": s.lon, "distance_from_origin_m": 0.0}
-            for s in upstream_stops
-        ]
+        fallback_poly_stops = []
+        for idx in range(origin_idx):
+            if pattern.stop_dists_m[idx] < min_corridor_m:
+                continue
+            seq_stop = index.stops.get(pattern.stop_ids[idx])
+            if seq_stop is not None:
+                fallback_poly_stops.append(
+                    {"lat": seq_stop.lat, "lon": seq_stop.lon, "distance_from_origin_m": 0.0}
+                )
         if origin_stop is not None:
             fallback_poly_stops.append(
                 {"lat": origin_stop.lat, "lon": origin_stop.lon, "distance_from_origin_m": 0.0}

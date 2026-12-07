@@ -247,6 +247,14 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
             }
             viewModel.setDestPreAlertEnabled(enabled)
         },
+        onToggleCustomStopAlert = { stopIndex ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            viewModel.toggleCustomJourneyStopAlert(stopIndex)
+        },
+        onBackFromJourney = viewModel::returnToUpcomingBusesFromJourney,
+        onResumeJourney = viewModel::resumeActiveJourney,
         onEndJourney = viewModel::endJourney,
         onCloseJourneySummary = viewModel::closeJourneySummaryToTracker,
         onPlanReturnJourney = viewModel::startReturnTripFromSummary,
@@ -289,6 +297,9 @@ fun CorridorScreen(
     onStartJourney: (List<String>, StopDto?) -> Unit,
     onSelectJourneyRouteOption: (JourneyRouteOptionDto) -> Unit,
     onToggleDestPreAlert: (Boolean) -> Unit,
+    onToggleCustomStopAlert: (Int) -> Unit,
+    onBackFromJourney: () -> Unit,
+    onResumeJourney: () -> Unit,
     onEndJourney: () -> Unit,
     onCloseJourneySummary: () -> Unit,
     onPlanReturnJourney: () -> Unit,
@@ -351,6 +362,7 @@ fun CorridorScreen(
                 onBusClick = onBusClick,
                 onClearWatchedAlarm = onClearWatchedAlarm,
                 onStartJourney = onStartJourney,
+                onResumeJourney = onResumeJourney,
             )
         }
         state.step == AppStep.JOURNEY_TRACK -> {
@@ -364,6 +376,8 @@ fun CorridorScreen(
                 defaultTrackViewMode = state.defaultTrackViewMode,
                 onSelectRouteOption = onSelectJourneyRouteOption,
                 onToggleDestPreAlert = onToggleDestPreAlert,
+                onToggleCustomStopAlert = onToggleCustomStopAlert,
+                onBackToTracker = onBackFromJourney,
                 onEndJourney = onEndJourney,
             )
         }
@@ -1420,6 +1434,7 @@ private fun MainTrackScreen(
     onBusClick: (ApproachingBusDto) -> Unit,
     onClearWatchedAlarm: () -> Unit,
     onStartJourney: (List<String>, StopDto?) -> Unit,
+    onResumeJourney: () -> Unit,
 ) {
     val originDisplay = state.corridors?.origin?.name
         ?: state.selectedOriginStop?.name
@@ -1607,6 +1622,51 @@ private fun MainTrackScreen(
                                 modifier = Modifier
                                     .clickable { onClearWatchedAlarm() }
                                     .padding(horizontal = 6.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Active background journey banner (allows returning to live journey after pressing Back)
+                state.activeJourneySession?.let { activeSession ->
+                    Surface(
+                        onClick = onResumeJourney,
+                        color = Celadon.copy(alpha = 0.72f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Filled.DirectionsBus,
+                                    contentDescription = null,
+                                    tint = DeepGreenAccent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Live Journey (${activeSession.route.routeNumber} → ${activeSession.destinationName})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DeepInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = "Open",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DeepGreenAccent,
+                                modifier = Modifier.padding(start = 8.dp),
                             )
                         }
                     }
@@ -2591,6 +2651,9 @@ private fun SetupScreenPreview() {
             onStartJourney = { _, _ -> },
             onSelectJourneyRouteOption = {},
             onToggleDestPreAlert = {},
+            onToggleCustomStopAlert = {},
+            onBackFromJourney = {},
+            onResumeJourney = {},
             onEndJourney = {},
             onCloseJourneySummary = {},
             onPlanReturnJourney = {},

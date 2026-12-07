@@ -25,11 +25,13 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 object JourneyNotifier {
+    const val EXTRA_OPEN_JOURNEY = "extra_open_journey"
     const val ONGOING_NOTIFICATION_ID = 4101
     private const val STOP_ALERT_NOTIFICATION_ID = 4102
     private const val DEST_TWO_STOPS_NOTIFICATION_ID = 4103
     private const val DEST_ALERT_NOTIFICATION_ID = 4104
     private const val DEST_THREE_STOPS_NOTIFICATION_ID = 4105
+    private const val CUSTOM_STOP_ALERT_NOTIFICATION_ID = 4106
 
     private const val CHANNEL_ONGOING = "journey_ongoing_v1"
     private const val CHANNEL_STOP_2MIN = "journey_stop_2min_v1"
@@ -135,6 +137,7 @@ object JourneyNotifier {
             100,
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_JOURNEY, true)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -249,6 +252,21 @@ object JourneyNotifier {
         )
     }
 
+    fun showCustomStopApproachingAlert(
+        context: Context,
+        event: JourneyAlertEvent.CustomStopApproaching,
+    ) {
+        val distText = formatDistance(event.distanceLeftM)
+        showDestinationWakeupNotification(
+            context = context,
+            notificationId = CUSTOM_STOP_ALERT_NOTIFICATION_ID + event.stopIndex,
+            title = "Approaching stop alert: ${event.stopName}",
+            body = "~${event.minutesLeft} min left ($distText)",
+            silent = false,
+            strongVibration = true,
+        )
+    }
+
     private fun showDestinationWakeupNotification(
         context: Context,
         notificationId: Int,
@@ -269,6 +287,7 @@ object JourneyNotifier {
             100,
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_JOURNEY, true)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

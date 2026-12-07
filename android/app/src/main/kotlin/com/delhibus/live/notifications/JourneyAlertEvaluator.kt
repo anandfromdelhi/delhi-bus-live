@@ -33,21 +33,31 @@ sealed interface JourneyAlertEvent {
         val minutesLeft: Int,
         val distanceLeftM: Double,
     ) : JourneyAlertEvent
+
+    data class CustomStopApproaching(
+        val stopIndex: Int,
+        val stopName: String,
+        val minutesLeft: Int,
+        val distanceLeftM: Double,
+    ) : JourneyAlertEvent
 }
 
 /**
  * Evaluates journey progress snapshots and emits deduplicated tray alert events:
  * - 2 minutes before reaching an earlier intermediate bus stop.
  * - Just before reaching the 3rd last stop, 2nd last stop, and final destination stop.
+ * - Approaching any user-selected custom stop alert.
  */
 class JourneyAlertEvaluator {
     private val alertedTwoMinStopIndices = mutableSetOf<Int>()
+    private val alertedCustomStopIndices = mutableSetOf<Int>()
     private var alertedThreeStopsBeforeDest = false
     private var alertedTwoStopsBeforeDest = false
     private var alertedOneStopBeforeDest = false
 
     fun reset() {
         alertedTwoMinStopIndices.clear()
+        alertedCustomStopIndices.clear()
         alertedThreeStopsBeforeDest = false
         alertedTwoStopsBeforeDest = false
         alertedOneStopBeforeDest = false
@@ -56,6 +66,7 @@ class JourneyAlertEvaluator {
     fun evaluate(
         snapshot: JourneyEstimateSnapshot,
         stops: List<JourneyStopDto>,
+        customAlertStopIndices: Set<Int> = emptySet(),
     ): List<JourneyAlertEvent> {
         if (stops.size < 2 || snapshot.isPositionLost || snapshot.hasArrivedAtDestination) {
             return emptyList()
@@ -67,6 +78,33 @@ class JourneyAlertEvaluator {
         val destStop = stops.last()
         val justBeforeNextStop = snapshot.etaToNextStopSec <= PRE_DEST_STOP_ALERT_SEC ||
             snapshot.distToNextStopM <= PRE_DEST_STOP_ALERT_DIST_M
+
+        // Custom stop alerts selected by user on the journey screen
+        val etaSpeed = snapshot.estimatedSpeedMps.coerceAtLeast(3.0)
+        for (idx in customAlertStopIndices) {
+            if (idx <= snapshot.currentStopIndex || idx >= stops.size || idx in alertedCustomStopIndices) {
+                continue
+            }
+            val targetStop = stops[idx]
+            val distToTargetM = (targetStop.distanceFromOriginM - snapshot.estimatedDistM).coerceAtLeast(0.0)
+            val etaToTargetSec = (distToTargetM / etaSpeed).toInt()
+            if (
+                distToTargetM <= PRE_DEST_STOP_ALERT_DIST_M ||
+                etaToTargetSec <= PRE_DEST_STOP_ALERT_SEC ||
+                (snapshot.nextStopIndex == idx && justBeforeNextStop)
+            ) {
+                alertedCustomStopIndices.add(idx)
+                val minsLeft = ceil(etaToTargetSec / 60.0).toInt().coerceAtLeast(1)
+                events.add(
+                    JourneyAlertEvent.CustomStopApproaching(
+                        stopIndex = idx,
+                        stopName = targetStop.name,
+                        minutesLeft = minsLeft,
+                        distanceLeftM = distToTargetM,
+                    )
+                )
+            }
+        }
 
         // Rule 1: 1 stop before destination (next stop IS the destination)
         if (snapshot.stopsLeftToDestination == 1 && !alertedOneStopBeforeDest) {

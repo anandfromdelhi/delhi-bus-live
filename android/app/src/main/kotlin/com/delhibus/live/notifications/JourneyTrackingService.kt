@@ -50,6 +50,7 @@ data class ActiveJourneySession(
     val cellFetchCompleted: Boolean = false,
     val routeServerTowerCount: Int = 0,
     val destPreAlertEnabled: Boolean = true,
+    val customAlertStopIndices: Set<Int> = emptySet(),
 )
 
 /**
@@ -291,12 +292,19 @@ class JourneyTrackingService : Service() {
                     hasRouteCellCoverage = session.routeServerTowerCount > 0,
                 )
 
-                val alerts = alertEvaluator.evaluate(snapshot, currentStops)
+                val alerts = alertEvaluator.evaluate(
+                    snapshot = snapshot,
+                    stops = currentStops,
+                    customAlertStopIndices = session.customAlertStopIndices,
+                )
                 val alertMode = currentAlertMode()
                 val destPreAlertEnabled = session.destPreAlertEnabled
                 var destBannerActive = session.isOneStopDestinationBannerActive
                 for (alert in alerts) {
                     when (alert) {
+                        is JourneyAlertEvent.CustomStopApproaching -> {
+                            JourneyNotifier.showCustomStopApproachingAlert(applicationContext, alert)
+                        }
                         is JourneyAlertEvent.StopApproachingTwoMin -> {
                             when (alertMode) {
                                 JourneyAlertMode.OFF,

@@ -1,7 +1,5 @@
 package com.delhibus.live.ui.journey
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.LinearEasing
@@ -12,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsBus
@@ -52,6 +53,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -74,13 +76,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.delhibus.live.location.LocationHelper
 import com.delhibus.live.model.JourneyPositionSource
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneyStopDto
@@ -113,21 +113,24 @@ fun JourneyTrackScreen(
     defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
     onSelectRouteOption: (JourneyRouteOptionDto) -> Unit,
     onToggleDestPreAlert: (Boolean) -> Unit = {},
+    onToggleCustomStopAlert: (Int) -> Unit = {},
+    onBackToTracker: () -> Unit = {},
     onEndJourney: () -> Unit,
 ) {
-    val context = LocalContext.current
     var showEndConfirmDialog by remember { mutableStateOf(false) }
     var showTicketDialog by remember { mutableStateOf(false) }
+    var showAddAlertDialog by remember { mutableStateOf(false) }
     var journeyViewMode by remember(defaultTrackViewMode) { mutableStateOf(defaultTrackViewMode) }
 
     BackHandler {
-        showEndConfirmDialog = true
+        onBackToTracker()
     }
 
     val activeRoute = session?.route ?: routeOptions.firstOrNull { it.routeId == selectedRouteId }
         ?: routeOptions.firstOrNull()
     val estimate = session?.estimate
     val isLost = estimate?.isPositionLost == true
+    val customAlertIndices = session?.customAlertStopIndices.orEmpty()
 
     if (showTicketDialog) {
         WhatsAppTicketHelperDialog(
@@ -137,6 +140,18 @@ fun JourneyTrackScreen(
                 destinationName = session?.destinationName.orEmpty(),
             ),
             onDismiss = { showTicketDialog = false },
+        )
+    }
+
+    if (showAddAlertDialog && activeRoute != null) {
+        AddJourneyAlertDialog(
+            stops = activeRoute.stops,
+            currentStopIndex = estimate?.currentStopIndex ?: 0,
+            destPreAlertEnabled = destPreAlertEnabled,
+            customAlertIndices = customAlertIndices,
+            onToggleDestPreAlert = onToggleDestPreAlert,
+            onToggleStopAlert = onToggleCustomStopAlert,
+            onDismiss = { showAddAlertDialog = false },
         )
     }
 
@@ -287,8 +302,7 @@ fun JourneyTrackScreen(
 
                 if (activeRoute != null) {
                     Surface(
-                        onClick = { showTicketDialog = true },
-                        color = SoftCyan.copy(alpha = 0.28f),
+                        color = SoftCyan.copy(alpha = 0.24f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -296,38 +310,80 @@ fun JourneyTrackScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ConfirmationNumber,
-                                    contentDescription = null,
-                                    tint = DeepGreenAccent,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = "Need a bus ticket?",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
                             Surface(
+                                onClick = { showTicketDialog = true },
                                 shape = RoundedCornerShape(8.dp),
                                 color = Celadon,
                                 border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Text(
-                                    text = "Buy on WhatsApp",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = DeepInk,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ConfirmationNumber,
+                                        contentDescription = null,
+                                        tint = DeepInk,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Buy Ticket",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = DeepInk,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { showAddAlertDialog = true },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (customAlertIndices.isNotEmpty() || destPreAlertEnabled) {
+                                    SkyBlueLight
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (customAlertIndices.isNotEmpty() || destPreAlertEnabled) {
+                                        DeepBlueAccent.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AddAlert,
+                                        contentDescription = null,
+                                        tint = DeepInk,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    val alertLabel = if (customAlertIndices.isNotEmpty()) {
+                                        "Add Alert (${customAlertIndices.size})"
+                                    } else {
+                                        "Add Alert"
+                                    }
+                                    Text(
+                                        text = alertLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = DeepInk,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
@@ -385,7 +441,7 @@ fun JourneyTrackScreen(
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(12.dp))
-                        Button(onClick = onEndJourney) {
+                        Button(onClick = onBackToTracker) {
                             Text("Back to Tracker")
                         }
                     }
@@ -396,13 +452,22 @@ fun JourneyTrackScreen(
                     val nextIdx = estimate?.nextStopIndex ?: 1.coerceAtMost(stops.lastIndex)
 
                     if (journeyViewMode == LiveTrackViewMode.MAP) {
-                        DelhiJourneyMapView(
-                            route = activeRoute,
-                            estimate = estimate,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(if (isLost) 0.32f else 1f),
-                        )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            DelhiJourneyMapView(
+                                route = activeRoute,
+                                estimate = estimate,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .alpha(if (isLost) 0.32f else 1f),
+                            )
+                            if (isLost) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)),
+                                )
+                            }
+                        }
                     } else {
                         val listState = rememberLazyListState()
 
@@ -426,7 +491,12 @@ fun JourneyTrackScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .alpha(if (isLost) 0.32f else 1f),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 14.dp,
+                                bottom = if (isLost) 44.dp else 14.dp,
+                            ),
                         ) {
                             itemsIndexed(stops, key = { idx, stop -> "${idx}_${stop.stopId}" }) { idx, stop ->
                                 val isPrevious = idx < currentIdx
@@ -443,28 +513,31 @@ fun JourneyTrackScreen(
                                     nextStopEtaSec = if (isCurrent) estimate?.etaToNextStopSec else null,
                                     nextStopDistM = if (isCurrent) estimate?.distToNextStopM else null,
                                     source = estimate?.source ?: JourneyPositionSource.UNAVAILABLE,
+                                    hasCustomAlert = idx in customAlertIndices,
+                                    onToggleAlert = if (!isPrevious && !isCurrent) {
+                                        { onToggleCustomStopAlert(idx) }
+                                    } else {
+                                        null
+                                    },
                                 )
                             }
                         }
                     }
 
                     if (isLost) {
-                        val isBatterySaverOn = LocationHelper.isBatterySaverEnabled(context)
-                        GpsUnavailableOverlay(
-                            isBatterySaverOn = isBatterySaverOn,
-                            onEnableGpsClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                                }
-                            },
-                            onBatterySaverSettingsClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
-                                }
-                            },
+                        Text(
+                            text = "No GPS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(20.dp),
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp)
+                                .background(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
                 }
@@ -643,6 +716,8 @@ private fun JourneyStopTrackRow(
     nextStopEtaSec: Int?,
     nextStopDistM: Double?,
     source: JourneyPositionSource,
+    hasCustomAlert: Boolean = false,
+    onToggleAlert: (() -> Unit)? = null,
 ) {
     val transition = rememberInfiniteTransition(label = "currentBeacon")
     val pulseAlpha by transition.animateFloat(
@@ -671,6 +746,13 @@ private fun JourneyStopTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (onToggleAlert != null) {
+                    Modifier.clickable(onClick = onToggleAlert)
+                } else {
+                    Modifier
+                }
+            )
             .alpha(rowAlpha)
             .height(if (isCurrent && !isLastRow) 92.dp else 64.dp),
         verticalAlignment = Alignment.Top,
@@ -766,6 +848,32 @@ private fun JourneyStopTrackRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (hasCustomAlert && !isPrevious) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = SkyBlueLight,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = DeepInk,
+                                modifier = Modifier.size(10.dp),
+                            )
+                            Text(
+                                text = "ALERT",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DeepInk,
+                            )
+                        }
+                    }
+                }
                 if (isCurrent) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
@@ -819,60 +927,122 @@ private fun JourneyStopTrackRow(
 }
 
 @Composable
-private fun GpsUnavailableOverlay(
-    isBatterySaverOn: Boolean,
-    onEnableGpsClick: () -> Unit,
-    onBatterySaverSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun AddJourneyAlertDialog(
+    stops: List<JourneyStopDto>,
+    currentStopIndex: Int,
+    destPreAlertEnabled: Boolean,
+    customAlertIndices: Set<Int>,
+    onToggleDestPreAlert: (Boolean) -> Unit,
+    onToggleStopAlert: (Int) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.GpsOff,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(36.dp),
-            )
-            Text(
-                text = "Turn On GPS & Turn Off Battery Saver",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = "GPS is unavailable and no cell-tower data is available on the server for this route. " +
-                    "Please turn ON GPS/Location and turn OFF Battery Saver for live stop tracking.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+    val upcomingStops = remember(stops, currentStopIndex) {
+        stops.mapIndexedNotNull { idx, stop ->
+            if (idx > currentStopIndex) idx to stop else null
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Journey Alerts") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(onClick = onEnableGpsClick) {
-                    Text("Turn On GPS")
+                Surface(
+                    onClick = { onToggleDestPreAlert(!destPreAlertEnabled) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (destPreAlertEnabled) Celadon.copy(alpha = 0.3f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Alert before destination",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "3rd, 2nd & 1st stop before destination",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = destPreAlertEnabled,
+                            onCheckedChange = onToggleDestPreAlert,
+                        )
+                    }
                 }
-                if (isBatterySaverOn) {
-                    OutlinedButton(onClick = onBatterySaverSettingsClick) {
-                        Text("Battery Saver Off")
+
+                Text(
+                    text = "Or tap stops to wake you up before arrival:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (upcomingStops.isEmpty()) {
+                    Text(
+                        text = "No upcoming stops left.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(upcomingStops, key = { (idx, s) -> "${idx}_${s.stopId}" }) { (idx, stop) ->
+                            val checked = idx in customAlertIndices
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onToggleStopAlert(idx) }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { onToggleStopAlert(idx) },
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stop.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = JourneyNotifier.formatDistance(stop.distanceFromOriginM),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("Done")
+            }
+        },
+    )
 }
 
 @Composable

@@ -5,7 +5,11 @@ from google.transit import gtfs_realtime_pb2
 import pytest
 
 from backend.config import BASE_DIR, Settings
-from backend.corridors import build_bus_details_response, build_corridors_response
+from backend.corridors import (
+    _split_polyline_on_jumps,
+    build_bus_details_response,
+    build_corridors_response,
+)
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
 from backend.main import app
 from backend.realtime import RealtimeTracker
@@ -711,3 +715,16 @@ def test_corridor_polylines_separate_branches_without_zigzag(gtfs_index: GtfsInd
                 assert len(pt) == 2
                 assert 28.0 <= pt[0] <= 29.8
                 assert 76.5 <= pt[1] <= 77.8
+
+
+def test_split_polyline_on_jumps_removes_anomalous_chords() -> None:
+    poly = [
+        [28.730, 77.010],
+        [28.731, 77.014],
+        [28.682, 77.024],  # > 5 km jump
+        [28.684, 77.028],
+    ]
+    segs = _split_polyline_on_jumps(poly, max_jump_m=1500.0)
+    assert len(segs) == 2
+    assert segs[0] == [[28.730, 77.010], [28.731, 77.014]]
+    assert segs[1] == [[28.682, 77.024], [28.684, 77.028]]
