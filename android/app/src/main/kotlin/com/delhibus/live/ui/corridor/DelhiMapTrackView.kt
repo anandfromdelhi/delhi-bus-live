@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.delhibus.live.R
+import com.delhibus.live.currentLanguageTag
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.CorridorsResponse
 import com.delhibus.live.ui.theme.DeepGreenAccent
@@ -115,6 +118,7 @@ internal fun collectMapBusMarkers(
     useExpectedLocation: Boolean,
     watchedVehicleId: String?,
     extraElapsedSec: Int = 0,
+    langTag: String = "en",
 ): List<MapBusMarkerItem> {
     val uniqueBuses = LinkedHashMap<String, ApproachingBusDto>()
     corridors.corridors.forEach { road ->
@@ -150,7 +154,7 @@ internal fun collectMapBusMarkers(
 
         val watched = bus.vehicleId == watchedVehicleId
         val etaKey = effView.etaMinutes.coerceAtLeast(0)
-        val iconId = "bus_${bus.busType}_${bus.routeNumber}_${etaKey}_${if (watched) "w" else "n"}"
+        val iconId = "bus_${bus.busType}_${bus.routeNumber}_${etaKey}_${if (watched) "w" else "n"}_$langTag"
 
         out.add(
             MapBusMarkerItem(
@@ -309,6 +313,8 @@ fun DelhiMapTrackView(
 ) {
     val isDark = LocalIsDarkTheme.current
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val langTag = context.currentLanguageTag()
 
     var extraElapsedSec by remember(lastPollWallMs, useExpectedBusLocation) { mutableIntStateOf(0) }
     LaunchedEffect(lastPollWallMs, useExpectedBusLocation) {
@@ -326,12 +332,13 @@ fun DelhiMapTrackView(
     val totalApproachingCount = remember(corridors) {
         corridors.corridors.flatMap { it.approachingBuses }.distinctBy { it.vehicleId }.size
     }
-    val mapBuses = remember(corridors, useExpectedBusLocation, watchedVehicleId, extraElapsedSec) {
+    val mapBuses = remember(corridors, useExpectedBusLocation, watchedVehicleId, extraElapsedSec, langTag) {
         collectMapBusMarkers(
             corridors = corridors,
             useExpectedLocation = useExpectedBusLocation,
             watchedVehicleId = watchedVehicleId,
             extraElapsedSec = extraElapsedSec,
+            langTag = langTag,
         )
     }
     val corridorPolylines = remember(corridors) {
@@ -416,11 +423,12 @@ fun DelhiMapTrackView(
         } else {
             FeatureCollection.fromFeatures(emptyList())
         }
-        if (style.getImage(ORIGIN_LABEL_IMAGE_ID) == null) {
+        val originLabelImgId = "${ORIGIN_LABEL_IMAGE_ID}_${context.currentLanguageTag()}"
+        if (style.getImage(originLabelImgId) == null) {
             style.addImage(
-                ORIGIN_LABEL_IMAGE_ID,
+                originLabelImgId,
                 createMapTextBadgeBitmap(
-                    label = "YOUR STOP",
+                    label = context.getString(R.string.map_pin_your_stop),
                     fillHex = "#15803D",
                     textHex = "#FFFFFF",
                     borderHex = "#FFFFFF",
@@ -431,6 +439,9 @@ fun DelhiMapTrackView(
         val existingOriginSrc = style.getSourceAs<GeoJsonSource>(ORIGIN_SOURCE_ID)
         if (existingOriginSrc != null) {
             existingOriginSrc.setGeoJson(originFc)
+            style.getLayerAs<SymbolLayer>(ORIGIN_LABEL_LAYER_ID)?.setProperties(
+                PropertyFactory.iconImage(originLabelImgId),
+            )
         } else {
             style.addSource(GeoJsonSource(ORIGIN_SOURCE_ID, originFc))
             style.addLayer(
@@ -447,7 +458,7 @@ fun DelhiMapTrackView(
             )
             style.addLayer(
                 SymbolLayer(ORIGIN_LABEL_LAYER_ID, ORIGIN_SOURCE_ID).withProperties(
-                    PropertyFactory.iconImage(ORIGIN_LABEL_IMAGE_ID),
+                    PropertyFactory.iconImage(originLabelImgId),
                     PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                     PropertyFactory.iconOffset(arrayOf(0f, -13f)),
                     PropertyFactory.iconAllowOverlap(true),
@@ -457,13 +468,19 @@ fun DelhiMapTrackView(
         }
 
         // 3. Approaching destination-filtered bus pills
+        val dueLabel = context.getString(R.string.eta_due)
         val busFeatures = latestBuses.map { item ->
             if (style.getImage(item.iconId) == null) {
                 val bmp = bitmapCache.getOrPut(item.iconId) {
+                    val etaText = if (item.effectiveEtaMinutes == 0) {
+                        dueLabel
+                    } else {
+                        context.getString(R.string.eta_min_short, item.effectiveEtaMinutes)
+                    }
                     createBusPinBitmap(
                         routeNumber = item.bus.routeNumber,
                         busType = item.bus.busType,
-                        etaMinutes = item.effectiveEtaMinutes,
+                        etaText = etaText,
                         isWatched = item.bus.vehicleId == watchedVehicleId,
                         densityScale = density.density,
                     )
@@ -503,7 +520,7 @@ fun DelhiMapTrackView(
     }
 
     // Update GeoJSON sources whenever live buses/corridors update
-    LaunchedEffect(mapBuses, corridorPolylines, corridors.origin, activeStyleRef) {
+    LaunchedEffect(mapBuses, corridorPolylines, corridors.origin, activeStyleRef, langTag) {
         val style = activeStyleRef ?: return@LaunchedEffect
         syncMapStyleData(style)
         val map = mapLibreRef
@@ -578,9 +595,9 @@ fun DelhiMapTrackView(
                         modifier = Modifier.size(16.dp),
                     )
                     val summaryText = when {
-                        mapBuses.isNotEmpty() -> "${mapBuses.size} approaching → $destDisplay"
-                        totalApproachingCount > 0 -> "$totalApproachingCount bus(es) approaching (coords pending)"
-                        else -> "No live buses to $destDisplay yet"
+                        mapBuses.isNotEmpty() -> stringResource(R.string.map_badge_approaching, mapBuses.size, destDisplay)
+                        totalApproachingCount > 0 -> stringResource(R.string.map_badge_pending, totalApproachingCount)
+                        else -> stringResource(R.string.map_badge_none, destDisplay)
                     }
                     Text(
                         text = summaryText,
@@ -608,7 +625,7 @@ fun DelhiMapTrackView(
             ) {
                 Icon(
                     imageVector = Icons.Filled.MyLocation,
-                    contentDescription = "Center map on your stop and buses",
+                    contentDescription = stringResource(R.string.cd_center_map),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -716,11 +733,10 @@ internal fun createMapPointerPillBitmap(
 private fun createBusPinBitmap(
     routeNumber: String,
     busType: String,
-    etaMinutes: Int,
+    etaText: String,
     isWatched: Boolean,
     densityScale: Float,
 ): Bitmap {
-    val etaText = if (etaMinutes == 0) "DUE" else "${etaMinutes}m"
     val fillHex = when (busType) {
         "blue_electric" -> "#8EECF5"
         "orange_cluster" -> "#FDBA74"

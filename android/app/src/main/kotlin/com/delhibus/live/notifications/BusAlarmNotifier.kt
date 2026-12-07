@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.delhibus.live.MainActivity
 import com.delhibus.live.R
+import com.delhibus.live.localizedFor
 
 object BusAlarmNotifier {
     const val WATCH_ONGOING_NOTIFICATION_ID = 4201
@@ -24,15 +25,16 @@ object BusAlarmNotifier {
     private const val CHANNEL_ID = "bus_arrivals_wakeup_v2"
 
     fun ensureChannel(context: Context) {
+        val lCtx = context.localizedFor()
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (mgr.getNotificationChannel(CHANNEL_WATCH_ONGOING) == null) {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_WATCH_ONGOING,
-                    "Watching Approaching Bus",
+                    lCtx.getString(R.string.notif_watch_channel_name),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "Keeps checking your selected bus while screen is locked"
+                    description = lCtx.getString(R.string.notif_watch_channel_desc)
                     setShowBadge(false)
                 }
             )
@@ -45,10 +47,10 @@ object BusAlarmNotifier {
                 .build()
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Bus Arrival Wake-Up Alerts",
+                lCtx.getString(R.string.notif_wakeup_channel_name),
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Sound & vibration alert when your watched bus is 1 stop away (works when locked)"
+                description = lCtx.getString(R.string.notif_wakeup_channel_desc)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 enableLights(true)
                 lightColor = Color.GREEN
@@ -67,7 +69,8 @@ object BusAlarmNotifier {
         targetStopName: String,
         statusText: String,
     ): Notification {
-        ensureChannel(context)
+        val lCtx = context.localizedFor()
+        ensureChannel(lCtx)
         val openAppIntent = PendingIntent.getActivity(
             context,
             200,
@@ -87,12 +90,12 @@ object BusAlarmNotifier {
 
         return NotificationCompat.Builder(context, CHANNEL_WATCH_ONGOING)
             .setSmallIcon(R.drawable.ic_stat_bus)
-            .setContentTitle("Watching Bus $routeNumber ($vehicleId)")
-            .setContentText(statusText.ifBlank { "Will alert 1 stop before $targetStopName" })
+            .setContentTitle(lCtx.getString(R.string.notif_watch_title, routeNumber, vehicleId))
+            .setContentText(statusText.ifBlank { lCtx.getString(R.string.notif_watch_default_body, targetStopName) })
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
-            .addAction(0, "Stop Alert", stopIntent)
+            .addAction(0, lCtx.getString(R.string.notif_stop_alert_action), stopIntent)
             .build()
     }
 

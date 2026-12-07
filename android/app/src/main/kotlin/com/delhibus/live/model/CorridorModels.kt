@@ -1,6 +1,8 @@
 package com.delhibus.live.model
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
+import com.delhibus.live.R
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -271,6 +273,12 @@ enum class LiveTrackViewMode {
     MAP,
 }
 
+enum class AppLanguage {
+    SYSTEM,
+    ENGLISH,
+    HINDI,
+}
+
 enum class JourneyPositionSource {
     GPS,
     CELL_TOWER,
@@ -283,36 +291,54 @@ enum class JourneyAlertMode(
     val shortLabel: String,
     val title: String,
     val description: String,
+    @StringRes val shortLabelRes: Int,
+    @StringRes val titleRes: Int,
+    @StringRes val descriptionRes: Int,
 ) {
     OFF(
         level = 0,
         shortLabel = "Off",
         title = "All alerts off",
         description = "No stop or destination alerts during your trip.",
+        shortLabelRes = R.string.alert_mode_off_short,
+        titleRes = R.string.alert_mode_off_title,
+        descriptionRes = R.string.alert_mode_off_desc,
     ),
     DESTINATION_ONLY(
         level = 1,
         shortLabel = "Dest only",
         title = "Last 2 stops alert only",
         description = "Sound & vibration alerts only at your last 2 stops.",
+        shortLabelRes = R.string.alert_mode_dest_short,
+        titleRes = R.string.alert_mode_dest_title,
+        descriptionRes = R.string.alert_mode_dest_desc,
     ),
     SILENT_EVERY_STOP(
         level = 2,
         shortLabel = "Silent",
         title = "Silent at every stop",
         description = "Quiet updates at every stop with no sound.",
+        shortLabelRes = R.string.alert_mode_silent_short,
+        titleRes = R.string.alert_mode_silent_title,
+        descriptionRes = R.string.alert_mode_silent_desc,
     ),
     SILENT_STOPS_ALERT_DESTINATION(
         level = 3,
         shortLabel = "Smart",
         title = "Silent stops + Dest alert",
         description = "Quiet updates per stop, sound alert at last 2 stops.",
+        shortLabelRes = R.string.alert_mode_smart_short,
+        titleRes = R.string.alert_mode_smart_title,
+        descriptionRes = R.string.alert_mode_smart_desc,
     ),
     ALERT_EVERY_STOP(
         level = 4,
         shortLabel = "All alerts",
         title = "Alert at every stop",
         description = "Sound & vibration alerts at every stop on route.",
+        shortLabelRes = R.string.alert_mode_all_short,
+        titleRes = R.string.alert_mode_all_title,
+        descriptionRes = R.string.alert_mode_all_desc,
     );
 
     companion object {

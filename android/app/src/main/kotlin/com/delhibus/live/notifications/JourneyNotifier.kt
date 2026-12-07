@@ -21,6 +21,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.delhibus.live.MainActivity
 import com.delhibus.live.R
+import com.delhibus.live.localizedFor
+import com.delhibus.live.localizedFormatDistance
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -40,16 +42,17 @@ object JourneyNotifier {
     private const val CHANNEL_DEST_SILENT = "journey_dest_silent_v1"
 
     fun ensureChannels(context: Context) {
+        val lCtx = context.localizedFor()
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         if (mgr.getNotificationChannel(CHANNEL_ONGOING) == null) {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ONGOING,
-                    "Active Bus Journey",
+                    lCtx.getString(R.string.notif_channel_ongoing_name),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "Shows live bus stop progress while you are on a journey"
+                    description = lCtx.getString(R.string.notif_channel_ongoing_desc)
                     setShowBadge(false)
                 }
             )
@@ -59,10 +62,10 @@ object JourneyNotifier {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_STOP_2MIN,
-                    "Upcoming Bus Stop Alerts",
+                    lCtx.getString(R.string.notif_channel_stop_2min_name),
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Alerts before reaching each bus stop"
+                    description = lCtx.getString(R.string.notif_channel_stop_2min_desc)
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0L, 320L)
                 }
@@ -73,10 +76,10 @@ object JourneyNotifier {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_STOP_SILENT,
-                    "Upcoming Bus Stop (Silent)",
+                    lCtx.getString(R.string.notif_channel_stop_silent_name),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "Silent progress notifications before each bus stop"
+                    description = lCtx.getString(R.string.notif_channel_stop_silent_desc)
                     setSound(null, null)
                     enableVibration(false)
                 }
@@ -92,10 +95,10 @@ object JourneyNotifier {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_DEST_WAKEUP,
-                    "Destination Wake-Up Alerts",
+                    lCtx.getString(R.string.notif_channel_dest_wakeup_name),
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Sound & vibration alert just before 3rd last and 2nd last stops (works when locked)"
+                    description = lCtx.getString(R.string.notif_channel_dest_wakeup_desc)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     enableLights(true)
                     lightColor = Color.GREEN
@@ -110,10 +113,10 @@ object JourneyNotifier {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_DEST_SILENT,
-                    "Destination Approaching (Silent)",
+                    lCtx.getString(R.string.notif_channel_dest_silent_name),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "Silent notification at the last 2 stops before your destination"
+                    description = lCtx.getString(R.string.notif_channel_dest_silent_desc)
                     setSound(null, null)
                     enableVibration(false)
                 }
@@ -131,7 +134,8 @@ object JourneyNotifier {
         distanceLeftM: Double,
         isPositionLost: Boolean,
     ): Notification {
-        ensureChannels(context)
+        val lCtx = context.localizedFor()
+        ensureChannels(lCtx)
         val openAppIntent = PendingIntent.getActivity(
             context,
             100,
@@ -152,14 +156,19 @@ object JourneyNotifier {
         )
 
         val title = if (isPositionLost) {
-            "Route $routeNumber • Waiting for GPS"
+            lCtx.getString(R.string.notif_journey_waiting_gps, routeNumber)
         } else {
-            "Route $routeNumber • Next: $nextStopName"
+            lCtx.getString(R.string.notif_journey_next_stop, routeNumber, nextStopName)
         }
         val body = if (isPositionLost) {
-            "Near $currentStopName • $stopsLeft stops left"
+            lCtx.getString(R.string.notif_journey_lost_body, currentStopName, stopsLeft)
         } else {
-            "$stopsLeft stops left • ~$minutesLeft min • ${formatDistance(distanceLeftM)}"
+            lCtx.getString(
+                R.string.notif_journey_progress_body,
+                stopsLeft,
+                minutesLeft,
+                localizedFormatDistance(lCtx, distanceLeftM),
+            )
         }
 
         return NotificationCompat.Builder(context, CHANNEL_ONGOING)
@@ -169,7 +178,7 @@ object JourneyNotifier {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
-            .addAction(0, "End Journey", endIntent)
+            .addAction(0, lCtx.getString(R.string.btn_end_journey), endIntent)
             .build()
     }
 
@@ -178,23 +187,26 @@ object JourneyNotifier {
         event: JourneyAlertEvent.StopApproachingTwoMin,
         silent: Boolean = false,
     ) {
-        ensureChannels(context)
+        val lCtx = context.localizedFor()
+        ensureChannels(lCtx)
         if (!silent) vibrateSingle(context)
         if (!canPostNotifications(context)) return
 
-        val distText = formatDistance(event.distanceLeftToDestM)
-        val title = "Approaching: ${event.nextStopName} (~2 min)"
-        val shortText = "Current: ${event.currentStopName} • ${event.stopsLeftToDestination} stops left"
-        val expandedText = "Current stop: ${event.currentStopName}\n" +
-            "Next stop: ${event.nextStopName}\n" +
-            "${event.stopsLeftToDestination} stops left to destination • ~${event.minutesLeftToDest} min ($distText)"
+        val distText = localizedFormatDistance(lCtx, event.distanceLeftToDestM)
+        val title = lCtx.getString(R.string.notif_approaching_stop_title, event.nextStopName)
+        val body = lCtx.getString(
+            R.string.notif_approaching_stop_body,
+            event.stopsLeftToDestination,
+            event.minutesLeftToDest,
+            distText,
+        )
 
         val channelId = if (silent) CHANNEL_STOP_SILENT else CHANNEL_STOP_2MIN
         val notif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_bus)
             .setContentTitle(title)
-            .setContentText(shortText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
             .setSilent(silent)
             .setAutoCancel(true)
@@ -209,12 +221,19 @@ object JourneyNotifier {
         event: JourneyAlertEvent.ThreeStopsBeforeDestination,
         silent: Boolean = false,
     ) {
-        val distText = formatDistance(event.distanceLeftM)
+        val lCtx = context.localizedFor()
+        val distText = localizedFormatDistance(lCtx, event.distanceLeftM)
         showDestinationWakeupNotification(
-            context = context,
+            context = lCtx,
             notificationId = DEST_THREE_STOPS_NOTIFICATION_ID,
-            title = "3rd last stop next: ${event.thirdLastStopName}",
-            body = "Approaching 3rd last stop before ${event.destinationName} • ~${event.minutesLeft} min ($distText)",
+            title = lCtx.getString(R.string.notif_three_stops_title),
+            body = lCtx.getString(
+                R.string.notif_three_stops_body,
+                event.thirdLastStopName,
+                event.destinationName,
+                event.minutesLeft,
+                distText,
+            ),
             silent = silent,
             strongVibration = false,
         )
@@ -225,12 +244,18 @@ object JourneyNotifier {
         event: JourneyAlertEvent.TwoStopsBeforeDestination,
         silent: Boolean = false,
     ) {
-        val distText = formatDistance(event.distanceLeftM)
+        val lCtx = context.localizedFor()
+        val distText = localizedFormatDistance(lCtx, event.distanceLeftM)
         showDestinationWakeupNotification(
-            context = context,
+            context = lCtx,
             notificationId = DEST_TWO_STOPS_NOTIFICATION_ID,
-            title = "2nd last stop next: ${event.nextStopName}",
-            body = "Get ready before ${event.destinationName} • ~${event.minutesLeft} min left ($distText)",
+            title = lCtx.getString(R.string.notif_two_stops_title),
+            body = lCtx.getString(
+                R.string.notif_two_stops_body,
+                event.destinationName,
+                event.minutesLeft,
+                distText,
+            ),
             silent = silent,
             strongVibration = true,
         )
@@ -241,12 +266,18 @@ object JourneyNotifier {
         event: JourneyAlertEvent.OneStopBeforeDestination,
         silent: Boolean = false,
     ) {
-        val distText = formatDistance(event.distanceLeftM)
+        val lCtx = context.localizedFor()
+        val distText = localizedFormatDistance(lCtx, event.distanceLeftM)
         showDestinationWakeupNotification(
-            context = context,
+            context = lCtx,
             notificationId = DEST_ALERT_NOTIFICATION_ID,
-            title = "Next stop is your destination!",
-            body = "${event.destinationName} • ~${event.minutesLeft} min left ($distText)",
+            title = lCtx.getString(R.string.notif_one_stop_title),
+            body = lCtx.getString(
+                R.string.notif_one_stop_body,
+                event.destinationName,
+                event.minutesLeft,
+                distText,
+            ),
             silent = silent,
             strongVibration = true,
         )
@@ -256,12 +287,17 @@ object JourneyNotifier {
         context: Context,
         event: JourneyAlertEvent.CustomStopApproaching,
     ) {
-        val distText = formatDistance(event.distanceLeftM)
+        val lCtx = context.localizedFor()
+        val distText = localizedFormatDistance(lCtx, event.distanceLeftM)
         showDestinationWakeupNotification(
-            context = context,
+            context = lCtx,
             notificationId = CUSTOM_STOP_ALERT_NOTIFICATION_ID + event.stopIndex,
-            title = "Approaching stop alert: ${event.stopName}",
-            body = "~${event.minutesLeft} min left ($distText)",
+            title = lCtx.getString(R.string.notif_custom_stop_title, event.stopName),
+            body = lCtx.getString(
+                R.string.notif_custom_stop_body,
+                event.minutesLeft,
+                distText,
+            ),
             silent = false,
             strongVibration = true,
         )

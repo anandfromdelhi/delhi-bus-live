@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.delhibus.live.R
+import com.delhibus.live.model.AppLanguage
 import com.delhibus.live.model.JourneyAlertMode
 import com.delhibus.live.model.LiveTrackViewMode
 import com.delhibus.live.ui.theme.AppThemeMode
@@ -88,7 +91,7 @@ fun AppIconBadge(
             )
             Image(
                 painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                contentDescription = "Delhi Bus Live Icon",
+                contentDescription = stringResource(R.string.app_icon_desc),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -99,10 +102,12 @@ fun AppIconBadge(
 @Composable
 fun SettingsScreen(
     themeMode: AppThemeMode,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
     journeyAlertMode: JourneyAlertMode,
     useExpectedBusLocation: Boolean,
     defaultTrackViewMode: LiveTrackViewMode,
     onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSelectAppLanguage: (AppLanguage) -> Unit = {},
     onSelectJourneyAlertMode: (JourneyAlertMode) -> Unit,
     onToggleExpectedBusLocation: (Boolean) -> Unit,
     onSelectDefaultTrackViewMode: (LiveTrackViewMode) -> Unit,
@@ -123,11 +128,11 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                 }
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "Settings",
+                    text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
@@ -144,7 +149,49 @@ fun SettingsScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Appearance",
+                    text = stringResource(R.string.settings_language),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        ThemeOptionRow(
+                            icon = Icons.Filled.Language,
+                            title = stringResource(R.string.lang_system_title),
+                            subtitle = stringResource(R.string.lang_system_sub),
+                            selected = appLanguage == AppLanguage.SYSTEM,
+                            onClick = { onSelectAppLanguage(AppLanguage.SYSTEM) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        ThemeOptionRow(
+                            icon = Icons.Filled.Language,
+                            title = stringResource(R.string.lang_english_title),
+                            subtitle = stringResource(R.string.lang_english_sub),
+                            selected = appLanguage == AppLanguage.ENGLISH,
+                            onClick = { onSelectAppLanguage(AppLanguage.ENGLISH) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        ThemeOptionRow(
+                            icon = Icons.Filled.Language,
+                            title = stringResource(R.string.lang_hindi_title),
+                            subtitle = stringResource(R.string.lang_hindi_sub),
+                            selected = appLanguage == AppLanguage.HINDI,
+                            onClick = { onSelectAppLanguage(AppLanguage.HINDI) },
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_appearance),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -159,24 +206,24 @@ fun SettingsScreen(
                     Column {
                         ThemeOptionRow(
                             icon = Icons.Filled.SettingsBrightness,
-                            title = "System Default",
-                            subtitle = "Match your device theme",
+                            title = stringResource(R.string.theme_system_title),
+                            subtitle = stringResource(R.string.theme_system_sub),
                             selected = themeMode == AppThemeMode.SYSTEM,
                             onClick = { onSelectThemeMode(AppThemeMode.SYSTEM) },
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         ThemeOptionRow(
                             icon = Icons.Filled.LightMode,
-                            title = "Light Theme",
-                            subtitle = "Bright background for daytime visibility",
+                            title = stringResource(R.string.theme_light_title),
+                            subtitle = stringResource(R.string.theme_light_sub),
                             selected = themeMode == AppThemeMode.LIGHT,
                             onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         ThemeOptionRow(
                             icon = Icons.Filled.DarkMode,
-                            title = "Dark Theme",
-                            subtitle = "Low-glare dark interface for night rides",
+                            title = stringResource(R.string.theme_dark_title),
+                            subtitle = stringResource(R.string.theme_dark_sub),
                             selected = themeMode == AppThemeMode.DARK,
                             onClick = { onSelectThemeMode(AppThemeMode.DARK) },
                         )
@@ -186,7 +233,7 @@ fun SettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Default Bus Tracking View",
+                    text = stringResource(R.string.settings_default_view),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -201,16 +248,16 @@ fun SettingsScreen(
                     Column {
                         ThemeOptionRow(
                             icon = Icons.Filled.Route,
-                            title = "Road / Track View (Default)",
-                            subtitle = "Vertical road lanes with stop distance & ETAs",
+                            title = stringResource(R.string.view_road_title),
+                            subtitle = stringResource(R.string.view_road_sub),
                             selected = defaultTrackViewMode == LiveTrackViewMode.ROAD,
                             onClick = { onSelectDefaultTrackViewMode(LiveTrackViewMode.ROAD) },
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         ThemeOptionRow(
                             icon = Icons.Filled.Map,
-                            title = "Delhi Map View",
-                            subtitle = "Live Delhi map showing approaching buses for your destination",
+                            title = stringResource(R.string.view_map_title),
+                            subtitle = stringResource(R.string.view_map_sub),
                             selected = defaultTrackViewMode == LiveTrackViewMode.MAP,
                             onClick = { onSelectDefaultTrackViewMode(LiveTrackViewMode.MAP) },
                         )
@@ -220,7 +267,7 @@ fun SettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Journey Stop Alerts",
+                    text = stringResource(R.string.settings_journey_alerts),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -249,14 +296,14 @@ fun SettingsScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = journeyAlertMode.title,
+                                    text = stringResource(journeyAlertMode.titleRes),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = journeyAlertMode.description,
+                                    text = stringResource(journeyAlertMode.descriptionRes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     minLines = 2,
@@ -286,7 +333,7 @@ fun SettingsScreen(
                             JourneyAlertMode.entries.forEach { mode ->
                                 val selected = mode == journeyAlertMode
                                 Text(
-                                    text = mode.shortLabel,
+                                    text = stringResource(mode.shortLabelRes),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 10.sp,
                                     fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
@@ -308,7 +355,7 @@ fun SettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Bus Location",
+                    text = stringResource(R.string.settings_bus_location),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -335,20 +382,18 @@ fun SettingsScreen(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (useExpectedBusLocation) {
-                                    "Current Expected Location"
-                                } else {
-                                    "Last Updated Location"
-                                },
+                                text = stringResource(
+                                    if (useExpectedBusLocation) R.string.bus_loc_expected_title
+                                    else R.string.bus_loc_last_title
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = if (useExpectedBusLocation) {
-                                    "Estimates where the bus is right now using its last GPS point, elapsed time, and route speed."
-                                } else {
-                                    "Shows only the exact last reported GPS location of each bus."
-                                },
+                                text = stringResource(
+                                    if (useExpectedBusLocation) R.string.bus_loc_expected_sub
+                                    else R.string.bus_loc_last_sub
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -364,7 +409,7 @@ fun SettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "App",
+                    text = stringResource(R.string.settings_app),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -391,12 +436,12 @@ fun SettingsScreen(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "About App",
+                                text = stringResource(R.string.about_title),
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "App description, icon & purpose",
+                                text = stringResource(R.string.about_sub),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -475,11 +520,11 @@ fun AboutAppScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                 }
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "About App",
+                    text = stringResource(R.string.about_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
@@ -503,7 +548,7 @@ fun AboutAppScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "Delhi Bus Live",
+                    text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
                     textAlign = TextAlign.Center,
@@ -513,7 +558,7 @@ fun AboutAppScreen(
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Text(
-                        text = "Version 1.1",
+                        text = stringResource(R.string.about_version),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -521,7 +566,7 @@ fun AboutAppScreen(
                     )
                 }
                 Text(
-                    text = "app developed by An@nD",
+                    text = stringResource(R.string.about_developer),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -530,29 +575,18 @@ fun AboutAppScreen(
             }
 
             AboutSectionCard(
-                title = "Description",
-                body = "Delhi Bus Live is a real-time public transit companion built for Delhi's bus network. " +
-                    "Select your boarding stop and destination to see every approaching DTC, Electric, DEVI, " +
-                    "and Cluster bus grouped cleanly by road corridor, inspect live stop-by-stop progress, " +
-                    "and set arrival alerts before your bus reaches your stand.",
+                title = stringResource(R.string.about_desc_title),
+                body = stringResource(R.string.about_desc_body),
             )
 
             AboutSectionCard(
-                title = "Purpose of the App",
-                body = "• Remove waiting uncertainty at Delhi bus stops by showing live GPS-tracked buses " +
-                    "moving along your exact road corridor instead of static schedules.\n\n" +
-                    "• Make bus selection effortless at a glance with clear bus types (AC / Non-AC, " +
-                    "Electric / CNG), distance away, live ETAs, and last GPS update times.\n\n" +
-                    "• Speed up daily commutes with one-tap GPS nearest-stand detection, top frequent " +
-                    "stops, and 1-stop-away arrival notifications.",
+                title = stringResource(R.string.about_purpose_title),
+                body = stringResource(R.string.about_purpose_body),
             )
 
             AboutSectionCard(
-                title = "Data Source & Disclaimer",
-                body = "Delhi Bus Live is an independent commuter utility and is not affiliated with, " +
-                    "endorsed by, or operated by Delhi Transport Corporation (DTC), DIMTS, or the " +
-                    "Government of NCT of Delhi. Public transit schedules and real-time vehicle feeds " +
-                    "are sourced from Delhi Open Transit Data (OTD).",
+                title = stringResource(R.string.about_disclaimer_title),
+                body = stringResource(R.string.about_disclaimer_body),
             )
 
             Surface(
@@ -580,12 +614,12 @@ fun AboutAppScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Privacy Policy",
+                            text = stringResource(R.string.about_privacy_title),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "View how location and preferences are handled",
+                            text = stringResource(R.string.about_privacy_sub),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

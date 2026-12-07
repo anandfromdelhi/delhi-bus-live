@@ -36,11 +36,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.delhibus.live.R
 import com.delhibus.live.ui.theme.DeepBlueAccent
 import com.delhibus.live.ui.theme.DeepInk
 import com.delhibus.live.ui.theme.DelhiBusLiveTheme
@@ -311,7 +313,7 @@ internal fun DelhiBusSplashFrame(
                         },
                 ) {
                     Text(
-                        text = "DELHI BUS LIVE",
+                        text = stringResource(R.string.app_name_caps),
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontSize = 30.sp,
                             letterSpacing = 2.6.sp,

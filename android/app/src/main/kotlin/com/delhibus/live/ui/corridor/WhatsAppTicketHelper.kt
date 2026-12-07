@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
@@ -79,25 +80,25 @@ internal fun buildWhatsAppTicketUrl(initialMessage: String = "Hi"): String {
     return "https://wa.me/$DTC_WHATSAPP_NUMBER_DIGITS?text=$encoded"
 }
 
-internal fun formatTicketRouteBadge(info: TicketTripInfo): String? {
+internal fun formatTicketRouteBadge(info: TicketTripInfo, context: Context? = null): String? {
     val route = info.routeNumber?.trim()?.takeIf { it.isNotBlank() }
     val acText = when (info.isAc) {
-        true -> "AC"
-        false -> "Non-AC"
+        true -> context?.getString(R.string.ac_label) ?: "AC"
+        false -> context?.getString(R.string.non_ac_label) ?: "Non-AC"
         null -> null
     }
     return when {
-        route != null && acText != null -> "Route $route • $acText"
-        route != null -> "Route $route"
+        route != null && acText != null -> context?.getString(R.string.ticket_route_ac_fmt, route, acText) ?: "Route $route • $acText"
+        route != null -> context?.getString(R.string.ticket_route_fmt, route) ?: "Route $route"
         acText != null -> acText
         else -> null
     }
 }
 
-internal fun formatTicketHelperSummary(info: TicketTripInfo): String {
-    val prefix = formatTicketRouteBadge(info)
-    val origin = info.originName.trim().ifBlank { "Your stop" }
-    val dest = info.destinationName.trim().ifBlank { "Destination" }
+internal fun formatTicketHelperSummary(info: TicketTripInfo, context: Context? = null): String {
+    val prefix = formatTicketRouteBadge(info, context)
+    val origin = info.originName.trim().ifBlank { context?.getString(R.string.ticket_your_stop) ?: "Your stop" }
+    val dest = info.destinationName.trim().ifBlank { context?.getString(R.string.label_destination) ?: "Destination" }
     return if (prefix != null) {
         "$prefix • $origin → $dest"
     } else {
@@ -127,10 +128,10 @@ private fun postSilentTicketHelperNotification(context: Context, info: TicketTri
     if (mgr.getNotificationChannel(TICKET_HELPER_CHANNEL_ID) == null) {
         val channel = NotificationChannel(
             TICKET_HELPER_CHANNEL_ID,
-            "Ticket Helper",
+            context.getString(R.string.ticket_notif_channel),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Shows your route and stops while buying a DTC ticket on WhatsApp"
+            description = context.getString(R.string.ticket_notif_channel_desc)
             setShowBadge(false)
         }
         mgr.createNotificationChannel(channel)
@@ -146,10 +147,10 @@ private fun postSilentTicketHelperNotification(context: Context, info: TicketTri
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    val summary = formatTicketHelperSummary(info)
+    val summary = formatTicketHelperSummary(info, context)
     val notif = NotificationCompat.Builder(context, TICKET_HELPER_CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_stat_bus)
-        .setContentTitle("DTC Ticket Helper")
+        .setContentTitle(context.getString(R.string.ticket_notif_title))
         .setContentText(summary)
         .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
         .setContentIntent(pendingIntent)
@@ -166,7 +167,7 @@ private fun postSilentTicketHelperNotification(context: Context, info: TicketTri
 internal fun launchDtcWhatsAppTicketFlow(context: Context, info: TicketTripInfo): Boolean {
     val copied = copyDestinationToClipboard(context, info)
     if (copied != null) {
-        Toast.makeText(context, "Copied \"$copied\" for quick paste", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.ticket_copied_toast, copied), Toast.LENGTH_SHORT).show()
     }
     postSilentTicketHelperNotification(context, info)
 
@@ -184,9 +185,9 @@ fun WhatsAppTicketHelperDialog(
 ) {
     val context = LocalContext.current
     var launchFailed by remember { mutableStateOf(false) }
-    val routeBadge = remember(tripInfo) { formatTicketRouteBadge(tripInfo) }
-    val fromName = tripInfo.originName.trim().ifBlank { "Your current stop" }
-    val toName = tripInfo.destinationName.trim().ifBlank { "Your destination" }
+    val routeBadge = remember(tripInfo, context) { formatTicketRouteBadge(tripInfo, context) }
+    val fromName = tripInfo.originName.trim().ifBlank { stringResource(R.string.ticket_your_current_stop) }
+    val toName = tripInfo.destinationName.trim().ifBlank { stringResource(R.string.ticket_your_dest) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -207,7 +208,7 @@ fun WhatsAppTicketHelperDialog(
         },
         title = {
             Text(
-                text = "Buy Official DTC Ticket",
+                text = stringResource(R.string.ticket_dialog_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.ExtraBold,
             )
@@ -249,7 +250,7 @@ fun WhatsAppTicketHelperDialog(
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = "From: $fromName",
+                                text = stringResource(R.string.ticket_from_fmt, fromName),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -265,7 +266,7 @@ fun WhatsAppTicketHelperDialog(
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = "To: $toName",
+                                text = stringResource(R.string.ticket_to_fmt, toName),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -274,7 +275,7 @@ fun WhatsAppTicketHelperDialog(
                 }
 
                 Text(
-                    text = "Opens DTC's official WhatsApp bot ($DTC_WHATSAPP_NUMBER_DISPLAY). Tap Send on \"Hi\", pick Book Ticket, and paste your copied destination.",
+                    text = stringResource(R.string.ticket_dialog_info, DTC_WHATSAPP_NUMBER_DISPLAY),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -290,7 +291,7 @@ fun WhatsAppTicketHelperDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = "Could not open WhatsApp automatically. Message $DTC_WHATSAPP_NUMBER_DISPLAY on WhatsApp with \"Hi\".",
+                                text = stringResource(R.string.ticket_launch_failed, DTC_WHATSAPP_NUMBER_DISPLAY),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
@@ -300,7 +301,11 @@ fun WhatsAppTicketHelperDialog(
                                     clipboard?.setPrimaryClip(
                                         ClipData.newPlainText("DTC WhatsApp", DTC_WHATSAPP_NUMBER_DISPLAY)
                                     )
-                                    Toast.makeText(context, "Copied $DTC_WHATSAPP_NUMBER_DISPLAY", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.ticket_copied_number, DTC_WHATSAPP_NUMBER_DISPLAY),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 },
                                 shape = RoundedCornerShape(8.dp),
                             ) {
@@ -310,7 +315,7 @@ fun WhatsAppTicketHelperDialog(
                                     modifier = Modifier.size(15.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Copy Number", style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(R.string.btn_copy_number), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -339,12 +344,12 @@ fun WhatsAppTicketHelperDialog(
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Open WhatsApp", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.btn_open_whatsapp), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.btn_cancel))
             }
         },
     )

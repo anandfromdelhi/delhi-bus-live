@@ -56,8 +56,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +68,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.delhibus.live.R
+import com.delhibus.live.localizedRoadLabel
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.CorridorStopDto
 import com.delhibus.live.model.RoadCorridorDto
@@ -168,6 +172,7 @@ fun VerticalRoadLane(
 ) {
     val isDark = LocalIsDarkTheme.current
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
     val roadAsphalt = if (isDark) Color(0xFF101020) else Color(0xFF263044)
     val roadStripe = if (isDark) Periwinkle.copy(alpha = 0.65f) else Color(0xFFE6EEFF)
     val originTextColor = if (isDark) Celadon else DeepGreenAccent
@@ -237,7 +242,7 @@ fun VerticalRoadLane(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = corridor.roadLabel,
+                        text = localizedRoadLabel(context, corridor.roadLabel),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -253,7 +258,11 @@ fun VerticalRoadLane(
                             border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.35f)),
                         ) {
                             Text(
-                                text = if (soonestEtaMin == 0) "DUE" else "$soonestEtaMin min",
+                                text = if (soonestEtaMin == 0) {
+                                    stringResource(R.string.eta_due)
+                                } else {
+                                    stringResource(R.string.eta_min_full, soonestEtaMin)
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = DeepInk,
@@ -271,7 +280,7 @@ fun VerticalRoadLane(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "To: ${servedDestinations.joinToString(" • ")}",
+                        text = stringResource(R.string.road_to_prefix, servedDestinations.joinToString(" • ")),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (isDark) SkyBlueLight else DeepTealAccent,
@@ -286,16 +295,16 @@ fun VerticalRoadLane(
             if (corridor.corridorKind == "interchange" && corridor.interchangeStop != null) {
                 val onwardRoutes = corridor.onwardRouteNumbers.take(4).joinToString(", ")
                 val onwardInfo = if (onwardRoutes.isNotBlank()) {
-                    "Change for $onwardRoutes (${corridor.onwardLiveBusesCount} live)"
+                    stringResource(R.string.road_change_for, onwardRoutes, corridor.onwardLiveBusesCount)
                 } else {
-                    "Transfer stop"
+                    stringResource(R.string.road_transfer_stop)
                 }
                 Surface(
                     color = if (isDark) DeepTealAccent.copy(alpha = 0.25f) else SkyBlueLight.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Via ${corridor.interchangeStop.name} • $onwardInfo",
+                        text = stringResource(R.string.road_via_interchange, corridor.interchangeStop.name, onwardInfo),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (isDark) SkyBlueLight else DeepTealAccent,
@@ -319,13 +328,21 @@ fun VerticalRoadLane(
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val nextPrefix = stringResource(R.string.road_next_prefix)
+                        val arrivingNow = stringResource(R.string.road_arriving_now)
+                        val inMin = stringResource(R.string.road_in_min, nextView.etaMinutes)
+                        val nearStop = if (nextView.nearStop.isNotBlank()) {
+                            stringResource(R.string.road_near_stop, nextView.nearStop)
+                        } else {
+                            ""
+                        }
                         Text(
                             text = buildString {
-                                append("Next: ")
+                                append(nextPrefix)
                                 append(nextBus.routeNumber)
                                 if (nextBus.isElectric) append(" (EV)")
-                                append(if (nextView.etaMinutes == 0) " arriving now" else " in ${nextView.etaMinutes} min")
-                                if (nextView.nearStop.isNotBlank()) append(" • near ${nextView.nearStop}")
+                                append(if (nextView.etaMinutes == 0) arrivingNow else inMin)
+                                append(nearStop)
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
@@ -516,7 +533,7 @@ fun VerticalRoadLane(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "(current location)",
+                                text = stringResource(R.string.road_current_location),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 9.sp,
                                 color = originTextColor.copy(alpha = 0.85f),
@@ -533,7 +550,7 @@ fun VerticalRoadLane(
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
                                 Text(
-                                    text = "No approaching buses",
+                                    text = stringResource(R.string.road_no_approaching),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -747,7 +764,11 @@ private fun CompactBusIconPill(
         else -> SoftCyan to DeepGreenAccent
     }
 
-    val etaTag = if (effectiveEtaMinutes == 0) "DUE" else "${effectiveEtaMinutes}m"
+    val etaTag = if (effectiveEtaMinutes == 0) {
+        stringResource(R.string.eta_due)
+    } else {
+        stringResource(R.string.eta_min_short, effectiveEtaMinutes)
+    }
 
     Surface(
         onClick = onClick,
@@ -786,7 +807,7 @@ private fun CompactBusIconPill(
             if (isWatched) {
                 Icon(
                     imageVector = Icons.Filled.NotificationsActive,
-                    contentDescription = "Alarm active",
+                    contentDescription = stringResource(R.string.cd_alarm_active),
                     tint = DeepOrchidAccent,
                     modifier = Modifier.size(12.dp),
                 )

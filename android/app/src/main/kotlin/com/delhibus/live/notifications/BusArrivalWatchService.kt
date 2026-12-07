@@ -9,6 +9,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import com.delhibus.live.R
+import com.delhibus.live.localizedFor
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.WatchedBusAlarm
@@ -183,13 +185,14 @@ class BusArrivalWatchService : Service() {
             return START_NOT_STICKY
         }
 
-        BusAlarmNotifier.ensureChannel(this)
+        val lCtx = localizedFor()
+        BusAlarmNotifier.ensureChannel(lCtx)
         val initialNotif = BusAlarmNotifier.buildWatchingNotification(
-            context = this,
+            context = lCtx,
             routeNumber = cfg.alarm.routeNumber,
             vehicleId = cfg.alarm.vehicleId,
             targetStopName = cfg.alarm.targetStopName,
-            statusText = "Alert 1 stop before ${cfg.alarm.targetStopName} (locked OK)",
+            statusText = lCtx.getString(R.string.watch_status_init, cfg.alarm.targetStopName),
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -231,18 +234,19 @@ class BusArrivalWatchService : Service() {
                         destQuery = null,
                     )
                     val eval = evaluateBusDetailsForAlarm(details, cfg.useExpectedLocation)
+                    val lCtx = applicationContext.localizedFor()
                     if (eval.shouldTrigger) {
                         val stopHint = eval.nearStopName.ifBlank { cfg.alarm.targetStopName }
-                        val etaHint = eval.etaMinutes?.let { " (~$it min)" }.orEmpty()
+                        val etaHint = eval.etaMinutes?.let { lCtx.getString(R.string.watch_eta_suffix, it) }.orEmpty()
                         val stopsPrefix = when (eval.stopsAway) {
-                            0 -> "Arriving at ${cfg.alarm.targetStopName}!"
-                            1 -> "1 stop away from ${cfg.alarm.targetStopName}!"
-                            else -> "Approaching ${cfg.alarm.targetStopName}!"
+                            0 -> lCtx.getString(R.string.watch_arriving_at, cfg.alarm.targetStopName)
+                            1 -> lCtx.getString(R.string.watch_one_stop_away, cfg.alarm.targetStopName)
+                            else -> lCtx.getString(R.string.watch_approaching, cfg.alarm.targetStopName)
                         }
                         BusAlarmNotifier.triggerArrivalAlert(
-                            context = applicationContext,
-                            title = "Bus ${cfg.alarm.routeNumber} • $stopsPrefix",
-                            body = "${cfg.alarm.vehicleId} is at $stopHint$etaHint",
+                            context = lCtx,
+                            title = lCtx.getString(R.string.watch_alert_title, cfg.alarm.routeNumber, stopsPrefix),
+                            body = lCtx.getString(R.string.watch_alert_body, cfg.alarm.vehicleId, stopHint, etaHint),
                         )
                         BusWatchBridge.markTriggered(cfg.alarm.vehicleId)
                         stopWatchingAndFinish()
@@ -250,17 +254,17 @@ class BusArrivalWatchService : Service() {
                     } else {
                         val statusText = buildString {
                             if (eval.stopsAway != null) {
-                                append("${eval.stopsAway} stops away")
+                                append(lCtx.getString(R.string.watch_stops_away, eval.stopsAway))
                             } else {
-                                append("Tracking live")
+                                append(lCtx.getString(R.string.watch_tracking_live))
                             }
-                            eval.etaMinutes?.let { append(" • ~$it min") }
+                            eval.etaMinutes?.let { append(lCtx.getString(R.string.watch_eta_suffix, it)) }
                             if (eval.nearStopName.isNotBlank()) {
-                                append(" • near ${eval.nearStopName}")
+                                append(lCtx.getString(R.string.road_near_stop, eval.nearStopName))
                             }
                         }
                         val notif = BusAlarmNotifier.buildWatchingNotification(
-                            context = applicationContext,
+                            context = lCtx,
                             routeNumber = cfg.alarm.routeNumber,
                             vehicleId = cfg.alarm.vehicleId,
                             targetStopName = cfg.alarm.targetStopName,

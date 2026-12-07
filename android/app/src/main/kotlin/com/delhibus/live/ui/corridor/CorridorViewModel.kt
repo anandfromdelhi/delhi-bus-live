@@ -7,11 +7,15 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.delhibus.live.KEY_APP_LANGUAGE
+import com.delhibus.live.R
+import com.delhibus.live.localizedFor
 import com.delhibus.live.location.CellStoreStats
 import com.delhibus.live.location.CellTowerStore
 import com.delhibus.live.location.CellTowerSyncWorker
 import com.delhibus.live.location.GpsFix
 import com.delhibus.live.location.LocationHelper
+import com.delhibus.live.model.AppLanguage
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
@@ -106,6 +110,7 @@ data class CorridorUiState(
     val lastUpdatedLabel: String = "",
     val lastPollWallMs: Long = 0L,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val journeyAlertMode: JourneyAlertMode = JourneyAlertMode.ALERT_EVERY_STOP,
     val useExpectedBusLocation: Boolean = true,
     val defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
@@ -225,6 +230,13 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         return runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.SYSTEM)
     }
 
+    private fun resolveAppLanguage(): AppLanguage {
+        val raw = prefs.getString(KEY_APP_LANGUAGE, null) ?: return AppLanguage.SYSTEM
+        return runCatching { AppLanguage.valueOf(raw) }.getOrDefault(AppLanguage.SYSTEM)
+    }
+
+    private fun lCtx(): Context = getApplication<Application>().localizedFor(_uiState.value.appLanguage)
+
     private fun resolveJourneyAlertMode(): JourneyAlertMode {
         val level = prefs.getInt(KEY_JOURNEY_ALERT_MODE, JourneyAlertMode.ALERT_EVERY_STOP.level)
         return JourneyAlertMode.fromLevel(level)
@@ -249,6 +261,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             reverseLastTrip = computeReverseTrip(),
             frequentDestOptions = freqDests.take(3).map { it.stop },
             themeMode = resolveThemeMode(),
+            appLanguage = resolveAppLanguage(),
             journeyAlertMode = resolveJourneyAlertMode(),
             destPreAlertEnabled = prefs.getBoolean(KEY_DEST_PRE_ALERT_ENABLED, true),
             useExpectedBusLocation = resolveUseExpectedBusLocation(),
@@ -362,7 +375,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update {
                     it.copy(
                         isFetchingGps = false,
-                        errorMessage = if (autoSelectIfEmpty) null else "Could not get GPS fix. You can still type your stop name.",
+                        errorMessage = if (autoSelectIfEmpty) null else lCtx().getString(R.string.err_turn_on_gps),
                     )
                 }
                 return@launch
@@ -468,7 +481,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         isFetchingGps = false,
                         isServerUnavailable = if (isConnectivityFailure(e)) true else it.isServerUnavailable,
-                        errorMessage = if (isConnectivityFailure(e)) null else "Failed to load nearby stops.",
+                        errorMessage = if (isConnectivityFailure(e)) null else lCtx().getString(R.string.err_no_gps_stops),
                     )
                 }
             }
@@ -509,7 +522,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         isOriginSearching = false,
                         isServerUnavailable = if (isConnectivityFailure(e)) true else it.isServerUnavailable,
-                        errorMessage = if (isConnectivityFailure(e)) null else "Origin search failed.",
+                        errorMessage = if (isConnectivityFailure(e)) null else lCtx().getString(R.string.err_unable_reach_server),
                     )
                 }
             }
@@ -601,7 +614,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun goToDestinationStep() {
         val st = _uiState.value
         if (st.selectedOriginStop == null && st.gpsFix == null) {
-            _uiState.update { it.copy(errorMessage = "Please select your current bus stop or fetch via GPS.") }
+            _uiState.update { it.copy(errorMessage = lCtx().getString(R.string.err_select_origin_dest)) }
             return
         }
         val orig = st.selectedOriginStop
@@ -700,7 +713,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         isDestSearching = false,
                         isServerUnavailable = if (isConnectivityFailure(e)) true else it.isServerUnavailable,
-                        errorMessage = if (isConnectivityFailure(e)) null else "Destination search failed.",
+                        errorMessage = if (isConnectivityFailure(e)) null else lCtx().getString(R.string.err_unable_reach_server),
                     )
                 }
             }
@@ -785,11 +798,11 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         val state = _uiState.value
         val activeDests = collectActiveDestinations(state)
         if (activeDests.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "Please enter or pick a destination stop.") }
+            _uiState.update { it.copy(errorMessage = lCtx().getString(R.string.err_select_origin_dest)) }
             return
         }
         if (state.selectedOriginStop == null && state.gpsFix == null) {
-            _uiState.update { it.copy(errorMessage = "Please pick your current bus stop or fetch via GPS.") }
+            _uiState.update { it.copy(errorMessage = lCtx().getString(R.string.err_select_origin_dest)) }
             return
         }
 
@@ -806,7 +819,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
         val originForPair = state.selectedOriginStop ?: StopDto(
             stopId = "q_${state.originInputQuery.trim().ifBlank { "gps" }.lowercase()}",
-            name = state.originInputQuery.trim().ifBlank { "GPS Stand" },
+            name = state.originInputQuery.trim().ifBlank { lCtx().getString(R.string.label_gps_stand) },
             lat = state.gpsFix?.lat ?: 0.0,
             lon = state.gpsFix?.lon ?: 0.0,
         )
@@ -845,6 +858,11 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun updateThemeMode(mode: AppThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun updateAppLanguage(language: AppLanguage) {
+        prefs.edit().putString(KEY_APP_LANGUAGE, language.name).apply()
+        _uiState.update { it.copy(appLanguage = language) }
     }
 
     fun updateJourneyAlertMode(mode: JourneyAlertMode) {
@@ -921,7 +939,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val origin = state.corridors?.origin ?: state.selectedOriginStop
-        val targetName = origin?.name ?: "your bus stop"
+        val targetName = origin?.name ?: lCtx().getString(R.string.default_your_bus_stop)
         val alarm = WatchedBusAlarm(
             vehicleId = bus.vehicleId,
             routeId = bus.routeId,
@@ -1008,7 +1026,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update {
                     it.copy(
                         isLoadingBusDetails = false,
-                        busDetailsError = "Failed to load route stops: ${e.message}",
+                        busDetailsError = lCtx().getString(R.string.err_could_not_load_bus_details),
                     )
                 }
             }
@@ -1158,7 +1176,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             val successes = fetchedResults.mapNotNull { it.getOrNull() }
             if (successes.isEmpty()) {
                 val firstFailure = fetchedResults.firstNotNullOfOrNull { it.exceptionOrNull() }
-                    ?: IllegalStateException("Failed to load corridors")
+                    ?: IllegalStateException(lCtx().getString(R.string.err_failed_load_corridors))
                 throw firstFailure
             }
             val merged = mergeCorridorResponses(successes, state.maxKm)
@@ -1188,9 +1206,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     isReconnecting = it.corridors != null,
                     isServerUnavailable = it.corridors == null && connErr,
                     errorMessage = when {
-                        it.corridors != null -> "Reconnecting..."
+                        it.corridors != null -> lCtx().getString(R.string.err_reconnecting)
                         connErr -> null
-                        else -> "Unable to load buses right now."
+                        else -> lCtx().getString(R.string.err_unable_reach_server)
                     },
                 )
             }
@@ -1210,17 +1228,21 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun fireAlarmIfNeeded(alarm: WatchedBusAlarm, bus: ApproachingBusDto) {
+        val ctx = lCtx()
+        val prefix = ctx.getString(R.string.watch_one_stop_away, alarm.targetStopName)
+        val nearStop = bus.nearStop.ifBlank { alarm.targetStopName }
+        val etaHint = ctx.getString(R.string.watch_eta_suffix, bus.etaMinutes)
         BusAlarmNotifier.triggerArrivalAlert(
-            context = getApplication(),
-            title = "Bus ${bus.routeNumber} • 1 stop away!",
-            body = "${bus.vehicleId} is near ${bus.nearStop.ifBlank { alarm.targetStopName }} (~${bus.etaMinutes} min).",
+            context = ctx,
+            title = ctx.getString(R.string.watch_alert_title, bus.routeNumber, prefix),
+            body = ctx.getString(R.string.watch_alert_body, bus.vehicleId, nearStop, etaHint),
         )
         BusWatchBridge.markTriggered(alarm.vehicleId)
         _uiState.update { it.copy(watchedAlarm = alarm.copy(triggered = true)) }
-        val ctx = getApplication<Application>()
+        val appCtx = getApplication<Application>()
         runCatching {
-            ctx.startService(
-                Intent(ctx, BusArrivalWatchService::class.java).apply {
+            appCtx.startService(
+                Intent(appCtx, BusArrivalWatchService::class.java).apply {
                     action = BusArrivalWatchService.ACTION_STOP_WATCH
                 }
             )
@@ -1240,7 +1262,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             fromRoutes.ifEmpty { collectActiveDestinations(state) }
         }
         if (origin == null || matchedTargets.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "Select origin and destination before starting journey.") }
+            _uiState.update { it.copy(errorMessage = lCtx().getString(R.string.err_select_before_journey)) }
             return
         }
 
@@ -1279,7 +1301,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 val successes = responses.mapNotNull { it.getOrNull() }
                 if (successes.isEmpty()) {
                     val err = responses.firstNotNullOfOrNull { it.exceptionOrNull() }
-                        ?: IllegalStateException("Could not load journey stops.")
+                        ?: IllegalStateException(lCtx().getString(R.string.err_could_not_load_journey))
                     throw err
                 }
                 val routes = successes
@@ -1290,7 +1312,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         it.copy(
                             isLoadingJourneyRoute = false,
                             journeyError = successes.firstNotNullOfOrNull { r -> r.error }
-                                ?: "No route stops found for this journey.",
+                                ?: lCtx().getString(R.string.err_no_route_stops_journey),
                         )
                     }
                     return@launch
@@ -1311,7 +1333,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         isLoadingJourneyRoute = false,
                         isServerUnavailable = if (isConnectivityFailure(e)) true else it.isServerUnavailable,
-                        journeyError = if (isConnectivityFailure(e)) null else "Could not load journey stops.",
+                        journeyError = if (isConnectivityFailure(e)) null else lCtx().getString(R.string.err_could_not_load_journey),
                     )
                 }
             }
@@ -1320,8 +1342,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun selectJourneyRouteOption(route: JourneyRouteOptionDto) {
         val state = _uiState.value
-        val originName = state.corridors?.origin?.name ?: state.selectedOriginStop?.name ?: "Start"
-        val destName = route.stops.lastOrNull()?.name ?: state.destQuery.ifBlank { "Destination" }
+        val originName = state.corridors?.origin?.name ?: state.selectedOriginStop?.name ?: lCtx().getString(R.string.label_start)
+        val destName = route.stops.lastOrNull()?.name ?: state.destQuery.ifBlank { lCtx().getString(R.string.label_destination) }
         _uiState.update { it.copy(selectedJourneyRouteId = route.routeId) }
         launchJourneyService(route, originName, destName)
     }

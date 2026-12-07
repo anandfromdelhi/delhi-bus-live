@@ -1,6 +1,7 @@
 package com.delhibus.live.ui.corridor
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -102,6 +103,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -112,7 +114,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.delhibus.live.R
+import com.delhibus.live.localizedBusTypeLabel
+import com.delhibus.live.localizedFuelLabel
+import com.delhibus.live.localizedTowardsLabel
 import com.delhibus.live.location.LocationHelper
+import com.delhibus.live.model.AppLanguage
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.BusDetailsResponse
 import com.delhibus.live.model.CorridorsResponse
@@ -221,6 +227,7 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onOpenAbout = { viewModel.setShowAboutScreen(true) },
         onCloseAbout = { viewModel.setShowAboutScreen(false) },
         onSelectThemeMode = viewModel::updateThemeMode,
+        onSelectAppLanguage = viewModel::updateAppLanguage,
         onSelectJourneyAlertMode = viewModel::updateJourneyAlertMode,
         onToggleExpectedBusLocation = viewModel::updateUseExpectedBusLocation,
         onSelectDefaultTrackViewMode = viewModel::updateDefaultTrackViewMode,
@@ -286,6 +293,7 @@ fun CorridorScreen(
     onOpenAbout: () -> Unit,
     onCloseAbout: () -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSelectAppLanguage: (AppLanguage) -> Unit = {},
     onSelectJourneyAlertMode: (JourneyAlertMode) -> Unit,
     onToggleExpectedBusLocation: (Boolean) -> Unit,
     onSelectDefaultTrackViewMode: (LiveTrackViewMode) -> Unit,
@@ -311,10 +319,12 @@ fun CorridorScreen(
         state.showSettingsScreen -> {
             SettingsScreen(
                 themeMode = state.themeMode,
+                appLanguage = state.appLanguage,
                 journeyAlertMode = state.journeyAlertMode,
                 useExpectedBusLocation = state.useExpectedBusLocation,
                 defaultTrackViewMode = state.defaultTrackViewMode,
                 onSelectThemeMode = onSelectThemeMode,
+                onSelectAppLanguage = onSelectAppLanguage,
                 onSelectJourneyAlertMode = onSelectJourneyAlertMode,
                 onToggleExpectedBusLocation = onToggleExpectedBusLocation,
                 onSelectDefaultTrackViewMode = onSelectDefaultTrackViewMode,
@@ -448,13 +458,13 @@ private fun ServerDisconnectedScreen(
                 ) {
                     AppIconBadge(size = 36.dp)
                     Text(
-                        text = "Delhi Bus Live",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                     )
                 }
                 IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.cd_settings))
                 }
             }
         },
@@ -483,14 +493,14 @@ private fun ServerDisconnectedScreen(
             }
             Spacer(Modifier.height(18.dp))
             Text(
-                text = "Server Not Connected",
+                text = stringResource(R.string.server_disconnected_title),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Unable to reach the bus service right now. Check your internet connection or mobile data and try again.",
+                text = stringResource(R.string.server_disconnected_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -511,11 +521,11 @@ private fun ServerDisconnectedScreen(
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
                     Spacer(Modifier.width(10.dp))
-                    Text("Connecting...", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.btn_connecting), fontWeight = FontWeight.Bold)
                 } else {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Retry Connection", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.btn_retry_connection), fontWeight = FontWeight.Bold)
                 }
             }
             if (showBack) {
@@ -527,7 +537,7 @@ private fun ServerDisconnectedScreen(
                         .fillMaxWidth()
                         .height(46.dp),
                 ) {
-                    Text("Back to Route Selection")
+                    Text(stringResource(R.string.btn_back_to_route_selection))
                 }
             }
         }
@@ -593,13 +603,13 @@ private fun RouteSetupScreen(
                 ) {
                     AppIconBadge(size = 36.dp)
                     Text(
-                        text = "Delhi Bus Live",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                     )
                 }
                 IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.cd_settings))
                 }
             }
         }
@@ -636,7 +646,7 @@ private fun RouteSetupScreen(
                         shape = RoundedCornerShape(14.dp),
                         placeholder = {
                             Text(
-                                text = "Current bus stop",
+                                text = stringResource(R.string.placeholder_current_stop),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -649,7 +659,7 @@ private fun RouteSetupScreen(
                                         onSetActiveSetupField(null, 0)
                                     },
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Done")
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_done))
                                 }
                             } else {
                                 Icon(
@@ -663,7 +673,7 @@ private fun RouteSetupScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (state.originInputQuery.isNotEmpty()) {
                                     IconButton(onClick = { onOriginQueryChanged("") }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Clear start")
+                                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_start))
                                     }
                                 }
                                 IconButton(
@@ -680,7 +690,7 @@ private fun RouteSetupScreen(
                                     } else {
                                         Icon(
                                             imageVector = Icons.Filled.MyLocation,
-                                            contentDescription = "Nearest stop via GPS",
+                                            contentDescription = stringResource(R.string.cd_nearest_gps),
                                             tint = MaterialTheme.colorScheme.primary,
                                         )
                                     }
@@ -711,7 +721,7 @@ private fun RouteSetupScreen(
                         shape = RoundedCornerShape(14.dp),
                         placeholder = {
                             Text(
-                                text = "Destination bus stop",
+                                text = stringResource(R.string.placeholder_dest_stop),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -724,7 +734,7 @@ private fun RouteSetupScreen(
                                         onSetActiveSetupField(null, 0)
                                     },
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Done")
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_done))
                                 }
                             } else {
                                 Icon(
@@ -738,14 +748,14 @@ private fun RouteSetupScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (state.destQuery.isNotEmpty()) {
                                     IconButton(onClick = { onDestQueryChanged("", 0) }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Clear destination")
+                                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_dest))
                                     }
                                 }
                                 if (state.originInputQuery.isNotBlank() || state.destQuery.isNotBlank()) {
                                     IconButton(onClick = onSwapOriginAndDestination) {
                                         Icon(
                                             imageVector = Icons.Filled.SwapVert,
-                                            contentDescription = "Swap start and destination",
+                                            contentDescription = stringResource(R.string.cd_swap_stops),
                                             tint = MaterialTheme.colorScheme.primary,
                                         )
                                     }
@@ -784,7 +794,7 @@ private fun RouteSetupScreen(
                             shape = RoundedCornerShape(14.dp),
                             placeholder = {
                                 Text(
-                                    text = "Destination ${destIdx + 1}",
+                                    text = stringResource(R.string.placeholder_extra_dest, destIdx + 1),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -797,7 +807,7 @@ private fun RouteSetupScreen(
                                             onSetActiveSetupField(null, 0)
                                         },
                                     ) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Done")
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_done))
                                     }
                                 } else {
                                     Icon(
@@ -814,7 +824,7 @@ private fun RouteSetupScreen(
                                         onRemoveExtraDestination(extraIdx)
                                     },
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove destination")
+                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_remove_dest))
                                 }
                             },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -849,14 +859,14 @@ private fun RouteSetupScreen(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.Add,
-                                    contentDescription = "Add multiple destinations",
+                                    contentDescription = stringResource(R.string.btn_add_multiple_dests),
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(14.dp),
                                 )
                             }
                         }
                         Text(
-                            text = "Add multiple destinations",
+                            text = stringResource(R.string.btn_add_multiple_dests),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
@@ -888,7 +898,7 @@ private fun RouteSetupScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Show Approaching Buses",
+                            text = stringResource(R.string.btn_show_approaching_buses),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -922,9 +932,9 @@ private fun RouteSetupScreen(
                     state.isOriginSearching
                 }
                 val title = if (showGps && state.originInputQuery.isBlank()) {
-                    "Nearest starting bus stops (GPS)"
+                    stringResource(R.string.title_nearest_gps_stops)
                 } else {
-                    "Matching starting stops"
+                    stringResource(R.string.title_matching_start_stops)
                 }
                 val grouped = remember(listToShow) { groupOppositeRoadStops(listToShow) }
 
@@ -952,7 +962,7 @@ private fun RouteSetupScreen(
                         focusManager.clearFocus()
                         onSetActiveSetupField(null, 0)
                     }) {
-                        Text("Done")
+                        Text(stringResource(R.string.btn_done))
                     }
                 }
                 if (listToShow.isEmpty() && !isLoading) {
@@ -964,11 +974,10 @@ private fun RouteSetupScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         Text(
-                            text = if (state.originInputQuery.isBlank()) {
-                                "Type a stop name or tap the GPS icon to find nearby stands."
-                            } else {
-                                "No matching starting bus stops found."
-                            },
+                            text = stringResource(
+                                if (state.originInputQuery.isBlank()) R.string.empty_start_no_query
+                                else R.string.empty_start_no_match
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -1013,9 +1022,9 @@ private fun RouteSetupScreen(
                 val listToShow = if (showReachable) state.reachableDestStops else state.destSearchResults
                 val isLoading = if (showReachable) state.isLoadingReachableDests else state.isDestSearching
                 val title = if (showReachable) {
-                    "Bus stops on this side of the road (${listToShow.size})"
+                    stringResource(R.string.title_reachable_dests, listToShow.size)
                 } else {
-                    "Matching destination stops"
+                    stringResource(R.string.title_matching_dests)
                 }
                 val grouped = remember(listToShow) { groupOppositeRoadStops(listToShow) }
 
@@ -1043,7 +1052,7 @@ private fun RouteSetupScreen(
                         focusManager.clearFocus()
                         onSetActiveSetupField(null, 0)
                     }) {
-                        Text("Done")
+                        Text(stringResource(R.string.btn_done))
                     }
                 }
                 if (listToShow.isEmpty() && !isLoading) {
@@ -1055,15 +1064,14 @@ private fun RouteSetupScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         Text(
-                            text = if (activeDestQuery.isBlank()) {
-                                if (state.selectedOriginStop != null) {
-                                    "No downstream stops found on this side of the road."
-                                } else {
-                                    "Type your destination stop name above."
+                            text = stringResource(
+                                when {
+                                    activeDestQuery.isBlank() && state.selectedOriginStop != null ->
+                                        R.string.empty_dest_no_reachable
+                                    activeDestQuery.isBlank() -> R.string.empty_dest_type_above
+                                    else -> R.string.empty_dest_no_match
                                 }
-                            } else {
-                                "No matching destination stops found."
-                            },
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -1115,7 +1123,7 @@ private fun RouteSetupScreen(
                 ) {
                     item(key = "freq_routes_header") {
                         Text(
-                            text = "Frequent Routes",
+                            text = stringResource(R.string.header_frequent_routes),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
@@ -1132,7 +1140,7 @@ private fun RouteSetupScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "Your frequent Start → Destination routes will appear here for one-tap tracking.",
+                                    text = stringResource(R.string.empty_frequent_routes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(14.dp),
@@ -1212,7 +1220,7 @@ private fun FrequentRouteCard(
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "to",
+                        contentDescription = stringResource(R.string.cd_to),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp),
                     )
@@ -1229,20 +1237,18 @@ private fun FrequentRouteCard(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
-                val subtitle = buildString {
-                    if (pair.extraDests.isNotEmpty()) {
-                        append("Also: ${pair.extraDests.joinToString(", ") { it.name }} • ")
-                    }
-                    append(
-                        when {
-                            isReturnSuggestion -> "Suggested return trip"
-                            pair.count > 1 -> "Taken ${pair.count} times"
-                            else -> "Recent trip"
-                        }
-                    )
+                val alsoText = if (pair.extraDests.isNotEmpty()) {
+                    stringResource(R.string.trip_also_prefix, pair.extraDests.joinToString(", ") { it.name })
+                } else {
+                    ""
+                }
+                val tripTypeText = when {
+                    isReturnSuggestion -> stringResource(R.string.trip_suggested_return)
+                    pair.count > 1 -> stringResource(R.string.trip_taken_count, pair.count)
+                    else -> stringResource(R.string.trip_recent)
                 }
                 Text(
-                    text = subtitle,
+                    text = alsoText + tripTypeText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1256,7 +1262,9 @@ private fun FrequentRouteCard(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PushPin,
-                        contentDescription = if (pair.pinned) "Unpin route" else "Pin route",
+                        contentDescription = stringResource(
+                            if (pair.pinned) R.string.cd_unpin_route else R.string.cd_pin_route
+                        ),
                         tint = if (pair.pinned) DeepGreenAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                         modifier = Modifier.size(16.dp),
                     )
@@ -1274,7 +1282,7 @@ private fun DirectionArrowBadge(direction: CompassDirection) {
     ) {
         Icon(
             imageVector = Icons.Filled.ArrowUpward,
-            contentDescription = "Heading ${direction.label}",
+            contentDescription = stringResource(R.string.cd_heading_dir, direction.label),
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier
                 .padding(horizontal = 5.dp, vertical = 2.dp)
@@ -1381,6 +1389,7 @@ private fun StopOptionRow(
 
 @Composable
 private fun StopOptionRowContent(stop: StopDto) {
+    val context = LocalContext.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1392,7 +1401,7 @@ private fun StopOptionRowContent(stop: StopDto) {
             StopNameWithDirection(stop = stop)
             if (stop.towardsLabel.isNotBlank()) {
                 Text(
-                    text = stop.towardsLabel,
+                    text = localizedTowardsLabel(context, stop.towardsLabel),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1404,9 +1413,9 @@ private fun StopOptionRowContent(stop: StopDto) {
         if (distM != null) {
             Spacer(Modifier.width(8.dp))
             val label = if (distM < 1000.0) {
-                "${distM.roundToInt()} m"
+                stringResource(R.string.fmt_meters, distM.roundToInt())
             } else {
-                String.format(Locale.US, "%.1f km", distM / 1000.0)
+                stringResource(R.string.fmt_km, distM / 1000.0)
             }
             Surface(
                 shape = RoundedCornerShape(6.dp),
@@ -1438,14 +1447,14 @@ private fun MainTrackScreen(
 ) {
     val originDisplay = state.corridors?.origin?.name
         ?: state.selectedOriginStop?.name
-        ?: "GPS Stand"
+        ?: stringResource(R.string.label_gps_stand)
     val allDestNames = buildList {
         if (state.destQuery.isNotBlank()) add(state.destQuery.trim())
         state.extraDestinations.forEach { if (it.query.isNotBlank()) add(it.query.trim()) }
     }.distinctBy { it.lowercase() }
     val isMultiDestination = allDestNames.size > 1
     val destDisplay = state.corridors?.destinationQuery?.ifBlank { null }
-        ?: allDestNames.joinToString(", ").ifBlank { "Destination" }
+        ?: allDestNames.joinToString(", ").ifBlank { stringResource(R.string.label_destination) }
     var mapTicketDialogInfo by remember { mutableStateOf<TicketTripInfo?>(null) }
 
     mapTicketDialogInfo?.let { info ->
@@ -1505,7 +1514,7 @@ private fun MainTrackScreen(
                             )
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "to",
+                                contentDescription = stringResource(R.string.cd_to),
                                 modifier = Modifier
                                     .padding(horizontal = 5.dp)
                                     .size(14.dp),
@@ -1525,14 +1534,14 @@ private fun MainTrackScreen(
                     IconButton(onClick = onRefreshNow, modifier = Modifier.size(38.dp)) {
                         Icon(
                             Icons.Filled.Refresh,
-                            contentDescription = "Refresh",
+                            contentDescription = stringResource(R.string.cd_refresh),
                             modifier = Modifier.size(20.dp),
                         )
                     }
                     IconButton(onClick = onOpenSettings, modifier = Modifier.size(38.dp)) {
                         Icon(
                             Icons.Filled.Settings,
-                            contentDescription = "Settings",
+                            contentDescription = stringResource(R.string.cd_settings),
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -1546,14 +1555,14 @@ private fun MainTrackScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     TrackViewModePill(
-                        label = "Road View",
+                        label = stringResource(R.string.tab_road_view),
                         icon = Icons.Filled.Route,
                         selected = state.activeTrackViewMode == LiveTrackViewMode.ROAD,
                         onClick = { onSelectTrackViewMode(LiveTrackViewMode.ROAD) },
                         modifier = Modifier.weight(1f),
                     )
                     TrackViewModePill(
-                        label = "Delhi Map",
+                        label = stringResource(R.string.tab_delhi_map),
                         icon = Icons.Filled.Map,
                         selected = state.activeTrackViewMode == LiveTrackViewMode.MAP,
                         onClick = { onSelectTrackViewMode(LiveTrackViewMode.MAP) },
@@ -1568,7 +1577,7 @@ private fun MainTrackScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "Reconnecting… showing last update (${state.lastUpdatedLabel})",
+                            text = stringResource(R.string.banner_reconnecting, state.lastUpdatedLabel),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = DeepInk,
@@ -1603,9 +1612,9 @@ private fun MainTrackScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = if (alarm.triggered) {
-                                        "Alert sent for ${alarm.routeNumber} (${alarm.vehicleId})"
+                                        stringResource(R.string.banner_alarm_sent, alarm.routeNumber, alarm.vehicleId)
                                     } else {
-                                        "Watching ${alarm.routeNumber} (${alarm.vehicleId}) • alerts 1 stop earlier (locked OK)"
+                                        stringResource(R.string.banner_watching_bus, alarm.routeNumber, alarm.vehicleId)
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
@@ -1615,7 +1624,7 @@ private fun MainTrackScreen(
                                 )
                             }
                             Text(
-                                text = "Dismiss",
+                                text = stringResource(R.string.btn_dismiss),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = DeepOrchidAccent,
@@ -1653,7 +1662,11 @@ private fun MainTrackScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Live Journey (${activeSession.route.routeNumber} → ${activeSession.destinationName})",
+                                    text = stringResource(
+                                        R.string.banner_live_journey,
+                                        activeSession.route.routeNumber,
+                                        activeSession.destinationName,
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = DeepInk,
@@ -1662,7 +1675,7 @@ private fun MainTrackScreen(
                                 )
                             }
                             Text(
-                                text = "Open",
+                                text = stringResource(R.string.btn_open),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = DeepGreenAccent,
@@ -1698,10 +1711,10 @@ private fun MainTrackScreen(
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = onBackToSetup) {
-                                Text("Change Stops")
+                                Text(stringResource(R.string.btn_change_stops))
                             }
                             Button(onClick = onRefreshNow) {
-                                Text("Retry")
+                                Text(stringResource(R.string.btn_retry))
                             }
                         }
                     }
@@ -1714,13 +1727,17 @@ private fun MainTrackScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = "No direct buses from ${state.corridors.origin?.name ?: "this stop"} to $destDisplay.",
+                            text = stringResource(
+                                R.string.no_direct_buses,
+                                state.corridors.origin?.name ?: stringResource(R.string.this_stop),
+                                destDisplay,
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(10.dp))
                         OutlinedButton(onClick = onBackToSetup) {
-                            Text("Change Stops")
+                            Text(stringResource(R.string.btn_change_stops))
                         }
                     }
                 }
@@ -1781,7 +1798,7 @@ private fun MultiRoadPagerContent(
     onStartJourney: (List<String>, StopDto?) -> Unit,
 ) {
     val roads = corridors.corridors
-    val originName = corridors.origin?.name ?: "Your Stop"
+    val originName = corridors.origin?.name ?: stringResource(R.string.label_your_stop)
     var ticketDialogInfo by remember { mutableStateOf<TicketTripInfo?>(null) }
 
     ticketDialogInfo?.let { info ->
@@ -1855,8 +1872,11 @@ private fun MultiRoadPagerContent(
                 val chipEta = road.approachingBuses
                     .minOfOrNull { resolveEffectiveBusView(it, useExpectedBusLocation).etaMinutes }
                     ?: road.soonestEtaMin
-                val etaText = chipEta?.let { if (it == 0) "DUE" else "${it}m" } ?: "--"
-                val prefix = "Road ${idx + 1}"
+                val etaText = chipEta?.let {
+                    if (it == 0) stringResource(R.string.eta_due)
+                    else stringResource(R.string.eta_min_short, it)
+                } ?: "--"
+                val prefix = stringResource(R.string.road_chip_prefix, idx + 1)
                 FilterChip(
                     selected = selected,
                     onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
@@ -2005,13 +2025,13 @@ internal fun StartJourneyFooter(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Start Journey",
+                        text = stringResource(R.string.btn_start_journey),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                     )
                 }
                 Text(
-                    text = "tap after getting on bus",
+                    text = stringResource(R.string.btn_start_journey_sub),
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 11.sp,
                     color = Color.White.copy(alpha = 0.88f),
@@ -2044,14 +2064,14 @@ internal fun StartJourneyFooter(
                         modifier = Modifier.size(17.dp),
                     )
                     Text(
-                        text = "Ticket",
+                        text = stringResource(R.string.btn_ticket),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.ExtraBold,
                         color = DeepGreenAccent,
                     )
                 }
                 Text(
-                    text = "WhatsApp",
+                    text = stringResource(R.string.btn_whatsapp),
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2073,12 +2093,13 @@ private fun BusDetailsSheetContent(
     useExpectedBusLocation: Boolean,
     onToggleAlarm: () -> Unit,
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val stops = details?.stops.orEmpty()
 
     val busType = details?.vehicle?.busType?.ifBlank { bus.busType } ?: bus.busType
-    val busTypeLabel = details?.vehicle?.busTypeLabel?.ifBlank { bus.busTypeLabel }
-        ?: bus.busTypeLabel.ifBlank { "Delhi Bus" }
+    val rawBusTypeLabel = details?.vehicle?.busTypeLabel?.ifBlank { bus.busTypeLabel } ?: bus.busTypeLabel
+    val busTypeLabel = localizedBusTypeLabel(context, busType, rawBusTypeLabel)
     val drawableRes = when (busType) {
         "blue_electric" -> R.drawable.bus_blue_electric
         "orange_cluster" -> R.drawable.bus_orange_cluster
@@ -2090,8 +2111,9 @@ private fun BusDetailsSheetContent(
         ?: bus.lastStopName.ifBlank { bus.headsign }
     val baseLastPingSec = details?.vehicle?.lastPingSec ?: bus.lastPingSec
     val isAc = details?.vehicle?.isAc ?: bus.isAc
-    val fuelType = details?.vehicle?.fuelType?.ifBlank { bus.fuelType } ?: bus.fuelType
-    val acLabel = if (isAc) "AC" else "Non-AC"
+    val rawFuelType = details?.vehicle?.fuelType?.ifBlank { bus.fuelType } ?: bus.fuelType
+    val fuelType = localizedFuelLabel(context, rawFuelType)
+    val acLabel = stringResource(if (isAc) R.string.ac_label else R.string.non_ac_label)
     val isWatched = watchedAlarm?.vehicleId == bus.vehicleId
     var showWhatsAppTicketDialog by remember { mutableStateOf(false) }
 
@@ -2141,7 +2163,7 @@ private fun BusDetailsSheetContent(
     val currentNearStop = effBusView.nearStop
     val etaMin = effBusView.etaMinutes
     val distKm = effBusView.distanceKm
-    val locationUpdatedText = formatLastUpdatedAgo(baseLastPingSec + elapsedSinceLoadSec)
+    val locationUpdatedText = formatLastUpdatedAgo(context, baseLastPingSec + elapsedSinceLoadSec)
 
     // Arrival clock time (e.g. "4:15 PM")
     val arrivalClock = remember(etaMin) {
@@ -2207,7 +2229,7 @@ private fun BusDetailsSheetContent(
                     }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (fuelType == "Electric") Celadon else Periwinkle,
+                        color = if (rawFuelType.equals("Electric", ignoreCase = true)) Celadon else Periwinkle,
                     ) {
                         Text(
                             text = fuelType,
@@ -2261,7 +2283,7 @@ private fun BusDetailsSheetContent(
                     )
                 }
                 Text(
-                    text = "Route ${bus.routeNumber} → $lastStopFull",
+                    text = stringResource(R.string.route_header_fmt, bus.routeNumber, lastStopFull),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
@@ -2281,35 +2303,40 @@ private fun BusDetailsSheetContent(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
+                    val enRoute = stringResource(R.string.label_en_route)
+                    val stopsAwaySuffix = if (stopsAway != null) {
+                        stringResource(R.string.fmt_stops_away, stopsAway)
+                    } else {
+                        ""
+                    }
                     InfoLineRow(
                         icon = Icons.Filled.DirectionsBus,
                         iconTint = MaterialTheme.colorScheme.primary,
-                        label = if (useExpectedBusLocation) "Expected near: " else "Last seen near: ",
-                        value = buildString {
-                            append(currentNearStop.ifBlank { "En route" })
-                            if (stopsAway != null) append(" ($stopsAway stops away)")
-                        },
+                        label = stringResource(
+                            if (useExpectedBusLocation) R.string.label_expected_near else R.string.label_last_seen_near
+                        ),
+                        value = currentNearStop.ifBlank { enRoute } + stopsAwaySuffix,
                     )
                     InfoLineRow(
                         icon = Icons.Filled.AccessTime,
                         iconTint = DeepGreenAccent,
-                        label = "Time to reach your stop: ",
+                        label = stringResource(R.string.label_time_to_stop),
                         value = if (etaMin == 0) {
-                            "Arriving now ($distKm km)"
+                            stringResource(R.string.val_arriving_now, distKm.toString())
                         } else {
-                            "~$etaMin min (arrives $arrivalClock • $distKm km)"
+                            stringResource(R.string.val_eta_clock, etaMin, arrivalClock, distKm.toString())
                         },
                     )
                     InfoLineRow(
                         icon = Icons.Filled.Update,
                         iconTint = DeepBlueAccent,
-                        label = "Location updated: ",
+                        label = stringResource(R.string.label_location_updated),
                         value = locationUpdatedText,
                     )
                     InfoLineRow(
                         icon = Icons.Filled.Flag,
                         iconTint = DeepOrchidAccent,
-                        label = "Last stop: ",
+                        label = stringResource(R.string.label_last_stop),
                         value = lastStopFull,
                     )
 
@@ -2341,11 +2368,9 @@ private fun BusDetailsSheetContent(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isWatched) {
-                                    "Alarm active • alerts 1 stop earlier (even locked)"
-                                } else {
-                                    "Alert me 1 stop before my stop (works if locked)"
-                                },
+                                text = stringResource(
+                                    if (isWatched) R.string.alarm_active_btn else R.string.alarm_set_btn
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isWatched) DeepInk else MaterialTheme.colorScheme.onSurface,
@@ -2376,7 +2401,7 @@ private fun BusDetailsSheetContent(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Buy Ticket on WhatsApp",
+                                text = stringResource(R.string.btn_buy_ticket_whatsapp),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -2389,7 +2414,7 @@ private fun BusDetailsSheetContent(
 
         item(key = "full_route_header") {
             Text(
-                text = "Full Route (${details?.totalStops ?: "..."} stops)",
+                text = stringResource(R.string.header_full_route, (details?.totalStops ?: "...").toString()),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 4.dp),
@@ -2473,13 +2498,13 @@ private fun BusDetailsSheetContent(
     }
 }
 
-private fun formatLastUpdatedAgo(seconds: Int): String {
+private fun formatLastUpdatedAgo(context: Context, seconds: Int): String {
     val safeSec = seconds.coerceAtLeast(0)
     return when {
-        safeSec <= 5 -> "Just now"
-        safeSec < 60 -> "$safeSec sec ago"
-        safeSec < 120 -> "1 min ago"
-        else -> "${safeSec / 60} min ago"
+        safeSec <= 5 -> context.getString(R.string.just_now)
+        safeSec < 60 -> context.getString(R.string.sec_ago, safeSec)
+        safeSec < 120 -> context.getString(R.string.one_min_ago)
+        else -> context.getString(R.string.min_ago, safeSec / 60)
     }
 }
 
@@ -2575,10 +2600,10 @@ private fun RouteStopTimelineRow(stop: RouteStopDetailDto) {
             )
 
             val badgeText = when {
-                stop.isCurrentStop -> "BUS HERE"
-                stop.isOriginStop -> "YOUR STAND"
-                stop.isDestinationStop -> "GET OFF"
-                stop.isLastStop -> "LAST STOP"
+                stop.isCurrentStop -> stringResource(R.string.badge_bus_here)
+                stop.isOriginStop -> stringResource(R.string.badge_your_stand)
+                stop.isDestinationStop -> stringResource(R.string.badge_get_off)
+                stop.isLastStop -> stringResource(R.string.badge_last_stop)
                 else -> null
             }
             if (badgeText != null) {

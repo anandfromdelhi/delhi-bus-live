@@ -21,9 +21,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.delhibus.live.R
+import com.delhibus.live.currentLanguageTag
 import com.delhibus.live.location.JourneyEstimateSnapshot
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.ui.corridor.OPENFREEMAP_DARK_STYLE
@@ -147,6 +151,8 @@ fun DelhiJourneyMapView(
 ) {
     val isDark = LocalIsDarkTheme.current
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val langTag = context.currentLanguageTag()
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
 
     val bitmapCache = remember { HashMap<String, Bitmap>() }
@@ -311,21 +317,26 @@ fun DelhiJourneyMapView(
         } else {
             FeatureCollection.fromFeatures(emptyList())
         }
-        if (style.getImage(J_DEST_IMG_ID) == null) {
-            val bmp = bitmapCache.getOrPut(J_DEST_IMG_ID) {
+        val curLang = context.currentLanguageTag()
+        val destImgId = "${J_DEST_IMG_ID}_$curLang"
+        if (style.getImage(destImgId) == null) {
+            val bmp = bitmapCache.getOrPut(destImgId) {
                 createMapTextBadgeBitmap(
-                    label = "GET OFF",
+                    label = context.getString(R.string.badge_get_off),
                     fillHex = "#8B3D7E",
                     textHex = "#FFFFFF",
                     borderHex = "#FFFFFF",
                     densityScale = density.density,
                 )
             }
-            style.addImage(J_DEST_IMG_ID, bmp)
+            style.addImage(destImgId, bmp)
         }
         val destSrc = style.getSourceAs<GeoJsonSource>(J_DEST_SRC)
         if (destSrc != null) {
             destSrc.setGeoJson(destFc)
+            style.getLayerAs<SymbolLayer>(J_DEST_LABEL_LAYER)?.setProperties(
+                PropertyFactory.iconImage(destImgId),
+            )
         } else {
             style.addSource(GeoJsonSource(J_DEST_SRC, destFc))
             style.addLayer(
@@ -338,7 +349,7 @@ fun DelhiJourneyMapView(
             )
             style.addLayer(
                 SymbolLayer(J_DEST_LABEL_LAYER, J_DEST_SRC).withProperties(
-                    PropertyFactory.iconImage(J_DEST_IMG_ID),
+                    PropertyFactory.iconImage(destImgId),
                     PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                     PropertyFactory.iconOffset(arrayOf(0f, -13f)),
                     PropertyFactory.iconAllowOverlap(true),
@@ -354,22 +365,25 @@ fun DelhiJourneyMapView(
         } else {
             FeatureCollection.fromFeatures(emptyList())
         }
-        val busImgKey = "${J_BUS_IMG_ID}_${latestRoute.routeNumber}"
-        if (style.getImage(J_BUS_IMG_ID) == null) {
+        val busImgKey = "${J_BUS_IMG_ID}_${latestRoute.routeNumber}_$curLang"
+        if (style.getImage(busImgKey) == null) {
             val bmp = bitmapCache.getOrPut(busImgKey) {
                 createMapPointerPillBitmap(
-                    label = "Bus ${latestRoute.routeNumber}",
+                    label = context.getString(R.string.chip_bus_route, latestRoute.routeNumber),
                     fillHex = "#B9FBC0",
                     borderHex = "#15803D",
                     strokeDp = 2.2f,
                     densityScale = density.density,
                 )
             }
-            style.addImage(J_BUS_IMG_ID, bmp)
+            style.addImage(busImgKey, bmp)
         }
         val busSrc = style.getSourceAs<GeoJsonSource>(J_BUS_SRC)
         if (busSrc != null) {
             busSrc.setGeoJson(busFc)
+            style.getLayerAs<SymbolLayer>(J_BUS_LABEL_LAYER)?.setProperties(
+                PropertyFactory.iconImage(busImgKey),
+            )
         } else {
             style.addSource(GeoJsonSource(J_BUS_SRC, busFc))
             style.addLayer(
@@ -386,7 +400,7 @@ fun DelhiJourneyMapView(
             )
             style.addLayer(
                 SymbolLayer(J_BUS_LABEL_LAYER, J_BUS_SRC).withProperties(
-                    PropertyFactory.iconImage(J_BUS_IMG_ID),
+                    PropertyFactory.iconImage(busImgKey),
                     PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                     PropertyFactory.iconOffset(arrayOf(0f, -13f)),
                     PropertyFactory.iconAllowOverlap(true),
@@ -405,7 +419,7 @@ fun DelhiJourneyMapView(
         }
     }
 
-    LaunchedEffect(splitLines, busPos, currentIdx, activeStyleRef) {
+    LaunchedEffect(splitLines, busPos, currentIdx, activeStyleRef, langTag) {
         val style = activeStyleRef ?: return@LaunchedEffect
         syncJourneyStyle(style)
         val map = mapLibreRef
@@ -454,7 +468,7 @@ fun DelhiJourneyMapView(
         ) {
             Icon(
                 imageVector = Icons.Filled.MyLocation,
-                contentDescription = "Center map on your journey",
+                contentDescription = stringResource(R.string.cd_center_map),
                 modifier = Modifier.size(20.dp),
             )
         }

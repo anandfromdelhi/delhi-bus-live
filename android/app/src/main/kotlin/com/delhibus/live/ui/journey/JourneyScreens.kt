@@ -76,11 +76,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.delhibus.live.R
+import com.delhibus.live.localizedFormatDistance
 import com.delhibus.live.model.JourneyPositionSource
 import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneyStopDto
@@ -158,8 +162,8 @@ fun JourneyTrackScreen(
     if (showEndConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showEndConfirmDialog = false },
-            title = { Text("End Journey?") },
-            text = { Text("Stop live journey tracking and view your journey summary?") },
+            title = { Text(stringResource(R.string.dialog_end_journey_title)) },
+            text = { Text(stringResource(R.string.dialog_end_journey_body)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -167,12 +171,12 @@ fun JourneyTrackScreen(
                         onEndJourney()
                     }
                 ) {
-                    Text("End Journey")
+                    Text(stringResource(R.string.btn_end_journey))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showEndConfirmDialog = false }) {
-                    Text("Continue")
+                    Text(stringResource(R.string.btn_continue))
                 }
             },
         )
@@ -204,7 +208,8 @@ fun JourneyTrackScreen(
                             color = Celadon,
                         ) {
                             Text(
-                                text = activeRoute?.routeNumber?.ifBlank { "BUS" } ?: "BUS",
+                                text = activeRoute?.routeNumber?.ifBlank { stringResource(R.string.map_pin_bus) }
+                                    ?: stringResource(R.string.map_pin_bus),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = DeepInk,
@@ -214,12 +219,12 @@ fun JourneyTrackScreen(
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Live Journey",
+                                text = stringResource(R.string.label_live_journey),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "${session?.originName ?: "Start"} → ${session?.destinationName ?: "Destination"}",
+                                text = "${session?.originName ?: stringResource(R.string.label_start)} → ${session?.destinationName ?: stringResource(R.string.label_destination)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -235,7 +240,7 @@ fun JourneyTrackScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
-                            text = "End Journey",
+                            text = stringResource(R.string.btn_end_journey),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.error,
@@ -258,7 +263,7 @@ fun JourneyTrackScreen(
                                 onClick = { onSelectRouteOption(option) },
                                 label = {
                                     Text(
-                                        text = "Bus ${option.routeNumber}",
+                                        text = stringResource(R.string.chip_bus_route, option.routeNumber),
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     )
                                 },
@@ -275,14 +280,14 @@ fun JourneyTrackScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         TrackViewModePill(
-                            label = "Timeline",
+                            label = stringResource(R.string.tab_timeline),
                             icon = Icons.Filled.Route,
                             selected = journeyViewMode == LiveTrackViewMode.ROAD,
                             onClick = { journeyViewMode = LiveTrackViewMode.ROAD },
                             modifier = Modifier.weight(1f),
                         )
                         TrackViewModePill(
-                            label = "Delhi Map",
+                            label = stringResource(R.string.tab_delhi_map),
                             icon = Icons.Filled.Map,
                             selected = journeyViewMode == LiveTrackViewMode.MAP,
                             onClick = { journeyViewMode = LiveTrackViewMode.MAP },
@@ -332,7 +337,7 @@ fun JourneyTrackScreen(
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "Buy Ticket",
+                                        text = stringResource(R.string.btn_buy_ticket),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = DeepInk,
@@ -372,9 +377,9 @@ fun JourneyTrackScreen(
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     val alertLabel = if (customAlertIndices.isNotEmpty()) {
-                                        "Add Alert (${customAlertIndices.size})"
+                                        stringResource(R.string.btn_add_alert_count, customAlertIndices.size)
                                     } else {
-                                        "Add Alert"
+                                        stringResource(R.string.btn_add_alert)
                                     }
                                     Text(
                                         text = alertLabel,
@@ -421,7 +426,7 @@ fun JourneyTrackScreen(
                         CircularProgressIndicator()
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Loading journey route stops...",
+                            text = stringResource(R.string.loading_journey_stops),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -442,7 +447,7 @@ fun JourneyTrackScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = onBackToTracker) {
-                            Text("Back to Tracker")
+                            Text(stringResource(R.string.btn_back_to_tracker))
                         }
                     }
                 }
@@ -526,7 +531,7 @@ fun JourneyTrackScreen(
 
                     if (isLost) {
                         Text(
-                            text = "No GPS",
+                            text = stringResource(R.string.label_no_gps),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -553,11 +558,12 @@ private fun JourneyLiveStatusStrip(
     etaDestSec: Int,
     distToDestM: Double,
 ) {
+    val context = LocalContext.current
     val (sourceIcon, sourceLabel, sourceBg) = when (estimateSource) {
-        JourneyPositionSource.GPS -> Triple(Icons.Filled.GpsFixed, "Live GPS", Celadon)
-        JourneyPositionSource.CELL_TOWER -> Triple(Icons.Filled.LocationSearching, "Cell Tower", SkyBlueLight)
-        JourneyPositionSource.DEAD_RECKONING -> Triple(Icons.Filled.LocationSearching, "Estimating", SkyBlueLight)
-        JourneyPositionSource.UNAVAILABLE -> Triple(Icons.Filled.GpsOff, "Signal Needed", PinkOrchid)
+        JourneyPositionSource.GPS -> Triple(Icons.Filled.GpsFixed, stringResource(R.string.status_live_gps), Celadon)
+        JourneyPositionSource.CELL_TOWER -> Triple(Icons.Filled.LocationSearching, stringResource(R.string.status_cell_tower), SkyBlueLight)
+        JourneyPositionSource.DEAD_RECKONING -> Triple(Icons.Filled.LocationSearching, stringResource(R.string.status_estimating), SkyBlueLight)
+        JourneyPositionSource.UNAVAILABLE -> Triple(Icons.Filled.GpsOff, stringResource(R.string.status_signal_needed), PinkOrchid)
     }
     val minsLeft = ceil(etaDestSec / 60.0).toInt().coerceAtLeast(if (stopsLeft == 0) 0 else 1)
 
@@ -597,7 +603,12 @@ private fun JourneyLiveStatusStrip(
             }
 
             Text(
-                text = "$stopsLeft stops left • ~$minsLeft min • ${JourneyNotifier.formatDistance(distToDestM)}",
+                text = stringResource(
+                    R.string.journey_status_summary,
+                    stopsLeft,
+                    minsLeft,
+                    localizedFormatDistance(context, distToDestM),
+                ),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -636,17 +647,15 @@ private fun DestinationPreAlertToggleStrip(
                 )
                 Column {
                     Text(
-                        text = "Alert before destination",
+                        text = stringResource(R.string.alert_before_dest_title),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = if (enabled) {
-                            "Sound & vibrate before 3rd & 2nd last stop (even locked)"
-                        } else {
-                            "Off for this trip — tap to turn on"
-                        },
+                        text = stringResource(
+                            if (enabled) R.string.alert_before_dest_on else R.string.alert_before_dest_off
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -667,6 +676,7 @@ private fun FlashingDestinationBanner(
     minutesLeft: Int,
     distLeftM: Double,
 ) {
+    val context = LocalContext.current
     val transition = rememberInfiniteTransition(label = "destFlash")
     val bgColor by transition.animateColor(
         initialValue = Celadon,
@@ -696,7 +706,12 @@ private fun FlashingDestinationBanner(
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                text = "Next stop is destination: $destName (~$minutesLeft min • ${JourneyNotifier.formatDistance(distLeftM)} left)",
+                text = stringResource(
+                    R.string.banner_next_stop_dest,
+                    destName,
+                    minutesLeft,
+                    localizedFormatDistance(context, distLeftM),
+                ),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.ExtraBold,
                 color = DeepInk,
@@ -719,6 +734,7 @@ private fun JourneyStopTrackRow(
     hasCustomAlert: Boolean = false,
     onToggleAlert: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val transition = rememberInfiniteTransition(label = "currentBeacon")
     val pulseAlpha by transition.animateFloat(
         initialValue = 0.25f,
@@ -765,7 +781,7 @@ private fun JourneyStopTrackRow(
             contentAlignment = Alignment.TopEnd,
         ) {
             Text(
-                text = JourneyNotifier.formatDistance(stop.distanceFromOriginM),
+                text = localizedFormatDistance(context, stop.distanceFromOriginM),
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -865,7 +881,7 @@ private fun JourneyStopTrackRow(
                                 modifier = Modifier.size(10.dp),
                             )
                             Text(
-                                text = "ALERT",
+                                text = stringResource(R.string.badge_alert),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -880,7 +896,7 @@ private fun JourneyStopTrackRow(
                         color = Celadon,
                     ) {
                         Text(
-                            text = "CURRENT",
+                            text = stringResource(R.string.badge_current),
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -894,7 +910,7 @@ private fun JourneyStopTrackRow(
                         color = PinkOrchid,
                     ) {
                         Text(
-                            text = "DEST",
+                            text = stringResource(R.string.map_pin_dest),
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -904,7 +920,7 @@ private fun JourneyStopTrackRow(
                     }
                 } else if (isPrevious) {
                     Text(
-                        text = "Passed",
+                        text = stringResource(R.string.label_passed),
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -915,7 +931,11 @@ private fun JourneyStopTrackRow(
             if (isCurrent && !isLastRow && nextStopEtaSec != null && nextStopDistM != null) {
                 val mins = ceil(nextStopEtaSec / 60.0).toInt().coerceAtLeast(1)
                 Text(
-                    text = "Next stop in ~$mins min (${JourneyNotifier.formatDistance(nextStopDistM)})",
+                    text = stringResource(
+                        R.string.next_stop_eta,
+                        mins,
+                        localizedFormatDistance(context, nextStopDistM),
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = DeepGreenAccent,
@@ -936,6 +956,7 @@ private fun AddJourneyAlertDialog(
     onToggleStopAlert: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     val upcomingStops = remember(stops, currentStopIndex) {
         stops.mapIndexedNotNull { idx, stop ->
             if (idx > currentStopIndex) idx to stop else null
@@ -944,7 +965,7 @@ private fun AddJourneyAlertDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Journey Alerts") },
+        title = { Text(stringResource(R.string.dialog_journey_alerts_title)) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -964,12 +985,12 @@ private fun AddJourneyAlertDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Alert before destination",
+                                text = stringResource(R.string.alert_before_dest_title),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "3rd, 2nd & 1st stop before destination",
+                                text = stringResource(R.string.dialog_journey_alerts_dest_sub),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -983,14 +1004,14 @@ private fun AddJourneyAlertDialog(
                 }
 
                 Text(
-                    text = "Or tap stops to wake you up before arrival:",
+                    text = stringResource(R.string.dialog_journey_alerts_pick_stops),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
                 if (upcomingStops.isEmpty()) {
                     Text(
-                        text = "No upcoming stops left.",
+                        text = stringResource(R.string.dialog_journey_alerts_no_stops),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1025,7 +1046,7 @@ private fun AddJourneyAlertDialog(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = JourneyNotifier.formatDistance(stop.distanceFromOriginM),
+                                        text = localizedFormatDistance(context, stop.distanceFromOriginM),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1039,7 +1060,7 @@ private fun AddJourneyAlertDialog(
         },
         confirmButton = {
             Button(onClick = onDismiss) {
-                Text("Done")
+                Text(stringResource(R.string.btn_done))
             }
         },
     )
@@ -1051,12 +1072,14 @@ fun JourneyEndScreen(
     onBackToTracker: () -> Unit,
     onPlanReturnJourney: () -> Unit,
 ) {
+    val context = LocalContext.current
     BackHandler(onBack = onBackToTracker)
 
-    val durationText = remember(summary.durationSec) {
+    val durationText = remember(summary.durationSec, context) {
         val mins = summary.durationSec / 60L
         val secs = summary.durationSec % 60L
-        if (mins > 0) "${mins}m ${secs}s" else "${secs}s"
+        if (mins > 0) context.getString(R.string.fmt_duration_min_sec, mins, secs)
+        else context.getString(R.string.fmt_duration_sec, secs)
     }
 
     Scaffold(
@@ -1080,7 +1103,9 @@ fun JourneyEndScreen(
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                text = if (summary.arrivedAtDestination) "Destination Reached!" else "Journey Ended",
+                text = stringResource(
+                    if (summary.arrivedAtDestination) R.string.journey_dest_reached else R.string.journey_ended
+                ),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold,
             )
@@ -1094,7 +1119,7 @@ fun JourneyEndScreen(
                     color = Celadon,
                 ) {
                     Text(
-                        text = summary.routeNumber.ifBlank { "Bus" },
+                        text = summary.routeNumber.ifBlank { stringResource(R.string.map_pin_bus) },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = DeepInk,
@@ -1135,9 +1160,15 @@ fun JourneyEndScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SummaryMetricRow("Duration", durationText)
-                    SummaryMetricRow("Distance tracked", JourneyNotifier.formatDistance(summary.distanceTraveledM))
-                    SummaryMetricRow("Stops covered", "${summary.stopsCompleted} / ${summary.totalStops}")
+                    SummaryMetricRow(stringResource(R.string.metric_duration), durationText)
+                    SummaryMetricRow(
+                        stringResource(R.string.metric_distance_tracked),
+                        localizedFormatDistance(context, summary.distanceTraveledM),
+                    )
+                    SummaryMetricRow(
+                        stringResource(R.string.metric_stops_covered),
+                        "${summary.stopsCompleted} / ${summary.totalStops}",
+                    )
                 }
             }
 
@@ -1156,7 +1187,7 @@ fun JourneyEndScreen(
                 Icon(Icons.Filled.DirectionsBus, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Back to Bus Tracker",
+                    text = stringResource(R.string.btn_back_to_bus_tracker),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -1172,7 +1203,7 @@ fun JourneyEndScreen(
                 Icon(Icons.Filled.SwapHoriz, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Plan Return Journey",
+                    text = stringResource(R.string.btn_plan_return_journey),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                 )
