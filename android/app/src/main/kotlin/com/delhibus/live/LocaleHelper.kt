@@ -1,7 +1,10 @@
 package com.delhibus.live
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.AssetManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import com.delhibus.live.model.AppLanguage
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -25,7 +28,21 @@ internal fun Context.localizedFor(language: AppLanguage = resolveSavedAppLanguag
     if (currentLocale?.language == targetLocale.language) return this
     val config = Configuration(resources.configuration)
     config.setLocale(targetLocale)
-    return createConfigurationContext(config)
+    val localizedResources = createConfigurationContext(config).resources
+    return LocalizedContextWrapper(this, localizedResources)
+}
+
+/**
+ * Wraps [base] so Android Activity/View callers still find the original ContextWrapper chain
+ * (Activity, Theme, WindowToken, ActivityResultRegistryOwner) while reading [localizedRes].
+ */
+internal class LocalizedContextWrapper(
+    base: Context,
+    private val localizedRes: Resources,
+) : ContextWrapper(base) {
+    override fun getResources(): Resources = localizedRes
+
+    override fun getAssets(): AssetManager = localizedRes.assets
 }
 
 internal fun Context.currentLanguageTag(): String {

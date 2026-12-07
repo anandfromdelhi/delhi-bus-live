@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -82,6 +84,8 @@ class MainActivity : ComponentActivity() {
       CompositionLocalProvider(
         LocalContext provides localizedContext,
         LocalConfiguration provides localizedContext.resources.configuration,
+        LocalActivityResultRegistryOwner provides this@MainActivity,
+        LocalOnBackPressedDispatcherOwner provides this@MainActivity,
       ) {
         DelhiBusLiveTheme(darkTheme = isDarkTheme) {
           var showSplash by rememberSaveable { mutableStateOf(true) }
