@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Delhi Bus Live — Telemetry &amp; Crash Console</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121c2f;
+      --card-2: #18253d;
+      --border: #253655;
+      --text: #e6eefc;
+      --muted: #8ea3c7;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 18px 16px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .title-block h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .subtitle {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .tabs {
+      display: inline-flex;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+    }
+    .tab-btn, .btn {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      padding: 7px 13px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #071324;
+    }
+    .btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn:hover { background: var(--card-2); }
+    .btn-danger { color: #fca5a5; border-color: #7f1d1d; }
+
+    .live-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .live-pill {
+      background: linear-gradient(135deg, #0f2438, #121c2f);
+      border: 1px solid #1e4366;
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.22);
+      margin-right: 7px;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .kpi-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .kpi-val {
+      font-size: 1.65rem;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+    .kpi-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 1rem;
+      color: #dbeafe;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .chart-box {
+      position: relative;
+      height: 250px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 7px 6px;
+      border-bottom: 1px solid #1e2d47;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.78rem;
+    }
+    td.num, th.num { text-align: right; }
+    .bar-row {
+      margin-bottom: 9px;
+      font-size: 0.85rem;
+    }
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 3px;
+    }
+    .bar-track {
+      height: 7px;
+      background: #1b2944;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+    }
+
+    .issue-card {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .issue-card.resolved { opacity: 0.58; }
+    .issue-head {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .badge-fatal { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #ef4444; }
+    .badge-bug { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid #f59e0b; }
+    .badge-ok { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid #22c55e; }
+    .issue-msg {
+      margin: 6px 0;
+      font-size: 0.88rem;
+      color: #cbd5e1;
+      word-break: break-word;
+    }
+    .issue-meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    details {
+      margin-top: 8px;
+    }
+    summary {
+      cursor: pointer;
+      font-size: 0.82rem;
+      color: var(--accent);
+      user-select: none;
+    }
+    pre {
+      background: #080e1a;
+      border: 1px solid #1e2d47;
+      border-radius: 8px;
+      padding: 10px;
+      overflow-x: auto;
+      font-size: 0.77rem;
+      color: #cbd5e1;
+      max-height: 280px;
+    }
+    .crumbs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 0;
+    }
+    .crumb {
+      background: #0b1424;
+      border: 1px solid #283a5c;
+      border-radius: 6px;
+      padding: 2px 7px;
+      font-size: 0.74rem;
+      color: #93c5fd;
+    }
+    .empty {
+      color: var(--muted);
+      font-size: 0.86rem;
+      padding: 10px 0;
+    }
+    .filter-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 640px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-block">
+      <h1>Delhi Bus Live &middot; Private Console</h1>
+      <div class="subtitle" id="metaLine">Loading telemetry...</div>
+    </div>
+    <div class="controls">
+      <div class="tabs" id="rangeTabs">
+        <button class="tab-btn" data-range="today">Today</button>
+        <button class="tab-btn active" data-range="7d">Last 7 Days</button>
+        <button class="tab-btn" data-range="30d">Last 30 Days</button>
+      </div>
+      <button class="btn" id="refreshBtn">Refresh</button>
+      <button class="btn btn-danger" id="logoutBtn">Logout</button>
+    </div>
+  </header>
+
+  <section class="live-strip">
+    <div class="live-pill">
+      <div>
+        <div class="kpi-label"><span class="dot"></span>Live Now (5 min)</div>
+        <div class="kpi-val" id="live5m">-</div>
+      </div>
+      <div class="kpi-sub">Active devices</div>
+    </div>
+    <div class="live-pill">
+      <div>
+        <div class="kpi-label">Recently Active (15 min)</div>
+        <div class="kpi-val" id="live15m">-</div>
+      </div>
+      <div class="kpi-sub">Polling / events</div>
+    </div>
+    <div class="live-pill">
+      <div>
+        <div class="kpi-label">Live Bus Journeys</div>
+        <div class="kpi-val" id="liveJourneys">-</div>
+      </div>
+      <div class="kpi-sub">Ongoing trips</div>
+    </div>
+  </section>
+
+  <section class="kpi-grid">
+    <div class="card">
+      <div class="kpi-label">Active Users</div>
+      <div class="kpi-val" id="kpiActiveUsers">-</div>
+      <div class="kpi-sub" id="kpiNewRet">-</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Total Installs</div>
+      <div class="kpi-val" id="kpiTotalInstalls">-</div>
+      <div class="kpi-sub">All time</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">App Sessions</div>
+      <div class="kpi-val" id="kpiSessions">-</div>
+      <div class="kpi-sub" id="kpiSearches">- searches</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Journeys Started</div>
+      <div class="kpi-val" id="kpiJourneys">-</div>
+      <div class="kpi-sub">Selected range</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Crash-Free Users</div>
+      <div class="kpi-val" id="kpiCrashFree">-</div>
+      <div class="kpi-sub" id="kpiCrashCounts">-</div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2>Users &amp; Events Trend <span class="kpi-sub" id="trendUnit"></span></h2>
+      <div class="chart-box"><canvas id="trendChart"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Android OS &amp; Device Brands</h2>
+      <div class="grid-2" style="margin-bottom:0; gap:12px;">
+        <div>
+          <div class="kpi-sub" style="margin-bottom:8px;">Android Versions</div>
+          <div id="osList"></div>
+        </div>
+        <div>
+          <div class="kpi-sub" style="margin-bottom:8px;">Device Brands</div>
+          <div id="brandList"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid-3">
+    <div class="card">
+      <h2>App Versions &amp; Preferences</h2>
+      <div class="kpi-sub" style="margin-bottom:6px;">App Version</div>
+      <div id="verList"></div>
+      <div class="kpi-sub" style="margin:10px 0 6px;">UI Language</div>
+      <div id="langList"></div>
+      <div class="kpi-sub" style="margin:10px 0 6px;">Track View Mode</div>
+      <div id="viewList"></div>
+    </div>
+    <div class="card">
+      <h2>Most Used Features</h2>
+      <table>
+        <thead><tr><th>Feature / Event</th><th class="num">Uses</th><th class="num">Users</th></tr></thead>
+        <tbody id="featuresBody"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Top Searched Destinations &amp; Corridors</h2>
+      <div class="kpi-sub" style="margin-bottom:6px;">Destinations</div>
+      <div id="destList"></div>
+      <div class="kpi-sub" style="margin:12px 0 6px;">Origin &rarr; Destination Pairs</div>
+      <div id="corridorList"></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:16px;">
+    <h2>Top Device Models &amp; Screens</h2>
+    <div class="grid-2" style="margin-bottom:0;">
+      <div id="modelList"></div>
+      <div id="screenList"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Crash &amp; Bug Scanner</span>
+      <span class="filter-pills">
+        <button class="tab-btn active" data-issue-filter="open">Unresolved</button>
+        <button class="tab-btn" data-issue-filter="fatal">Fatal Only</button>
+        <button class="tab-btn" data-issue-filter="bugs">Non-Fatal Bugs</button>
+        <button class="tab-btn" data-issue-filter="all">All</button>
+      </span>
+    </h2>
+    <div id="issuesContainer"></div>
+  </section>
+</div>
+
+<script>
+  let currentRange = '7d';
+  let currentIssueFilter = 'open';
+  let lastData = null;
+  let trendChart = null;
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderBars(elId, items, color) {
+    const el = document.getElementById(elId);
+    if (!items || !items.length) {
+      el.innerHTML = '<div class="empty">No data yet</div>';
+      return;
+    }
+    const maxVal = Math.max(...items.map(i => i.count), 1);
+    el.innerHTML = items.map(i => {
+      const pct = Math.round((i.count / maxVal) * 100);
+      return `<div class="bar-row">
+        <div class="bar-meta"><span>${esc(i.label)}</span><strong>${i.count}</strong></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color || 'var(--accent)'}"></div></div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderTrend(ts, range) {
+    document.getElementById('trendUnit').textContent = range === 'today' ? 'Hourly (IST)' : 'Daily (IST)';
+    if (typeof Chart === 'undefined') return;
+    const ctx = document.getElementById('trendChart');
+    if (trendChart) trendChart.destroy();
+    trendChart = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: ts.labels,
+        datasets: [
+          {
+            label: 'Active Users',
+            data: ts.active_users,
+            backgroundColor: 'rgba(56, 189, 248, 0.72)',
+            borderRadius: 4,
+          },
+          {
+            label: 'Fatal Crashes',
+            data: ts.crashes,
+            backgroundColor: 'rgba(239, 68, 68, 0.85)',
+            borderRadius: 4,
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: '#cbd5e1' } } },
+        scales: {
+          x: { ticks: { color: '#8ea3c7', maxRotation: 45 }, grid: { color: 'rgba(255,255,255,0.05)' } },
+          y: { beginAtZero: true, ticks: { color: '#8ea3c7', precision: 0 }, grid: { color: 'rgba(255,255,255,0.07)' } }
+        }
+      }
+    });
+  }
+
+  function renderIssues(issues) {
+    const container = document.getElementById('issuesContainer');
+    const filtered = (issues || []).filter(it => {
+      if (currentIssueFilter === 'open') return !it.resolved;
+      if (currentIssueFilter === 'fatal') return it.is_fatal;
+      if (currentIssueFilter === 'bugs') return !it.is_fatal;
+      return true;
+    });
+    if (!filtered.length) {
+      container.innerHTML = '<div class="empty">No matching crashes or bug reports in this range.</div>';
+      return;
+    }
+    container.innerHTML = filtered.map(it => {
+      const badge = it.resolved
+        ? '<span class="badge badge-ok">Resolved</span>'
+        : (it.is_fatal ? '<span class="badge badge-fatal">Fatal Crash</span>' : '<span class="badge badge-bug">Non-Fatal Bug</span>');
+      const crumbs = (it.breadcrumbs || []).map(c => `<span class="crumb">${esc(c)}</span>`).join('');
+      return `<div class="issue-card ${it.resolved ? 'resolved' : ''}">
+        <div class="issue-head">
+          <div>${badge} <strong>${esc(it.error_type)}</strong> &middot; <span style="color:var(--muted)">${esc(it.screen)}</span></div>
+          <div>
+            <button class="btn" onclick="toggleResolve('${esc(it.fingerprint)}', ${!it.resolved})">
+              ${it.resolved ? 'Reopen' : 'Mark Resolved'}
+            </button>
+          </div>
+        </div>
+        <div class="issue-msg">${esc(it.error_message || '(no message)')}</div>
+        <div class="issue-meta">
+          <span><strong>${it.occurrences}</strong> hits</span>
+          <span><strong>${it.affected_users}</strong> users</span>
+          <span>Last: ${esc(it.last_seen_ist)}</span>
+          <span>Device: ${esc(it.sample_device)}</span>
+          <span>Lang: ${esc(it.sample_locale)}</span>
+          <span>Versions: ${esc((it.app_versions || []).join(', '))}</span>
+        </div>
+        <details>
+          <summary>Stack trace, breadcrumbs &amp; context (#${esc(it.fingerprint)})</summary>
+          ${crumbs ? `<div class="crumbs">${crumbs}</div>` : ''}
+          <pre>${esc(it.stack_trace || '(no stack trace)')}</pre>
+          ${it.context && Object.keys(it.context).length ? `<pre>${esc(JSON.stringify(it.context, null, 2))}</pre>` : ''}
+        </details>
+      </div>`;
+    }).join('');
+  }
+
+  async function toggleResolve(fp, resolved) {
+    const res = await fetch(`/admin/telemetry/issues/${encodeURIComponent(fp)}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resolved })
+    });
+    if (res.status === 401) { window.location.reload(); return; }
+    await loadData();
+  }
+
+  async function loadData() {
+    const res = await fetch(`/admin/telemetry/summary?range=${encodeURIComponent(currentRange)}`);
+    if (res.status === 401) {
+      window.location.reload();
+      return;
+    }
+    const d = await res.json();
+    lastData = d;
+    document.getElementById('metaLine').textContent =
+      `DB: ${d.backend} · Updated: ${d.generated_at_ist}`;
+    document.getElementById('live5m').textContent = d.live.active_5m;
+    document.getElementById('live15m').textContent = d.live.active_15m;
+    document.getElementById('liveJourneys').textContent = d.live.active_journeys;
+
+    const o = d.overview;
+    document.getElementById('kpiActiveUsers').textContent = o.active_users;
+    document.getElementById('kpiNewRet').textContent = `${o.new_installs} new · ${o.returning_users} returning`;
+    document.getElementById('kpiTotalInstalls').textContent = o.total_installs_all_time;
+    document.getElementById('kpiSessions').textContent = o.sessions;
+    document.getElementById('kpiSearches').textContent = `${o.corridor_searches} corridor searches`;
+    document.getElementById('kpiJourneys').textContent = o.journeys_started;
+    document.getElementById('kpiCrashFree').textContent = `${o.crash_free_users_pct}%`;
+    document.getElementById('kpiCrashCounts').textContent = `${o.fatal_crashes} fatal · ${o.non_fatal_bugs} bugs`;
+
+    renderTrend(d.timeseries, d.range);
+    renderBars('osList', d.platforms.os_versions, '#38bdf8');
+    renderBars('brandList', d.platforms.device_brands, '#a78bfa');
+    renderBars('verList', d.platforms.app_versions, '#22c55e');
+    renderBars('langList', d.platforms.languages, '#f59e0b');
+    renderBars('viewList', d.platforms.view_modes, '#38bdf8');
+    renderBars('destList', d.usage.top_destinations, '#38bdf8');
+    renderBars('corridorList', d.usage.top_corridors, '#22c55e');
+    renderBars('modelList', d.platforms.device_models, '#a78bfa');
+    renderBars('screenList', d.usage.top_screens, '#38bdf8');
+
+    const fb = document.getElementById('featuresBody');
+    if (!d.usage.top_features.length) {
+      fb.innerHTML = '<tr><td colspan="3" class="empty">No events recorded yet</td></tr>';
+    } else {
+      fb.innerHTML = d.usage.top_features.map(f =>
+        `<tr><td>${esc(f.event)}</td><td class="num">${f.count}</td><td class="num">${f.users}</td></tr>`
+      ).join('');
+    }
+    renderIssues(d.issues);
+  }
+
+  document.getElementById('rangeTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-range]');
+    if (!btn) return;
+    currentRange = btn.dataset.range;
+    document.querySelectorAll('#rangeTabs .tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+    loadData();
+  });
+
+  document.querySelectorAll('[data-issue-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      currentIssueFilter = btn.dataset.issueFilter;
+      document.querySelectorAll('[data-issue-filter]').forEach(b => b.classList.toggle('active', b === btn));
+      if (lastData) renderIssues(lastData.issues);
+    });
+  });
+
+  document.getElementById('refreshBtn').addEventListener('click', loadData);
+  document.getElementById('logoutBtn').addEventListener('click', async () => {
+    await fetch('/admin/telemetry/logout', { method: 'POST' });
+    window.location.reload();
+  });
+
+  loadData();
+  setInterval(() => {
+    if (!document.hidden) loadData();
+  }, 20000);
+</script>
+</body>
+</html>

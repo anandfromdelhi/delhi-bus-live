@@ -54,6 +54,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.delhibus.live.MainActivity
 import com.delhibus.live.R
+import com.delhibus.live.telemetry.TelemetryManager
 import com.delhibus.live.ui.theme.DeepGreenAccent
 import com.delhibus.live.ui.theme.DeepInk
 import com.delhibus.live.ui.theme.DeepOrchidAccent
@@ -326,6 +327,10 @@ fun WhatsAppTicketHelperDialog(
             Button(
                 onClick = {
                     val opened = launchDtcWhatsAppTicketFlow(context, tripInfo)
+                    TelemetryManager.trackEvent(
+                        "whatsapp_ticket_tap",
+                        mapOf("opened" to opened.toString(), "route" to tripInfo.routeNumber.orEmpty()),
+                    )
                     if (opened) {
                         onDismiss()
                     } else {

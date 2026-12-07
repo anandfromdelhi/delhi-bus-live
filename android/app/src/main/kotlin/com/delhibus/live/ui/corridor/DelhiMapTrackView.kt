@@ -54,6 +54,7 @@ import com.delhibus.live.R
 import com.delhibus.live.currentLanguageTag
 import com.delhibus.live.model.ApproachingBusDto
 import com.delhibus.live.model.CorridorsResponse
+import com.delhibus.live.telemetry.TelemetryManager
 import com.delhibus.live.ui.theme.DeepGreenAccent
 import com.delhibus.live.ui.theme.LocalIsDarkTheme
 import kotlin.math.cos
@@ -539,6 +540,13 @@ fun DelhiMapTrackView(
             AndroidView(
                 factory = {
                     mapView.apply {
+                        addOnDidFailLoadingMapListener { errorMsg ->
+                            TelemetryManager.recordNonFatal(
+                                errorType = "MapLibreLoadError",
+                                errorMessage = errorMsg.orEmpty(),
+                                screen = "MAIN_TRACK_MAP",
+                            )
+                        }
                         getMapAsync { map ->
                             mapLibreRef = map
                             configureDelhiNcrMap(map)

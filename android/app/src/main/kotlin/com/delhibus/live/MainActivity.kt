@@ -31,7 +31,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.delhibus.live.notifications.JourneyNotifier
+import com.delhibus.live.telemetry.TelemetryManager
+import com.delhibus.live.telemetry.TelemetrySyncWorker
 import com.delhibus.live.ui.corridor.CorridorViewModel
+import com.delhibus.live.ui.corridor.DEFAULT_SERVER_URL
 import com.delhibus.live.ui.corridor.DelhiRoadSplashScreen
 import com.delhibus.live.ui.theme.AppThemeMode
 import com.delhibus.live.ui.theme.DelhiBusLiveTheme
@@ -54,6 +57,37 @@ class MainActivity : ComponentActivity() {
         if (openJourneyToken > 0) {
           corridorViewModel.resumeActiveJourney()
         }
+      }
+      LaunchedEffect(Unit) {
+        TelemetryManager.updateProfileState(
+          language = state.appLanguage.name,
+          themeMode = state.themeMode.name,
+          viewMode = state.activeTrackViewMode.name,
+        )
+        TelemetryManager.trackEvent(
+          "app_open",
+          mapOf(
+            "language" to state.appLanguage.name,
+            "theme" to state.themeMode.name,
+            "view_mode" to state.activeTrackViewMode.name,
+          ),
+        )
+        TelemetryManager.flushAsync(state.serverUrl)
+      }
+      LaunchedEffect(state.appLanguage, state.themeMode, state.activeTrackViewMode) {
+        TelemetryManager.updateProfileState(
+          language = state.appLanguage.name,
+          themeMode = state.themeMode.name,
+          viewMode = state.activeTrackViewMode.name,
+        )
+      }
+      LaunchedEffect(state.step, state.showSettingsScreen, state.showAboutScreen) {
+        val screen = when {
+          state.showAboutScreen -> "ABOUT"
+          state.showSettingsScreen -> "SETTINGS"
+          else -> state.step.name
+        }
+        TelemetryManager.setCurrentScreen(screen)
       }
       val isDarkTheme = when (state.themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -113,6 +147,16 @@ class MainActivity : ComponentActivity() {
     setIntent(intent)
     if (intent.getBooleanExtra(JourneyNotifier.EXTRA_OPEN_JOURNEY, false)) {
       openJourneyToken++
+    }
+  }
+
+  override fun onStop() {
+    super.onStop()
+    TelemetryManager.flushAsync(DEFAULT_SERVER_URL)
+    runCatching {
+      if (TelemetryManager.hasPendingData(applicationContext)) {
+        TelemetrySyncWorker.enqueueFlushWhenConnected(applicationContext)
+      }
     }
   }
 }

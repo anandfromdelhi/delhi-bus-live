@@ -37,6 +37,7 @@ import com.delhibus.live.notifications.JourneySessionBridge
 import com.delhibus.live.notifications.JourneyTrackingService
 import com.delhibus.live.notifications.evaluateBusDetailsForAlarm
 import com.delhibus.live.notifications.evaluateCorridorBusForAlarm
+import com.delhibus.live.telemetry.TelemetryManager
 import com.delhibus.live.ui.theme.AppThemeMode
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -372,6 +373,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             val ctx = getApplication<Application>()
             val fix = LocationHelper.fetchCurrentLocation(ctx)
             if (fix == null) {
+                TelemetryManager.trackEvent("gps_nearest_stop", mapOf("success" to "false"))
                 _uiState.update {
                     it.copy(
                         isFetchingGps = false,
@@ -380,6 +382,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 }
                 return@launch
             }
+            TelemetryManager.trackEvent("gps_nearest_stop", mapOf("success" to "true"))
             _uiState.update { it.copy(gpsFix = fix) }
             fetchNearbyStopsAround(
                 lat = fix.lat,
@@ -848,6 +851,15 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 reverseLastTrip = computeReverseTrip(),
             )
         }
+        TelemetryManager.trackEvent(
+            "corridor_search",
+            mapOf(
+                "origin_name" to originForPair.name,
+                "dest_name" to destStopsToRecord.first().name,
+                "dest_count" to destStopsToRecord.size.toString(),
+                "view_mode" to _uiState.value.activeTrackViewMode.name,
+            ),
+        )
         restartPolling()
     }
 
@@ -858,11 +870,15 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun updateThemeMode(mode: AppThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _uiState.update { it.copy(themeMode = mode) }
+        TelemetryManager.updateProfileState(themeMode = mode.name)
+        TelemetryManager.trackEvent("theme_changed", mapOf("theme" to mode.name))
     }
 
     fun updateAppLanguage(language: AppLanguage) {
         prefs.edit().putString(KEY_APP_LANGUAGE, language.name).apply()
         _uiState.update { it.copy(appLanguage = language) }
+        TelemetryManager.updateProfileState(language = language.name)
+        TelemetryManager.trackEvent("language_changed", mapOf("language" to language.name))
     }
 
     fun updateJourneyAlertMode(mode: JourneyAlertMode) {
@@ -877,6 +893,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleCustomJourneyStopAlert(stopIndex: Int) {
+        TelemetryManager.trackEvent("custom_stop_alert_toggled", mapOf("stop_index" to stopIndex.toString()))
         JourneySessionBridge.updateSession { session ->
             val next = if (stopIndex in session.customAlertStopIndices) {
                 session.customAlertStopIndices - stopIndex
@@ -900,10 +917,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 activeTrackViewMode = mode,
             )
         }
+        TelemetryManager.updateProfileState(viewMode = mode.name)
+        TelemetryManager.trackEvent("view_mode_changed", mapOf("view_mode" to mode.name, "default" to "true"))
     }
 
     fun setActiveTrackViewMode(mode: LiveTrackViewMode) {
         _uiState.update { it.copy(activeTrackViewMode = mode) }
+        TelemetryManager.updateProfileState(viewMode = mode.name)
+        TelemetryManager.trackEvent("view_mode_changed", mapOf("view_mode" to mode.name))
     }
 
     fun setShowSettingsScreen(show: Boolean) {
@@ -964,6 +985,10 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             originStopId = origin?.stopId,
             serverUrl = state.serverUrl,
             useExpectedLocation = state.useExpectedBusLocation,
+        )
+        TelemetryManager.trackEvent(
+            "bus_arrival_alert_toggled",
+            mapOf("enabled" to "true", "route" to bus.routeNumber),
         )
 
         if (eval.shouldTrigger) {
@@ -1353,6 +1378,16 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         originName: String,
         destName: String,
     ) {
+        TelemetryManager.trackEvent(
+            "journey_started",
+            mapOf(
+                "route" to route.routeNumber,
+                "origin_name" to originName,
+                "dest_name" to destName,
+                "stops" to route.stops.size.toString(),
+            ),
+        )
+        TelemetryManager.flushAsync(_uiState.value.serverUrl)
         val ctx = getApplication<Application>()
         JourneySessionBridge.configureSession(
             route = route,
@@ -1393,6 +1428,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun endJourney() {
+        TelemetryManager.trackEvent("journey_ended", mapOf("reason" to "manual_end"))
+        TelemetryManager.flushAsync(_uiState.value.serverUrl)
         val ctx = getApplication<Application>()
         if (JourneySessionBridge.activeSession.value != null) {
             val intent = Intent(ctx, JourneyTrackingService::class.java).apply {

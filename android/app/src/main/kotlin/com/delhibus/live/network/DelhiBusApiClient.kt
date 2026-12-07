@@ -14,10 +14,16 @@ import com.delhibus.live.model.JourneyStopDto
 import com.delhibus.live.model.NearbyStopsResponse
 import com.delhibus.live.model.ReachableStopsResponse
 import com.delhibus.live.model.StopSearchResponse
+import com.delhibus.live.telemetry.TelemetryBatchRequest
+import com.delhibus.live.telemetry.TelemetryBatchResponse
+import com.delhibus.live.telemetry.TelemetryManager
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -255,6 +261,15 @@ class DelhiBusApiClient {
         return executeGet(url)
     }
 
+    suspend fun uploadTelemetryBatch(
+        baseUrl: String,
+        batch: TelemetryBatchRequest,
+    ): TelemetryBatchResponse {
+        val url = buildUrl(baseUrl, "api/telemetry/batch") {}
+        val bodyJson = json.encodeToString(batch)
+        return executePost(url, bodyJson, reportErrors = false)
+    }
+
     private inline fun buildUrl(
         baseUrl: String,
         path: String,
@@ -271,29 +286,81 @@ class DelhiBusApiClient {
     }
 
     private suspend inline fun <reified T> executeGet(url: String): T = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(url).get().build()
-        client.newCall(req).execute().use { resp ->
-            val bodyStr = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
+        val reqBuilder = Request.Builder().url(url).get()
+        TelemetryManager.installIdOrNull()?.let { id ->
+            reqBuilder.header("X-Install-Id", id)
+        }
+        val req = reqBuilder.build()
+        try {
+            client.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    if (resp.code >= 500) {
+                        TelemetryManager.recordNonFatal(
+                            errorType = "ApiHttp${resp.code}",
+                            errorMessage = "GET ${req.url.encodedPath} -> HTTP ${resp.code}: ${bodyStr.take(200)}",
+                            contextMap = mapOf("path" to req.url.encodedPath, "code" to resp.code.toString()),
+                        )
+                    }
+                    throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
+                }
+                json.decodeFromString<T>(bodyStr)
             }
-            json.decodeFromString<T>(bodyStr)
+        } catch (e: SerializationException) {
+            TelemetryManager.recordNonFatal(
+                errorType = "ApiJsonParseError",
+                errorMessage = "GET ${req.url.encodedPath}: ${e.message.orEmpty()}",
+                throwable = e,
+                contextMap = mapOf("path" to req.url.encodedPath),
+            )
+            throw e
+        } catch (e: SocketTimeoutException) {
+            TelemetryManager.recordNonFatal(
+                errorType = "ApiTimeout",
+                errorMessage = "GET ${req.url.encodedPath} timed out",
+                throwable = e,
+                contextMap = mapOf("path" to req.url.encodedPath),
+            )
+            throw e
         }
     }
 
-    private suspend inline fun <reified T> executePost(url: String, jsonBody: String): T =
+    private suspend inline fun <reified T> executePost(
+        url: String,
+        jsonBody: String,
+        reportErrors: Boolean = true,
+    ): T =
         withContext(Dispatchers.IO) {
             val mediaType = "application/json; charset=utf-8".toMediaType()
             val req = Request.Builder()
                 .url(url)
                 .post(jsonBody.toRequestBody(mediaType))
                 .build()
-            client.newCall(req).execute().use { resp ->
-                val bodyStr = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
+            try {
+                client.newCall(req).execute().use { resp ->
+                    val bodyStr = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        if (reportErrors && resp.code >= 500) {
+                            TelemetryManager.recordNonFatal(
+                                errorType = "ApiHttp${resp.code}",
+                                errorMessage = "POST ${req.url.encodedPath} -> HTTP ${resp.code}: ${bodyStr.take(200)}",
+                                contextMap = mapOf("path" to req.url.encodedPath, "code" to resp.code.toString()),
+                            )
+                        }
+                        throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
+                    }
+                    json.decodeFromString<T>(bodyStr)
                 }
-                json.decodeFromString<T>(bodyStr)
+            } catch (e: SerializationException) {
+                if (reportErrors) {
+                    TelemetryManager.recordNonFatal(
+                        errorType = "ApiJsonParseError",
+                        errorMessage = "POST ${req.url.encodedPath}: ${e.message.orEmpty()}",
+                        throwable = e,
+                        contextMap = mapOf("path" to req.url.encodedPath),
+                    )
+                }
+                throw e
             }
         }
 }

@@ -3,12 +3,27 @@
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+import hmac
 import logging
+from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from backend.admin_auth import (
+    ADMIN_SECURITY_HEADERS,
+    ADMIN_SESSION_COOKIE,
+    LOGIN_PAGE_HTML,
+    LoginRateLimiter,
+    client_ip_from_request,
+    is_admin_authenticated,
+    is_https_request,
+    require_admin_access,
+    sign_admin_token,
+)
 from backend.cell_towers import CellTowerPayload, CellTowerRepository
 from backend.config import load_settings
 from backend.corridors import (
@@ -19,6 +34,12 @@ from backend.corridors import (
 )
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
 from backend.realtime import RealtimeTracker
+from backend.telemetry import (
+    InstallProfileIn,
+    TelemetryCrashIn,
+    TelemetryEventIn,
+    TelemetryRepository,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 # Prevent httpx from logging the OTD_API_KEY query parameter on every poll
@@ -31,12 +52,24 @@ class AppState:
     index: GtfsIndex | None = None
     tracker: RealtimeTracker | None = None
     cell_repo: CellTowerRepository | None = None
+    telemetry_repo: TelemetryRepository | None = None
+    admin_dashboard_key: str = ""
+    login_limiter: LoginRateLimiter = LoginRateLimiter()
     ready_event: asyncio.Event | None = None
     init_error: str | None = None
     init_task: asyncio.Task[None] | None = None
 
 
 state = AppState()
+_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
+
+
+def _ensure_telemetry_ready() -> tuple[TelemetryRepository, str]:
+    settings = load_settings()
+    if state.telemetry_repo is None:
+        state.telemetry_repo = TelemetryRepository(settings.database_url, settings.telemetry_db_path)
+    state.admin_dashboard_key = settings.admin_dashboard_key
+    return state.telemetry_repo, state.admin_dashboard_key
 
 
 async def _initialize_app() -> None:
@@ -88,9 +121,15 @@ async def _require_ready() -> tuple[GtfsIndex, RealtimeTracker]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings = load_settings()
     state.index = None
     state.tracker = None
     state.cell_repo = None
+    state.telemetry_repo = await asyncio.to_thread(
+        TelemetryRepository, settings.database_url, settings.telemetry_db_path
+    )
+    state.admin_dashboard_key = settings.admin_dashboard_key
+    state.login_limiter = LoginRateLimiter()
     state.init_error = None
     state.ready_event = asyncio.Event()
     state.init_task = asyncio.create_task(_initialize_app())
@@ -107,6 +146,8 @@ async def lifespan(app: FastAPI):
             await state.tracker.stop()
         if state.cell_repo is not None:
             state.cell_repo.close()
+        if state.telemetry_repo is not None:
+            state.telemetry_repo.close()
 
 
 app = FastAPI(
@@ -258,12 +299,15 @@ async def get_corridors(
     lon: float | None = Query(None, ge=-180.0, le=180.0),
     max_km: float = Query(5.0, ge=0.5, le=20.0),
     via_stop_id: str | None = Query(None, description="Optional intermediate interchange stop_id"),
+    x_install_id: str | None = Header(default=None),
 ) -> dict:
     if origin_stop_id is None and (lat is None or lon is None):
         raise HTTPException(
             status_code=400,
             detail="Provide either origin_stop_id or both lat and lon.",
         )
+    if state.telemetry_repo is not None and x_install_id:
+        state.telemetry_repo.touch_live_presence(x_install_id, in_journey=False)
     index, tracker = await _require_ready()
     return await asyncio.to_thread(
         build_corridors_response,
@@ -306,9 +350,12 @@ async def get_journey_route(
     dest_q: str = Query("", description="Destination stop name or query"),
     dest_stop_id: str | None = Query(None, description="Optional exact destination stop_id"),
     route_ids: str | None = Query(None, description="Optional comma-separated route_ids from selected road card"),
+    x_install_id: str | None = Header(default=None),
 ) -> dict:
     if not dest_q.strip() and not dest_stop_id:
         raise HTTPException(status_code=400, detail="Provide dest_q or dest_stop_id.")
+    if state.telemetry_repo is not None and x_install_id:
+        state.telemetry_repo.touch_live_presence(x_install_id, in_journey=True)
     index, _ = await _require_ready()
     parsed_route_ids = (
         [r.strip() for r in route_ids.split(",") if r.strip()] if route_ids else None
@@ -380,3 +427,186 @@ async def get_cell_towers_by_stops(
     parsed_ids = [s.strip() for s in stop_ids.split(",") if s.strip()]
     records = await asyncio.to_thread(state.cell_repo.get_towers_for_stops, parsed_ids, limit)
     return {"records": records}
+
+
+class TelemetryInstallProfileDto(BaseModel):
+    install_id: str = Field(..., min_length=8, max_length=64)
+    app_version: str = Field(default="1.1", max_length=32)
+    version_code: int = Field(default=0, ge=0)
+    os_sdk: int = Field(default=0, ge=0, le=100)
+    os_release: str = Field(default="", max_length=32)
+    device_manufacturer: str = Field(default="", max_length=48)
+    device_model: str = Field(default="", max_length=64)
+    app_language: str = Field(default="SYSTEM", max_length=16)
+    theme_mode: str = Field(default="SYSTEM", max_length=16)
+    view_mode: str = Field(default="ROAD", max_length=16)
+
+
+class TelemetryEventDto(BaseModel):
+    client_ts_ms: int = 0
+    session_id: str = Field(default="default", max_length=64)
+    event_name: str = Field(..., min_length=1, max_length=64)
+    app_language: str = Field(default="SYSTEM", max_length=16)
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class TelemetryCrashDto(BaseModel):
+    client_ts_ms: int = 0
+    app_version: str = Field(default="1.1", max_length=32)
+    version_code: int = Field(default=0, ge=0)
+    os_sdk: int = Field(default=0, ge=0, le=100)
+    os_release: str = Field(default="", max_length=32)
+    device_model: str = Field(default="", max_length=64)
+    app_language: str = Field(default="SYSTEM", max_length=16)
+    screen: str = Field(default="UNKNOWN", max_length=64)
+    is_fatal: bool = False
+    error_type: str = Field(..., min_length=1, max_length=160)
+    error_message: str = Field(default="", max_length=1000)
+    stack_trace: str = Field(default="", max_length=20000)
+    breadcrumbs: list[str] = Field(default_factory=list, max_length=30)
+    context: dict[str, Any] = Field(default_factory=dict)
+
+
+class TelemetryBatchRequest(BaseModel):
+    profile: TelemetryInstallProfileDto
+    events: list[TelemetryEventDto] = Field(default_factory=list, max_length=100)
+    crashes: list[TelemetryCrashDto] = Field(default_factory=list, max_length=25)
+
+
+class AdminLoginRequest(BaseModel):
+    key: str = Field(..., min_length=1, max_length=256)
+
+
+class ResolveIssueRequest(BaseModel):
+    resolved: bool = True
+
+
+@app.post("/api/telemetry/batch")
+async def ingest_telemetry_batch(body: TelemetryBatchRequest) -> dict:
+    repo, _ = _ensure_telemetry_ready()
+    profile = InstallProfileIn(
+        install_id=body.profile.install_id,
+        app_version=body.profile.app_version,
+        version_code=body.profile.version_code,
+        os_sdk=body.profile.os_sdk,
+        os_release=body.profile.os_release,
+        device_manufacturer=body.profile.device_manufacturer,
+        device_model=body.profile.device_model,
+        app_language=body.profile.app_language,
+        theme_mode=body.profile.theme_mode,
+        view_mode=body.profile.view_mode,
+    )
+    events = [
+        TelemetryEventIn(
+            client_ts_ms=e.client_ts_ms,
+            session_id=e.session_id,
+            event_name=e.event_name,
+            app_language=e.app_language,
+            properties=e.properties,
+        )
+        for e in body.events
+    ]
+    crashes = [
+        TelemetryCrashIn(
+            client_ts_ms=c.client_ts_ms,
+            app_version=c.app_version,
+            version_code=c.version_code,
+            os_sdk=c.os_sdk,
+            os_release=c.os_release,
+            device_model=c.device_model,
+            app_language=c.app_language,
+            screen=c.screen,
+            is_fatal=c.is_fatal,
+            error_type=c.error_type,
+            error_message=c.error_message,
+            stack_trace=c.stack_trace,
+            breadcrumbs=c.breadcrumbs,
+            context=c.context,
+        )
+        for c in body.crashes
+    ]
+    try:
+        ev_count, cr_count = await asyncio.to_thread(repo.ingest_batch, profile, events, crashes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "accepted_events": ev_count,
+        "accepted_crashes": cr_count,
+        "backend": repo.backend_name,
+    }
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+async def telemetry_dashboard(request: Request) -> Response:
+    _, admin_key = _ensure_telemetry_ready()
+    if not admin_key:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not is_admin_authenticated(request, admin_key):
+        return HTMLResponse(content=LOGIN_PAGE_HTML, status_code=200, headers=ADMIN_SECURITY_HEADERS)
+    if not _DASHBOARD_HTML_PATH.is_file():
+        raise HTTPException(status_code=500, detail="Dashboard template missing.")
+    html = await asyncio.to_thread(_DASHBOARD_HTML_PATH.read_text, encoding="utf-8")
+    return HTMLResponse(content=html, status_code=200, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.post("/admin/telemetry/login")
+async def admin_telemetry_login(request: Request, body: AdminLoginRequest) -> Response:
+    _, admin_key = _ensure_telemetry_ready()
+    if not admin_key:
+        raise HTTPException(status_code=404, detail="Not found")
+    client_ip = client_ip_from_request(request)
+    if state.login_limiter.is_blocked(client_ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed attempts. Please wait a few minutes and try again.",
+        )
+    if not hmac.compare_digest(body.key.strip(), admin_key):
+        state.login_limiter.record_failure(client_ip)
+        raise HTTPException(status_code=401, detail="Invalid admin key")
+
+    state.login_limiter.clear(client_ip)
+    token = sign_admin_token(admin_key)
+    resp = JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)
+    resp.set_cookie(
+        key=ADMIN_SESSION_COOKIE,
+        value=token,
+        max_age=7 * 24 * 60 * 60,
+        httponly=True,
+        secure=is_https_request(request),
+        samesite="strict",
+        path="/",
+    )
+    return resp
+
+
+@app.post("/admin/telemetry/logout")
+async def admin_telemetry_logout(request: Request) -> Response:
+    _, admin_key = _ensure_telemetry_ready()
+    if not admin_key:
+        raise HTTPException(status_code=404, detail="Not found")
+    resp = JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)
+    resp.delete_cookie(key=ADMIN_SESSION_COOKIE, path="/")
+    return resp
+
+
+@app.get("/admin/telemetry/summary")
+async def admin_telemetry_summary(
+    request: Request,
+    range: str = Query("7d", pattern="^(today|7d|30d)$"),
+) -> JSONResponse:
+    repo, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    summary = await asyncio.to_thread(repo.get_dashboard_summary, range)
+    return JSONResponse(summary, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.post("/admin/telemetry/issues/{fingerprint}/resolve")
+async def admin_resolve_issue(
+    request: Request,
+    fingerprint: str,
+    body: ResolveIssueRequest,
+) -> JSONResponse:
+    repo, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    await asyncio.to_thread(repo.set_issue_resolved, fingerprint, body.resolved)
+    return JSONResponse({"ok": True, "fingerprint": fingerprint, "resolved": body.resolved}, headers=ADMIN_SECURITY_HEADERS)

@@ -29,6 +29,8 @@ class Settings:
     default_speed_mps: float
     database_url: str = ""
     cell_db_path: Path = BASE_DIR / "data" / "cell_towers.db"
+    telemetry_db_path: Path = BASE_DIR / "data" / "telemetry.db"
+    admin_dashboard_key: str = ""
     otd_realtime_url: str = DEFAULT_OTD_REALTIME_URL
 
 
@@ -36,6 +38,7 @@ def load_settings() -> Settings:
     """Build Settings from environment variables with sensible defaults."""
     local_pb_raw = os.getenv("LOCAL_PB_PATH", "").strip()
     cell_db_raw = os.getenv("CELL_DB_PATH", "").strip()
+    telemetry_db_raw = os.getenv("TELEMETRY_DB_PATH", "").strip()
     realtime_url_raw = os.getenv("OTD_REALTIME_URL", "").strip()
     return Settings(
         otd_api_key=os.getenv("OTD_API_KEY", "").strip(),
@@ -48,5 +51,9 @@ def load_settings() -> Settings:
         default_speed_mps=float(os.getenv("DEFAULT_SPEED_MPS", "5.0")),
         database_url=os.getenv("DATABASE_URL", "").strip(),
         cell_db_path=Path(cell_db_raw) if cell_db_raw else (BASE_DIR / "data" / "cell_towers.db"),
+        telemetry_db_path=(
+            Path(telemetry_db_raw) if telemetry_db_raw else (BASE_DIR / "data" / "telemetry.db")
+        ),
+        admin_dashboard_key=os.getenv("ADMIN_DASHBOARD_KEY", "").strip(),
         otd_realtime_url=realtime_url_raw or DEFAULT_OTD_REALTIME_URL,
     )
