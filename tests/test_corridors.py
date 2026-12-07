@@ -470,6 +470,65 @@ def test_cell_tower_repository_and_endpoints(gtfs_index: GtfsIndex, tmp_path, mo
         assert set(recs[0]["stop_ids"]) == {"2997", "3004"}
 
 
+def test_cell_tower_postgres_reconnects_on_dropped_connection(monkeypatch) -> None:
+    import psycopg
+    from backend.cell_towers import CellTowerRepository
+
+    class _FakeCursor:
+        def __init__(self, fail_first_query: bool) -> None:
+            self._fail_first_query = fail_first_query
+            self._last_sql = ""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params=None) -> None:
+            self._last_sql = sql
+            if self._fail_first_query and "FROM cell_towers" in sql:
+                raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+        def fetchall(self):
+            if "FROM cell_towers" in self._last_sql:
+                return [("LTE:405-872-1-1", 28.6139, 77.2090, 150.0, 4, 1700000000000)]
+            if "FROM cell_tower_stops" in self._last_sql:
+                return [("LTE:405-872-1-1", "2997")]
+            return []
+
+    class _FakeConn:
+        def __init__(self, fail_on_query: bool) -> None:
+            self.fail_on_query = fail_on_query
+            self.closed = False
+
+        def cursor(self):
+            return _FakeCursor(self.fail_on_query)
+
+        def close(self) -> None:
+            self.closed = True
+
+    conns = [_FakeConn(fail_on_query=True), _FakeConn(fail_on_query=False)]
+    connect_calls: list[str] = []
+
+    def _fake_connect(dsn, autocommit=True):
+        connect_calls.append(dsn)
+        return conns.pop(0)
+
+    monkeypatch.setattr(psycopg, "connect", _fake_connect)
+
+    repo = CellTowerRepository(database_url="postgres://user:pass@host/db")
+    try:
+        rows = repo.get_towers_for_stops(["2997"])
+        assert len(connect_calls) == 2
+        assert connect_calls[0].startswith("postgresql://")
+        assert len(rows) == 1
+        assert rows[0]["key"] == "LTE:405-872-1-1"
+        assert rows[0]["stop_ids"] == ["2997"]
+    finally:
+        repo.close()
+
+
 def test_stop_road_direction_and_opposite_side_grouping(gtfs_index: GtfsIndex) -> None:
     from backend.geo import bearing_deg, bearing_to_cardinal
 

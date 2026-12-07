@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
-from typing import Iterable
+from typing import Any, Callable, Iterable
 
 from backend.geo import approx_dist_m
 
@@ -59,16 +59,18 @@ class CellTowerRepository:
     def backend_name(self) -> str:
         return "postgres" if self._is_postgres else "sqlite"
 
+    def _pg_dsn(self) -> str:
+        dsn = self._database_url
+        if dsn.startswith("postgres://"):
+            return "postgresql://" + dsn[len("postgres://") :]
+        return dsn
+
     def _init_storage(self) -> None:
         if self._is_postgres:
             try:
                 import psycopg
 
-                # Normalize legacy postgres:// scheme if supplied by host
-                dsn = self._database_url
-                if dsn.startswith("postgres://"):
-                    dsn = "postgresql://" + dsn[len("postgres://") :]
-                self._pg_conn = psycopg.connect(dsn, autocommit=True)
+                self._pg_conn = psycopg.connect(self._pg_dsn(), autocommit=True)
                 with self._pg_conn.cursor() as cur:
                     cur.execute(
                         """
@@ -139,10 +141,26 @@ class CellTowerRepository:
         if self._pg_conn is None or self._pg_conn.closed:
             import psycopg
 
-            dsn = self._database_url
-            if dsn.startswith("postgres://"):
-                dsn = "postgresql://" + dsn[len("postgres://") :]
-            self._pg_conn = psycopg.connect(dsn, autocommit=True)
+            self._pg_conn = psycopg.connect(self._pg_dsn(), autocommit=True)
+
+    def _run_pg(self, fn: Callable[[Any], Any]) -> Any:
+        """Execute a Postgres operation, reconnecting once if an idle connection dropped."""
+        import psycopg
+
+        for attempt in range(2):
+            self._ensure_pg_conn()
+            assert self._pg_conn is not None
+            try:
+                return fn(self._pg_conn)
+            except (psycopg.OperationalError, psycopg.InterfaceError):
+                try:
+                    if self._pg_conn is not None:
+                        self._pg_conn.close()
+                except Exception:
+                    pass
+                self._pg_conn = None
+                if attempt == 1:
+                    raise
 
     def merge_observations(
         self,
@@ -223,32 +241,36 @@ class CellTowerRepository:
 
         with self._lock:
             if self._is_postgres:
-                self._ensure_pg_conn()
-                assert self._pg_conn is not None
-                with self._pg_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        SELECT t.cell_key, t.mean_lat, t.mean_lon, t.spread_radius_m, t.sample_count, t.updated_at
-                        FROM cell_towers t
-                        WHERE t.cell_key IN (
-                            SELECT DISTINCT cell_key FROM cell_tower_stops WHERE stop_id = ANY(%s)
+                def _query(conn: Any) -> tuple[list[Any], dict[str, list[str]]]:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            SELECT t.cell_key, t.mean_lat, t.mean_lon, t.spread_radius_m, t.sample_count, t.updated_at
+                            FROM cell_towers t
+                            WHERE t.cell_key IN (
+                                SELECT DISTINCT cell_key FROM cell_tower_stops WHERE stop_id = ANY(%s)
+                            )
+                            ORDER BY t.sample_count DESC, t.updated_at DESC
+                            LIMIT %s
+                            """,
+                            (clean_ids, limit),
                         )
-                        ORDER BY t.sample_count DESC, t.updated_at DESC
-                        LIMIT %s
-                        """,
-                        (clean_ids, limit),
-                    )
-                    rows = cur.fetchall()
-                    if not rows:
-                        return []
-                    keys = [r[0] for r in rows]
-                    cur.execute(
-                        "SELECT cell_key, stop_id FROM cell_tower_stops WHERE cell_key = ANY(%s)",
-                        (keys,),
-                    )
-                    stop_map: dict[str, list[str]] = {}
-                    for ck, sid in cur.fetchall():
-                        stop_map.setdefault(ck, []).append(sid)
+                        fetched_rows = cur.fetchall()
+                        if not fetched_rows:
+                            return [], {}
+                        keys = [r[0] for r in fetched_rows]
+                        cur.execute(
+                            "SELECT cell_key, stop_id FROM cell_tower_stops WHERE cell_key = ANY(%s)",
+                            (keys,),
+                        )
+                        stops_by_key: dict[str, list[str]] = {}
+                        for ck, sid in cur.fetchall():
+                            stops_by_key.setdefault(ck, []).append(sid)
+                        return fetched_rows, stops_by_key
+
+                rows, stop_map = self._run_pg(_query)
+                if not rows:
+                    return []
             else:
                 assert self._sqlite_conn is not None
                 placeholders = ",".join("?" for _ in clean_ids)
@@ -292,19 +314,20 @@ class CellTowerRepository:
         self, cell_key: str
     ) -> tuple[float, float, float, int, list[str]] | None:
         if self._is_postgres:
-            self._ensure_pg_conn()
-            assert self._pg_conn is not None
-            with self._pg_conn.cursor() as cur:
-                cur.execute(
-                    "SELECT mean_lat, mean_lon, spread_radius_m, sample_count FROM cell_towers WHERE cell_key = %s",
-                    (cell_key,),
-                )
-                row = cur.fetchone()
-                if row is None:
-                    return None
-                cur.execute("SELECT stop_id FROM cell_tower_stops WHERE cell_key = %s", (cell_key,))
-                stops = [s[0] for s in cur.fetchall()]
-                return float(row[0]), float(row[1]), float(row[2]), int(row[3]), stops
+            def _fetch(conn: Any) -> tuple[float, float, float, int, list[str]] | None:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT mean_lat, mean_lon, spread_radius_m, sample_count FROM cell_towers WHERE cell_key = %s",
+                        (cell_key,),
+                    )
+                    row = cur.fetchone()
+                    if row is None:
+                        return None
+                    cur.execute("SELECT stop_id FROM cell_tower_stops WHERE cell_key = %s", (cell_key,))
+                    stops = [s[0] for s in cur.fetchall()]
+                    return float(row[0]), float(row[1]), float(row[2]), int(row[3]), stops
+
+            return self._run_pg(_fetch)
 
         assert self._sqlite_conn is not None
         row = self._sqlite_conn.execute(
@@ -332,31 +355,32 @@ class CellTowerRepository:
         stop_ids: list[str],
     ) -> None:
         if self._is_postgres:
-            self._ensure_pg_conn()
-            assert self._pg_conn is not None
-            with self._pg_conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO cell_towers (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (cell_key) DO UPDATE SET
-                        mean_lat = EXCLUDED.mean_lat,
-                        mean_lon = EXCLUDED.mean_lon,
-                        spread_radius_m = EXCLUDED.spread_radius_m,
-                        sample_count = EXCLUDED.sample_count,
-                        updated_at = EXCLUDED.updated_at
-                    """,
-                    (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at),
-                )
-                for sid in stop_ids:
+            def _upsert(conn: Any) -> None:
+                with conn.transaction(), conn.cursor() as cur:
                     cur.execute(
                         """
-                        INSERT INTO cell_tower_stops (cell_key, stop_id)
-                        VALUES (%s, %s)
-                        ON CONFLICT (cell_key, stop_id) DO NOTHING
+                        INSERT INTO cell_towers (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (cell_key) DO UPDATE SET
+                            mean_lat = EXCLUDED.mean_lat,
+                            mean_lon = EXCLUDED.mean_lon,
+                            spread_radius_m = EXCLUDED.spread_radius_m,
+                            sample_count = EXCLUDED.sample_count,
+                            updated_at = EXCLUDED.updated_at
                         """,
-                        (cell_key, sid),
+                        (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at),
                     )
+                    for sid in stop_ids:
+                        cur.execute(
+                            """
+                            INSERT INTO cell_tower_stops (cell_key, stop_id)
+                            VALUES (%s, %s)
+                            ON CONFLICT (cell_key, stop_id) DO NOTHING
+                            """,
+                            (cell_key, sid),
+                        )
+
+            self._run_pg(_upsert)
             return
 
         assert self._sqlite_conn is not None
