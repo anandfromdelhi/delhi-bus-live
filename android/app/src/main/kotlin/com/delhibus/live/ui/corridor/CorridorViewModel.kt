@@ -353,9 +353,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    fun onLocationPermissionResult(granted: Boolean) {
+    fun onLocationPermissionResult(granted: Boolean, autoFetchIfEmpty: Boolean = true) {
         _uiState.update { it.copy(hasLocationPermission = granted) }
-        if (granted) {
+        if (granted && autoFetchIfEmpty) {
             fetchViaGps(autoSelectIfEmpty = true, showResults = false)
         }
     }
@@ -1398,7 +1398,16 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             destPreAlertEnabled = false,
         )
         val intent = Intent(ctx, JourneyTrackingService::class.java)
-        ContextCompat.startForegroundService(ctx, intent)
+        runCatching {
+            ContextCompat.startForegroundService(ctx, intent)
+        }.onFailure { ex ->
+            TelemetryManager.recordNonFatal(
+                errorType = "JourneyFgsLaunchFailed",
+                errorMessage = ex.message ?: "Failed to launch JourneyTrackingService",
+                throwable = ex,
+                screen = "JOURNEY_TRACK",
+            )
+        }
     }
 
     fun returnToUpcomingBusesFromJourney() {

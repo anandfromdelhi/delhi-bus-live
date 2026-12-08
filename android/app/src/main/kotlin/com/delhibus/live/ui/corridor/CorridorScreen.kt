@@ -2,10 +2,12 @@ package com.delhibus.live.ui.corridor
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -159,6 +161,7 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingGpsUserTap by remember { mutableStateOf(false) }
+    var pendingStartJourney by remember { mutableStateOf<Pair<List<String>, StopDto?>?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -170,6 +173,20 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         viewModel.onLocationPermissionResult(ok)
         if (ok && fromTap) {
             viewModel.fetchViaGps(autoSelectIfEmpty = false, showResults = true)
+        }
+    }
+
+    val journeyPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val locGranted = LocationHelper.hasLocationPermission(context) ||
+            (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
+            (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
+        viewModel.onLocationPermissionResult(locGranted, autoFetchIfEmpty = false)
+        val pending = pendingStartJourney
+        pendingStartJourney = null
+        if (pending != null) {
+            viewModel.startJourney(pending.first, pending.second)
         }
     }
 
@@ -242,10 +259,24 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         },
         onClearWatchedAlarm = viewModel::clearWatchedAlarm,
         onStartJourney = { routeIds, targetStop ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            val missingPermissions = buildList {
+                if (!LocationHelper.hasLocationPermission(context)) {
+                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
-            viewModel.startJourney(routeIds, targetStop)
+            if (missingPermissions.isEmpty()) {
+                viewModel.startJourney(routeIds, targetStop)
+            } else {
+                pendingStartJourney = routeIds to targetStop
+                journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
+            }
         },
         onSelectJourneyRouteOption = viewModel::selectJourneyRouteOption,
         onToggleDestPreAlert = { enabled ->

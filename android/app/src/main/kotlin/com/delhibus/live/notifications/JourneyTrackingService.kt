@@ -1,5 +1,6 @@
 package com.delhibus.live.notifications
 
+import android.app.Notification
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -21,6 +22,7 @@ import com.delhibus.live.model.JourneyRouteOptionDto
 import com.delhibus.live.model.JourneyStopDto
 import com.delhibus.live.model.JourneySummaryData
 import com.delhibus.live.network.DelhiBusApiClient
+import com.delhibus.live.telemetry.TelemetryManager
 import com.delhibus.live.ui.corridor.DEFAULT_SERVER_URL
 import java.io.File
 import kotlin.math.ceil
@@ -148,15 +150,9 @@ class JourneyTrackingService : Service() {
             isPositionLost = false,
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                JourneyNotifier.ONGOING_NOTIFICATION_ID,
-                initialNotif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
-            )
-        } else {
-            startForeground(JourneyNotifier.ONGOING_NOTIFICATION_ID, initialNotif)
+        if (!startForegroundSafely(initialNotif)) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (activeRouteId != session.route.routeId) {
@@ -164,6 +160,63 @@ class JourneyTrackingService : Service() {
             startTrackingLoops(session.route)
         }
         return START_STICKY
+    }
+
+    /**
+     * Starts foreground mode with `location` when location permission is granted,
+     * falling back to `dataSync` when denied or restricted on Android 14+.
+     */
+    private fun startForegroundSafely(notification: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            startForeground(JourneyNotifier.ONGOING_NOTIFICATION_ID, notification)
+            return true
+        }
+        val preferredType = if (LocationHelper.hasLocationPermission(this)) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        }
+        return try {
+            ServiceCompat.startForeground(
+                this,
+                JourneyNotifier.ONGOING_NOTIFICATION_ID,
+                notification,
+                preferredType,
+            )
+            true
+        } catch (sec: SecurityException) {
+            TelemetryManager.recordNonFatal(
+                errorType = "JourneyFgsSecurityFallback",
+                errorMessage = sec.message ?: "Location FGS security exception; falling back to dataSync",
+                throwable = sec,
+                screen = "JOURNEY_TRACK",
+            )
+            try {
+                ServiceCompat.startForeground(
+                    this,
+                    JourneyNotifier.ONGOING_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+                true
+            } catch (fallbackEx: Exception) {
+                TelemetryManager.recordNonFatal(
+                    errorType = "JourneyFgsFallbackFailed",
+                    errorMessage = fallbackEx.message ?: "Failed to start JourneyTrackingService foreground fallback",
+                    throwable = fallbackEx,
+                    screen = "JOURNEY_TRACK",
+                )
+                false
+            }
+        } catch (ex: Exception) {
+            TelemetryManager.recordNonFatal(
+                errorType = "JourneyFgsStartFailed",
+                errorMessage = ex.message ?: "Failed to start JourneyTrackingService in foreground",
+                throwable = ex,
+                screen = "JOURNEY_TRACK",
+            )
+            false
+        }
     }
 
     private fun startTrackingLoops(route: JourneyRouteOptionDto) {

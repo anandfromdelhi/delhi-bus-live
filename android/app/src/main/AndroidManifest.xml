@@ -33,7 +33,7 @@
         <service
             android:name=".notifications.JourneyTrackingService"
             android:exported="false"
-            android:foregroundServiceType="location" />
+            android:foregroundServiceType="location|dataSync" />
 
         <service
             android:name=".notifications.BusArrivalWatchService"
