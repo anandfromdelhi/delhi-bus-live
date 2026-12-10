@@ -25,6 +25,7 @@ import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneySummaryData
 import com.cityzip.live.model.LiveTrackViewMode
+import com.cityzip.live.model.MetroNetworkResponse
 import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.model.StopDto
 import com.cityzip.live.model.WatchedBusAlarm
@@ -133,6 +134,8 @@ data class CorridorUiState(
     val destPreAlertEnabled: Boolean = false,
     val journeySummary: JourneySummaryData? = null,
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
+    val metroNetwork: MetroNetworkResponse? = null,
+    val showMetroOverlayOnMap: Boolean = true,
 )
 
 private const val PREFS_NAME = "delhi_bus_prefs"
@@ -174,6 +177,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     private var reachableDestJob: Job? = null
     private var detailsJob: Job? = null
     private var journeyLoadJob: Job? = null
+    private var metroNetworkJob: Job? = null
 
     init {
         _uiState.value.selectedOriginStop?.let { stop ->
@@ -923,8 +927,32 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun setActiveTrackViewMode(mode: LiveTrackViewMode) {
         _uiState.update { it.copy(activeTrackViewMode = mode) }
+        if (mode == LiveTrackViewMode.MAP) {
+            loadMetroNetworkIfNeeded()
+        }
         TelemetryManager.updateProfileState(viewMode = mode.name)
         TelemetryManager.trackEvent("view_mode_changed", mapOf("view_mode" to mode.name))
+    }
+
+    fun toggleMetroOverlayOnMap() {
+        val next = !_uiState.value.showMetroOverlayOnMap
+        _uiState.update { it.copy(showMetroOverlayOnMap = next) }
+        if (next) {
+            loadMetroNetworkIfNeeded()
+        }
+    }
+
+    private fun loadMetroNetworkIfNeeded() {
+        if (_uiState.value.metroNetwork != null || metroNetworkJob?.isActive == true) return
+        val serverUrl = _uiState.value.serverUrl
+        metroNetworkJob = viewModelScope.launch {
+            runCatching { api.getMetroNetwork(serverUrl) }
+                .onSuccess { net ->
+                    if (net.stations.isNotEmpty() || net.lines.isNotEmpty()) {
+                        _uiState.update { it.copy(metroNetwork = net) }
+                    }
+                }
+        }
     }
 
     fun setShowSettingsScreen(show: Boolean) {
@@ -1162,6 +1190,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun restartPolling() {
+        if (_uiState.value.activeTrackViewMode == LiveTrackViewMode.MAP && _uiState.value.showMetroOverlayOnMap) {
+            loadMetroNetworkIfNeeded()
+        }
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
             while (isActive) {

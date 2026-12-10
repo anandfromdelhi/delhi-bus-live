@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, dataclass, field
 import re
+from typing import Any
 
 from backend.geo import approx_dist_m, interpolate_shape_point
 from backend.gtfs_index import GtfsIndex, RoutePattern, StopInfo, _meaningful_stop_tokens
@@ -774,21 +775,27 @@ def build_corridors_response(
     max_km: float = 5.0,
     nearby_radius_m: float = 500.0,
     via_stop_id: str | None = None,
+    metro_index: Any | None = None,
 ) -> dict:
     """Compute physical road corridors (each merging shared-road routes) for origin -> dest (and optional interchange)."""
     dest_stop_ids = index.resolve_destination_stop_ids(dest_query)
     if not dest_stop_ids:
-        return {
-            "error": f"No destination stops found matching '{dest_query}'.",
-            "origin": None,
-            "alternate_origins": [],
-            "interchange": None,
-            "suggested_interchanges": [],
-            "destination_query": dest_query,
-            "max_km": max_km,
-            "total_matching_routes": 0,
-            "corridors": [],
-        }
+        metro_dest_ids = metro_index.resolve_station_ids(dest_query) if metro_index is not None else set()
+        if not metro_dest_ids:
+            return {
+                "error": f"No destination stops found matching '{dest_query}'.",
+                "origin": None,
+                "alternate_origins": [],
+                "interchange": None,
+                "suggested_interchanges": [],
+                "origin_metro": None,
+                "dest_metro": None,
+                "metro_suggestions": [],
+                "destination_query": dest_query,
+                "max_km": max_km,
+                "total_matching_routes": 0,
+                "corridors": [],
+            }
 
     selected_origin, selected_dist_m, alternate_origins, matched_routes, err = (
         _resolve_origin_and_routes(
@@ -802,6 +809,9 @@ def build_corridors_response(
             "alternate_origins": [],
             "interchange": None,
             "suggested_interchanges": [],
+            "origin_metro": None,
+            "dest_metro": None,
+            "metro_suggestions": [],
             "destination_query": dest_query,
             "max_km": max_km,
             "total_matching_routes": 0,
@@ -876,12 +886,52 @@ def build_corridors_response(
 
     origin_view = _stop_to_view(selected_origin, selected_dist_m)
 
+    origin_metro = None
+    dest_metro = None
+    metro_suggestions: list[dict] = []
+    if metro_index is not None:
+        near_origin = metro_index.nearby_stations(
+            selected_origin.lat, selected_origin.lon, radius_m=650.0, limit=1
+        )
+        origin_metro = near_origin[0] if near_origin else None
+
+        dest_stops = [index.stops[did] for did in dest_stop_ids if did in index.stops]
+        if dest_stops:
+            best_dest_metro = None
+            for ds in dest_stops[:10]:
+                cands = metro_index.nearby_stations(ds.lat, ds.lon, radius_m=800.0, limit=1)
+                if cands and (
+                    best_dest_metro is None
+                    or (cands[0]["distance_m"] or 1e9) < (best_dest_metro["distance_m"] or 1e9)
+                ):
+                    best_dest_metro = cands[0]
+            dest_metro = best_dest_metro
+        else:
+            m_ids = metro_index.resolve_station_ids(dest_query)
+            if m_ids:
+                first_ms = metro_index.stations[next(iter(m_ids))]
+                near_dest = metro_index.nearby_stations(
+                    first_ms.lat, first_ms.lon, radius_m=100.0, limit=1
+                )
+                dest_metro = near_dest[0] if near_dest else None
+
+        metro_suggestions = metro_index.find_bus_to_metro_suggestions(
+            bus_index=index,
+            vehicles_by_route=vehicles_by_route,
+            origin_stop_id=selected_origin.stop_id,
+            dest_query=dest_query,
+            limit=3,
+        )
+
     return {
         "error": None,
         "origin": asdict(origin_view),
         "alternate_origins": [asdict(a) for a in alternate_origins],
         "interchange": asdict(interchange_view) if interchange_view else None,
         "suggested_interchanges": suggested_interchanges,
+        "origin_metro": origin_metro,
+        "dest_metro": dest_metro,
+        "metro_suggestions": metro_suggestions,
         "destination_query": dest_query,
         "max_km": max_km,
         "total_matching_routes": total_routes,

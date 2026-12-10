@@ -21,6 +21,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=user:user backend ./backend
 COPY --chown=user:user data/delhi_buses_gtfs.zip ./data/delhi_buses_gtfs.zip
+COPY --chown=user:user data/metro ./data/metro
 
 # Pre-build the GTFS pickle index into the image for sub-second container startup
 RUN chown -R user:user /app

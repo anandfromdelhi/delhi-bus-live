@@ -166,6 +166,12 @@ internal fun mergeCorridorResponses(
             error = fallbackError,
             origin = firstOrigin,
             alternateOrigins = alternateOrigins,
+            originMetro = results.firstNotNullOfOrNull { it.second.originMetro },
+            destMetro = results.firstNotNullOfOrNull { it.second.destMetro },
+            metroSuggestions = results
+                .flatMap { it.second.metroSuggestions }
+                .distinctBy { "${it.entryStation.stopId}:${it.exitStation.stopId}" }
+                .take(3),
             destinationQuery = combinedDestLabel,
             maxKm = maxKm.toDouble(),
             totalMatchingRoutes = distinctRoutesCount,

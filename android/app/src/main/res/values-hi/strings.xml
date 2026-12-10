@@ -313,4 +313,19 @@
     <string name="err_unable_reach_server">बस सर्वर से संपर्क नहीं हो पा रहा है।</string>
     <string name="err_failed_load_corridors">रूट लोड करने में विफल</string>
     <string name="default_your_bus_stop">आपका बस स्टॉप</string>
+
+    <!-- Metro & Exit Gates -->
+    <string name="map_metro_toggle">मेट्रो</string>
+    <string name="metro_routes_title">बस + मेट्रो विकल्प</string>
+    <string name="metro_nearby_origin">शुरुआत के पास: %1$s (%2$s)</string>
+    <string name="metro_nearby_dest">गंतव्य मेट्रो: %1$s (%2$s)</string>
+    <string name="metro_walk_to">%1$d मी पैदल %2$s मेट्रो तक</string>
+    <string name="metro_bus_to">बस %1$s (%2$s किमी) %3$s तक</string>
+    <string name="metro_exit_gate">निकास %1$s (%2$s)</string>
+    <string name="metro_entry_gate">प्रवेश %1$s (%2$s)</string>
+    <string name="metro_est_total">कुल ~%1$d मिनट</string>
+    <string name="metro_leg_summary">%1$d स्टॉप • ~%2$d मिनट</string>
+    <string name="metro_guide_title">मेट्रो और निकास गेट</string>
+    <string name="bus_interchanges_title">बस बदलने के विकल्प</string>
+    <string name="bus_interchange_via">%1$s पर बदलें (%2$s → %3$s)</string>
 </resources>

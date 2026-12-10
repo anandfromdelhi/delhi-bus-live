@@ -313,4 +313,19 @@
     <string name="err_unable_reach_server">Unable to reach the bus server.</string>
     <string name="err_failed_load_corridors">Failed to load corridors</string>
     <string name="default_your_bus_stop">your bus stop</string>
+
+    <!-- Metro & Exit Gates -->
+    <string name="map_metro_toggle">Metro</string>
+    <string name="metro_routes_title">Bus + Metro Options</string>
+    <string name="metro_nearby_origin">Near start: %1$s (%2$s)</string>
+    <string name="metro_nearby_dest">Dest Metro: %1$s (%2$s)</string>
+    <string name="metro_walk_to">Walk %1$d m to %2$s Metro</string>
+    <string name="metro_bus_to">Bus %1$s (%2$s km) to %3$s</string>
+    <string name="metro_exit_gate">Exit %1$s (%2$s)</string>
+    <string name="metro_entry_gate">Enter %1$s (%2$s)</string>
+    <string name="metro_est_total">~%1$d min total</string>
+    <string name="metro_leg_summary">%1$d stops • ~%2$d min</string>
+    <string name="metro_guide_title">Metro &amp; Exit Gates</string>
+    <string name="bus_interchanges_title">Bus Transfer Options</string>
+    <string name="bus_interchange_via">Change at %1$s (%2$s → %3$s)</string>
 </resources>

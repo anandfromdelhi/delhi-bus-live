@@ -165,12 +165,110 @@ data class RoadCorridorDto(
 
 @Immutable
 @Serializable
+data class MetroLineDto(
+    @SerialName("line_key") val lineKey: String,
+    val name: String,
+    @SerialName("color_hex") val colorHex: String = "#0284C7",
+)
+
+@Immutable
+@Serializable
+data class MetroGateDto(
+    @SerialName("gate_name") val gateName: String,
+    val landmark: String = "",
+    val lat: Double,
+    val lon: Double,
+    @SerialName("distance_m") val distanceM: Double? = null,
+)
+
+@Immutable
+@Serializable
+data class MetroStationDto(
+    @SerialName("stop_id") val stopId: String,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    @SerialName("station_code") val stationCode: String = "",
+    @SerialName("station_type") val stationType: String = "",
+    @SerialName("is_interchange") val isInterchange: Boolean = false,
+    @SerialName("distance_m") val distanceM: Double? = null,
+    val lines: List<MetroLineDto> = emptyList(),
+    @SerialName("best_gate") val bestGate: MetroGateDto? = null,
+    @SerialName("gate_count") val gateCount: Int = 0,
+)
+
+@Immutable
+@Serializable
+data class MetroLegDto(
+    @SerialName("line_key") val lineKey: String,
+    @SerialName("line_name") val lineName: String,
+    @SerialName("color_hex") val colorHex: String = "#0284C7",
+    @SerialName("from_station_id") val fromStationId: String = "",
+    @SerialName("from_station_name") val fromStationName: String,
+    @SerialName("to_station_id") val toStationId: String = "",
+    @SerialName("to_station_name") val toStationName: String,
+    @SerialName("stops_count") val stopsCount: Int = 0,
+    @SerialName("duration_minutes") val durationMinutes: Int = 0,
+)
+
+@Immutable
+@Serializable
+data class MetroSuggestionDto(
+    val kind: String = "bus_metro",
+    @SerialName("transfer_bus_stop") val transferBusStop: StopDto? = null,
+    @SerialName("bus_route_numbers") val busRouteNumbers: List<String> = emptyList(),
+    @SerialName("bus_live_count") val busLiveCount: Int = 0,
+    @SerialName("bus_distance_km") val busDistanceKm: Double = 0.0,
+    @SerialName("walk_to_metro_m") val walkToMetroM: Int = 0,
+    @SerialName("walk_from_metro_m") val walkFromMetroM: Int = 0,
+    @SerialName("entry_station") val entryStation: MetroStationDto,
+    @SerialName("exit_station") val exitStation: MetroStationDto,
+    @SerialName("metro_legs") val metroLegs: List<MetroLegDto> = emptyList(),
+    @SerialName("metro_stops_count") val metroStopsCount: Int = 0,
+    @SerialName("metro_minutes") val metroMinutes: Int = 0,
+    @SerialName("total_estimated_minutes") val totalEstimatedMinutes: Int = 0,
+)
+
+@Immutable
+@Serializable
+data class MetroNetworkLineDto(
+    @SerialName("line_key") val lineKey: String,
+    val name: String,
+    @SerialName("color_hex") val colorHex: String,
+    val points: List<List<Double>> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class MetroNetworkStationDto(
+    @SerialName("stop_id") val stopId: String,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    @SerialName("station_code") val stationCode: String = "",
+    @SerialName("station_type") val stationType: String = "",
+    @SerialName("is_interchange") val isInterchange: Boolean = false,
+    val lines: List<MetroLineDto> = emptyList(),
+    val gates: List<MetroGateDto> = emptyList(),
+)
+
+@Serializable
+data class MetroNetworkResponse(
+    val lines: List<MetroNetworkLineDto> = emptyList(),
+    val stations: List<MetroNetworkStationDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
 data class CorridorsResponse(
     val error: String? = null,
     val origin: StopDto? = null,
     @SerialName("alternate_origins") val alternateOrigins: List<StopDto> = emptyList(),
     val interchange: StopDto? = null,
     @SerialName("suggested_interchanges") val suggestedInterchanges: List<InterchangeSuggestionDto> = emptyList(),
+    @SerialName("origin_metro") val originMetro: MetroStationDto? = null,
+    @SerialName("dest_metro") val destMetro: MetroStationDto? = null,
+    @SerialName("metro_suggestions") val metroSuggestions: List<MetroSuggestionDto> = emptyList(),
     @SerialName("destination_query") val destinationQuery: String = "",
     @SerialName("max_km") val maxKm: Double = 5.0,
     @SerialName("total_matching_routes") val totalMatchingRoutes: Int = 0,

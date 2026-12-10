@@ -8,24 +8,33 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Bundle
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +49,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -54,6 +64,8 @@ import com.cityzip.live.R
 import com.cityzip.live.currentLanguageTag
 import com.cityzip.live.model.ApproachingBusDto
 import com.cityzip.live.model.CorridorsResponse
+import com.cityzip.live.model.MetroNetworkResponse
+import com.cityzip.live.model.MetroNetworkStationDto
 import com.cityzip.live.telemetry.TelemetryManager
 import com.cityzip.live.ui.theme.DeepGreenAccent
 import com.cityzip.live.ui.theme.LocalIsDarkTheme
@@ -91,6 +103,12 @@ private const val ORIGIN_LABEL_LAYER_ID = "dbl-origin-label-layer"
 private const val ORIGIN_LABEL_IMAGE_ID = "dbl-origin-label-img"
 private const val BUS_SOURCE_ID = "dbl-buses-src"
 private const val BUS_LAYER_ID = "dbl-buses-layer"
+private const val METRO_LINE_SOURCE_ID = "cz-metro-lines-src"
+private const val METRO_LINE_LAYER_ID = "cz-metro-lines-layer"
+private const val METRO_STATION_SOURCE_ID = "cz-metro-stations-src"
+private const val METRO_STATION_RING_LAYER_ID = "cz-metro-stations-ring-layer"
+private const val METRO_STATION_DOT_LAYER_ID = "cz-metro-stations-dot-layer"
+private const val METRO_STATION_LABEL_LAYER_ID = "cz-metro-stations-label-layer"
 
 private const val DELHI_DEFAULT_LAT = 28.6139
 private const val DELHI_DEFAULT_LON = 77.2090
@@ -300,6 +318,7 @@ internal fun rememberManagedMapView(
     return mapView
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DelhiMapTrackView(
     corridors: CorridorsResponse,
@@ -310,6 +329,9 @@ fun DelhiMapTrackView(
     onBusClick: (ApproachingBusDto) -> Unit,
     onStartJourneyClick: () -> Unit,
     onBuyTicketClick: () -> Unit,
+    metroNetwork: MetroNetworkResponse? = null,
+    showMetroOverlay: Boolean = true,
+    onToggleMetroOverlay: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -351,10 +373,13 @@ fun DelhiMapTrackView(
     val latestCorridors by rememberUpdatedState(corridors)
     val latestPolylines by rememberUpdatedState(corridorPolylines)
     val latestIsDark by rememberUpdatedState(isDark)
+    val latestMetroNetwork by rememberUpdatedState(metroNetwork)
+    val latestShowMetro by rememberUpdatedState(showMetroOverlay)
 
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
     var hasFittedInitialCamera by remember { mutableStateOf(false) }
+    var selectedMetroStation by remember { mutableStateOf<MetroNetworkStationDto?>(null) }
 
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
     val bitmapCache = remember { HashMap<String, Bitmap>() }
@@ -393,6 +418,91 @@ fun DelhiMapTrackView(
 
     fun syncMapStyleData(style: Style) {
         if (!style.isFullyLoaded) return
+
+        // 0. DMRC Metro lines & stations overlay (drawn beneath bus corridors & buses)
+        val metroNet = latestMetroNetwork
+        val metroLineFeatures = if (latestShowMetro && metroNet != null) {
+            metroNet.lines.mapNotNull { line ->
+                if (line.points.size < 2) return@mapNotNull null
+                val pts = line.points.mapNotNull { p ->
+                    if (p.size >= 2) Point.fromLngLat(p[1], p[0]) else null
+                }
+                if (pts.size < 2) return@mapNotNull null
+                Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                    addStringProperty("color", line.colorHex)
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val metroLineFc = FeatureCollection.fromFeatures(metroLineFeatures)
+        val existingMetroLineSrc = style.getSourceAs<GeoJsonSource>(METRO_LINE_SOURCE_ID)
+        if (existingMetroLineSrc != null) {
+            existingMetroLineSrc.setGeoJson(metroLineFc)
+        } else {
+            style.addSource(GeoJsonSource(METRO_LINE_SOURCE_ID, metroLineFc))
+            style.addLayer(
+                LineLayer(METRO_LINE_LAYER_ID, METRO_LINE_SOURCE_ID).withProperties(
+                    PropertyFactory.lineColor(Expression.get("color")),
+                    PropertyFactory.lineWidth(2.6f),
+                    PropertyFactory.lineOpacity(0.70f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                )
+            )
+        }
+
+        val metroStationFeatures = if (latestShowMetro && metroNet != null) {
+            metroNet.stations.map { st ->
+                Feature.fromGeometry(Point.fromLngLat(st.lon, st.lat)).apply {
+                    addStringProperty("stop_id", st.stopId)
+                    addStringProperty("name", st.name)
+                    addStringProperty("color", st.lines.firstOrNull()?.colorHex ?: "#0284C7")
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val metroStationFc = FeatureCollection.fromFeatures(metroStationFeatures)
+        val existingMetroStationSrc = style.getSourceAs<GeoJsonSource>(METRO_STATION_SOURCE_ID)
+        if (existingMetroStationSrc != null) {
+            existingMetroStationSrc.setGeoJson(metroStationFc)
+        } else {
+            style.addSource(GeoJsonSource(METRO_STATION_SOURCE_ID, metroStationFc))
+            style.addLayer(
+                CircleLayer(METRO_STATION_RING_LAYER_ID, METRO_STATION_SOURCE_ID).apply {
+                    minZoom = 11.2f
+                    withProperties(
+                        PropertyFactory.circleRadius(6.2f),
+                        PropertyFactory.circleColor("#FFFFFF"),
+                    )
+                }
+            )
+            style.addLayer(
+                CircleLayer(METRO_STATION_DOT_LAYER_ID, METRO_STATION_SOURCE_ID).apply {
+                    minZoom = 11.2f
+                    withProperties(
+                        PropertyFactory.circleRadius(4.2f),
+                        PropertyFactory.circleColor(Expression.get("color")),
+                    )
+                }
+            )
+            style.addLayer(
+                SymbolLayer(METRO_STATION_LABEL_LAYER_ID, METRO_STATION_SOURCE_ID).apply {
+                    minZoom = 12.8f
+                    withProperties(
+                        PropertyFactory.textField(Expression.get("name")),
+                        PropertyFactory.textSize(10.5f),
+                        PropertyFactory.textColor(if (latestIsDark) "#F8FAFC" else "#0F172A"),
+                        PropertyFactory.textHaloColor(if (latestIsDark) "#0F172A" else "#FFFFFF"),
+                        PropertyFactory.textHaloWidth(1.4f),
+                        PropertyFactory.textOffset(arrayOf(0f, 1.15f)),
+                        PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                        PropertyFactory.textOptional(true),
+                    )
+                }
+            )
+        }
 
         // 1. Corridor polylines
         val lineFeatures = latestPolylines.map { pts ->
@@ -520,8 +630,16 @@ fun DelhiMapTrackView(
         }
     }
 
-    // Update GeoJSON sources whenever live buses/corridors update
-    LaunchedEffect(mapBuses, corridorPolylines, corridors.origin, activeStyleRef, langTag) {
+    // Update GeoJSON sources whenever live buses/corridors/metro overlay update
+    LaunchedEffect(
+        mapBuses,
+        corridorPolylines,
+        corridors.origin,
+        activeStyleRef,
+        langTag,
+        metroNetwork,
+        showMetroOverlay,
+    ) {
         val style = activeStyleRef ?: return@LaunchedEffect
         syncMapStyleData(style)
         val map = mapLibreRef
@@ -569,10 +687,28 @@ fun DelhiMapTrackView(
                                 if (vid != null) {
                                     val tappedBus = latestBuses.firstOrNull { it.bus.vehicleId == vid }?.bus
                                     if (tappedBus != null) {
+                                        selectedMetroStation = null
                                         latestOnBusClick(tappedBus)
                                         return@addOnMapClickListener true
                                     }
                                 }
+                                if (latestShowMetro) {
+                                    val mHits = map.queryRenderedFeatures(
+                                        screenPt,
+                                        METRO_STATION_DOT_LAYER_ID,
+                                        METRO_STATION_RING_LAYER_ID,
+                                    )
+                                    val mStopId = mHits.firstOrNull()?.getStringProperty("stop_id")
+                                    if (mStopId != null) {
+                                        selectedMetroStation = latestMetroNetwork
+                                            ?.stations
+                                            ?.firstOrNull { it.stopId == mStopId }
+                                        if (selectedMetroStation != null) {
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
+                                }
+                                selectedMetroStation = null
                                 false
                             }
                         }
@@ -614,6 +750,164 @@ fun DelhiMapTrackView(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+
+            // Metro overlay toggle pill (TopEnd)
+            if (metroNetwork != null && metroNetwork.stations.isNotEmpty()) {
+                Surface(
+                    onClick = {
+                        if (showMetroOverlay) selectedMetroStation = null
+                        onToggleMetroOverlay()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (showMetroOverlay) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f)
+                    } else {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (showMetroOverlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DirectionsSubway,
+                            contentDescription = null,
+                            tint = if (showMetroOverlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.map_metro_toggle),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            // Selected Metro station & exit gates popup card
+            selectedMetroStation?.let { mStation ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, end = 68.dp, bottom = 14.dp)
+                        .fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DirectionsSubway,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = mStation.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = { selectedMetroStation = null },
+                                modifier = Modifier.size(26.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.btn_dismiss),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            mStation.lines.forEach { ln ->
+                                val lineColor = runCatching {
+                                    Color(android.graphics.Color.parseColor(ln.colorHex))
+                                }.getOrElse { Color(0xFF0284C7) }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = lineColor.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, lineColor.copy(alpha = 0.55f)),
+                                ) {
+                                    Text(
+                                        text = ln.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            if (mStation.stationType.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                ) {
+                                    Text(
+                                        text = mStation.stationType,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (mStation.gates.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 110.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                mStation.gates.forEach { gate ->
+                                    val gateText = if (gate.landmark.isNotBlank()) {
+                                        "${gate.gateName}: ${gate.landmark}"
+                                    } else {
+                                        gate.gateName
+                                    }
+                                    Text(
+                                        text = "• $gateText",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

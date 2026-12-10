@@ -36,6 +36,7 @@ from backend.corridors import (
     build_journey_route_response,
 )
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
+from backend.metro_index import MetroIndex, load_or_build_metro_index
 from backend.realtime import RealtimeTracker
 from backend.telemetry import (
     InstallProfileIn,
@@ -53,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 class AppState:
     index: GtfsIndex | None = None
+    metro_index: MetroIndex | None = None
     tracker: RealtimeTracker | None = None
     cell_repo: CellTowerRepository | None = None
     telemetry_repo: TelemetryRepository | None = None
@@ -105,7 +107,24 @@ async def _initialize_app() -> None:
         cell_repo = await asyncio.to_thread(
             CellTowerRepository, settings.database_url, settings.cell_db_path
         )
+        metro_index = None
+        try:
+            metro_index = await asyncio.to_thread(
+                load_or_build_metro_index,
+                settings.metro_gtfs_dir,
+                settings.metro_gates_xlsx_path,
+                settings.metro_cache_path,
+            )
+            if metro_index is not None:
+                logger.info(
+                    "Metro index ready: %d stations, %d shape lines",
+                    len(metro_index.stations),
+                    len(metro_index.line_shapes),
+                )
+        except Exception as m_exc:
+            logger.warning("Metro index initialization failed (%s); continuing bus-only.", m_exc)
         state.index = index
+        state.metro_index = metro_index
         state.tracker = tracker
         state.cell_repo = cell_repo
         state.init_error = None
@@ -209,6 +228,7 @@ def health() -> dict:
         "stops_count": len(state.index.stops),
         "routes_count": len(state.index.routes),
         "patterns_count": len(state.index.patterns),
+        "metro_stations_count": len(state.metro_index.stations) if state.metro_index is not None else 0,
         "realtime": {
             "source_mode": state.tracker.source_mode,
             "raw_entities": state.tracker.total_raw_entities,
@@ -331,7 +351,45 @@ async def get_corridors(
         user_lon=lon,
         max_km=max_km,
         via_stop_id=via_stop_id,
+        metro_index=state.metro_index,
     )
+
+
+@app.get("/api/metro/network")
+async def get_metro_network() -> JSONResponse:
+    await _require_ready()
+    if state.metro_index is None:
+        return JSONResponse({"lines": [], "stations": []})
+    payload = await asyncio.to_thread(state.metro_index.network_payload)
+    return JSONResponse(payload, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/metro/stations/nearby")
+async def get_nearby_metro_stations(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    radius_m: float = Query(800.0, ge=50.0, le=10000.0),
+    limit: int = Query(5, ge=1, le=20),
+) -> dict:
+    await _require_ready()
+    if state.metro_index is None:
+        return {"lat": lat, "lon": lon, "stations": []}
+    stations = await asyncio.to_thread(
+        state.metro_index.nearby_stations, lat, lon, radius_m=radius_m, limit=limit
+    )
+    return {"lat": lat, "lon": lon, "stations": stations}
+
+
+@app.get("/api/metro/stations/search")
+async def search_metro_stations(
+    q: str = Query(..., min_length=1, description="Metro station search query"),
+    limit: int = Query(15, ge=1, le=50),
+) -> dict:
+    await _require_ready()
+    if state.metro_index is None:
+        return {"query": q, "stations": []}
+    stations = await asyncio.to_thread(state.metro_index.search_stations, q, limit=limit)
+    return {"query": q, "stations": stations}
 
 
 @app.get("/api/bus-details")

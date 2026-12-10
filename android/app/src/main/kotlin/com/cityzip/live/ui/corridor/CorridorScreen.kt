@@ -20,6 +20,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +54,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DirectionsSubway
+import androidx.compose.material.icons.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.DoorFront
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Map
@@ -124,9 +129,12 @@ import com.cityzip.live.model.AppLanguage
 import com.cityzip.live.model.ApproachingBusDto
 import com.cityzip.live.model.BusDetailsResponse
 import com.cityzip.live.model.CorridorsResponse
+import com.cityzip.live.model.InterchangeSuggestionDto
 import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.LiveTrackViewMode
+import com.cityzip.live.model.MetroStationDto
+import com.cityzip.live.model.MetroSuggestionDto
 import com.cityzip.live.model.RouteStopDetailDto
 import com.cityzip.live.model.SampleCorridorData
 import com.cityzip.live.model.SavedTripPair
@@ -249,6 +257,7 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onToggleExpectedBusLocation = viewModel::updateUseExpectedBusLocation,
         onSelectDefaultTrackViewMode = viewModel::updateDefaultTrackViewMode,
         onSelectTrackViewMode = viewModel::setActiveTrackViewMode,
+        onToggleMetroOverlay = viewModel::toggleMetroOverlayOnMap,
         onBusClick = viewModel::onBusClicked,
         onDismissBusDetails = viewModel::onDismissBusDetails,
         onToggleBusAlarm = { bus ->
@@ -329,6 +338,7 @@ fun CorridorScreen(
     onToggleExpectedBusLocation: (Boolean) -> Unit,
     onSelectDefaultTrackViewMode: (LiveTrackViewMode) -> Unit,
     onSelectTrackViewMode: (LiveTrackViewMode) -> Unit,
+    onToggleMetroOverlay: () -> Unit = {},
     onBusClick: (ApproachingBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
     onToggleBusAlarm: (ApproachingBusDto) -> Unit,
@@ -400,6 +410,7 @@ fun CorridorScreen(
                 onRefreshNow = onRefreshNow,
                 onOpenSettings = onOpenSettings,
                 onSelectTrackViewMode = onSelectTrackViewMode,
+                onToggleMetroOverlay = onToggleMetroOverlay,
                 onBusClick = onBusClick,
                 onClearWatchedAlarm = onClearWatchedAlarm,
                 onStartJourney = onStartJourney,
@@ -1471,6 +1482,7 @@ private fun MainTrackScreen(
     onRefreshNow: () -> Unit,
     onOpenSettings: () -> Unit,
     onSelectTrackViewMode: (LiveTrackViewMode) -> Unit,
+    onToggleMetroOverlay: () -> Unit,
     onBusClick: (ApproachingBusDto) -> Unit,
     onClearWatchedAlarm: () -> Unit,
     onStartJourney: (List<String>, StopDto?) -> Unit,
@@ -1487,11 +1499,19 @@ private fun MainTrackScreen(
     val destDisplay = state.corridors?.destinationQuery?.ifBlank { null }
         ?: allDestNames.joinToString(", ").ifBlank { stringResource(R.string.label_destination) }
     var mapTicketDialogInfo by remember { mutableStateOf<TicketTripInfo?>(null) }
+    var showMetroGuideSheet by remember { mutableStateOf(false) }
 
     mapTicketDialogInfo?.let { info ->
         WhatsAppTicketHelperDialog(
             tripInfo = info,
             onDismiss = { mapTicketDialogInfo = null },
+        )
+    }
+
+    if (showMetroGuideSheet && state.corridors != null) {
+        MetroGuideBottomSheet(
+            corridors = state.corridors,
+            onDismiss = { showMetroGuideSheet = false },
         )
     }
 
@@ -1715,6 +1735,68 @@ private fun MainTrackScreen(
                         }
                     }
                 }
+
+                // Compact Metro & Exit Gate strip when nearby Metro info is available
+                val originMetro = state.corridors?.originMetro
+                val destMetro = state.corridors?.destMetro
+                val hasMetroGuide = originMetro != null || destMetro != null ||
+                    state.corridors?.metroSuggestions?.isNotEmpty() == true
+                if (hasMetroGuide && state.corridors != null && state.corridors.corridors.isNotEmpty()) {
+                    val metroSummary = buildString {
+                        if (destMetro != null) {
+                            val gateTxt = destMetro.bestGate?.let { "${it.gateName} • ${it.distanceM?.toInt() ?: 0} m" }
+                                ?: "${destMetro.distanceM?.toInt() ?: 0} m"
+                            append(stringResource(R.string.metro_nearby_dest, destMetro.name, gateTxt))
+                        } else if (originMetro != null) {
+                            val gateTxt = originMetro.bestGate?.let { "${it.gateName} • ${it.distanceM?.toInt() ?: 0} m" }
+                                ?: "${originMetro.distanceM?.toInt() ?: 0} m"
+                            append(stringResource(R.string.metro_nearby_origin, originMetro.name, gateTxt))
+                        } else {
+                            append(stringResource(R.string.metro_routes_title))
+                        }
+                    }
+                    Surface(
+                        onClick = { showMetroGuideSheet = true },
+                        color = BabyBlueIce.copy(alpha = 0.40f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Filled.DirectionsSubway,
+                                    contentDescription = null,
+                                    tint = DeepBlueAccent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = metroSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DeepInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.btn_open),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DeepBlueAccent,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
         },
     ) { innerPadding ->
@@ -1751,26 +1833,12 @@ private fun MainTrackScreen(
                     }
                 }
                 state.corridors != null && state.corridors.corridors.isEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                R.string.no_direct_buses,
-                                state.corridors.origin?.name ?: stringResource(R.string.this_stop),
-                                destDisplay,
-                            ),
-                            style = MaterialTheme.typography.titleSmall,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(onClick = onBackToSetup) {
-                            Text(stringResource(R.string.btn_change_stops))
-                        }
-                    }
+                    NoDirectBusesContent(
+                        originName = state.corridors.origin?.name ?: stringResource(R.string.this_stop),
+                        destDisplay = destDisplay,
+                        corridors = state.corridors,
+                        onBackToSetup = onBackToSetup,
+                    )
                 }
                 state.corridors != null -> {
                     if (state.activeTrackViewMode == LiveTrackViewMode.MAP) {
@@ -1798,6 +1866,9 @@ private fun MainTrackScreen(
                                     destinationName = destDisplay,
                                 )
                             },
+                            metroNetwork = state.metroNetwork,
+                            showMetroOverlay = state.showMetroOverlayOnMap,
+                            onToggleMetroOverlay = onToggleMetroOverlay,
                         )
                     } else {
                         MultiRoadPagerContent(
@@ -1811,6 +1882,400 @@ private fun MainTrackScreen(
                             onStartJourney = onStartJourney,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NoDirectBusesContent(
+    originName: String,
+    destDisplay: String,
+    corridors: CorridorsResponse,
+    onBackToSetup: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = stringResource(R.string.no_direct_buses, originName, destDisplay),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = onBackToSetup) {
+                        Text(stringResource(R.string.btn_change_stops))
+                    }
+                }
+            }
+        }
+
+        if (corridors.metroSuggestions.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.metro_routes_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            items(corridors.metroSuggestions) { suggestion ->
+                MetroSuggestionCard(suggestion = suggestion)
+            }
+        }
+
+        if (corridors.suggestedInterchanges.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.bus_interchanges_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = DeepTealAccent,
+                )
+            }
+            items(corridors.suggestedInterchanges) { item ->
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.bus_interchange_via,
+                                item.stop.name,
+                                item.leg1RouteNumbers.take(3).joinToString("/").ifBlank { "-" },
+                                item.leg2RouteNumbers.take(3).joinToString("/").ifBlank { "-" },
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "${item.leg1DistanceKm} km + ${item.leg2DistanceKm} km • ${item.leg1LiveBuses + item.leg2LiveBuses} live buses",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun MetroGuideBottomSheet(
+    corridors: CorridorsResponse,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DirectionsSubway,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = stringResource(R.string.metro_guide_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+
+            corridors.originMetro?.let { om ->
+                item {
+                    MetroStationInfoCard(
+                        station = om,
+                        badgeLabel = stringResource(
+                            R.string.metro_nearby_origin,
+                            om.name,
+                            "${om.distanceM?.toInt() ?: 0} m",
+                        ),
+                    )
+                }
+            }
+
+            corridors.destMetro?.let { dm ->
+                item {
+                    MetroStationInfoCard(
+                        station = dm,
+                        badgeLabel = stringResource(
+                            R.string.metro_nearby_dest,
+                            dm.name,
+                            "${dm.distanceM?.toInt() ?: 0} m",
+                        ),
+                    )
+                }
+            }
+
+            if (corridors.metroSuggestions.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.metro_routes_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                items(corridors.metroSuggestions) { suggestion ->
+                    MetroSuggestionCard(suggestion = suggestion)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MetroStationInfoCard(
+    station: MetroStationDto,
+    badgeLabel: String,
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                station.lines.forEach { ln ->
+                    val lineColor = runCatching {
+                        Color(android.graphics.Color.parseColor(ln.colorHex))
+                    }.getOrElse { Color(0xFF0284C7) }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = lineColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, lineColor.copy(alpha = 0.55f)),
+                    ) {
+                        Text(
+                            text = ln.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                if (station.stationType.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Text(
+                            text = station.stationType,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            station.bestGate?.let { gate ->
+                val detail = if (gate.landmark.isNotBlank()) {
+                    "${gate.landmark} • ${gate.distanceM?.toInt() ?: 0} m"
+                } else {
+                    "${gate.distanceM?.toInt() ?: 0} m"
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DoorFront,
+                        contentDescription = null,
+                        tint = DeepGreenAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.metro_exit_gate, gate.gateName, detail),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MetroSuggestionCard(suggestion: MetroSuggestionDto) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${suggestion.entryStation.name} → ${suggestion.exitStation.name}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = stringResource(R.string.metro_est_total, suggestion.totalEstimatedMinutes),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            // Step 1: Walk or Bus to Entry Metro
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = if (suggestion.kind == "walk_metro") Icons.Filled.DirectionsWalk else Icons.Filled.DirectionsBus,
+                    contentDescription = null,
+                    tint = DeepBlueAccent,
+                    modifier = Modifier.size(16.dp),
+                )
+                val step1Text = if (suggestion.kind == "walk_metro") {
+                    stringResource(
+                        R.string.metro_walk_to,
+                        suggestion.walkToMetroM,
+                        suggestion.entryStation.name,
+                    )
+                } else {
+                    stringResource(
+                        R.string.metro_bus_to,
+                        suggestion.busRouteNumbers.take(3).joinToString("/").ifBlank { "-" },
+                        suggestion.busDistanceKm.toString(),
+                        suggestion.transferBusStop?.name ?: suggestion.entryStation.name,
+                    )
+                }
+                Text(
+                    text = step1Text,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            suggestion.entryStation.bestGate?.let { gate ->
+                val detail = if (gate.landmark.isNotBlank()) {
+                    "${gate.landmark} • ${gate.distanceM?.toInt() ?: 0} m"
+                } else {
+                    "${gate.distanceM?.toInt() ?: 0} m"
+                }
+                Text(
+                    text = stringResource(R.string.metro_entry_gate, gate.gateName, detail),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // Step 2: Metro Line Legs
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                suggestion.metroLegs.forEach { leg ->
+                    val lineColor = runCatching {
+                        Color(android.graphics.Color.parseColor(leg.colorHex))
+                    }.getOrElse { Color(0xFF0284C7) }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = lineColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, lineColor.copy(alpha = 0.6f)),
+                    ) {
+                        Text(
+                            text = "${leg.lineName}: ${leg.fromStationName} → ${leg.toStationName} (${leg.stopsCount})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            // Step 3: Best Exit Gate near destination
+            suggestion.exitStation.bestGate?.let { gate ->
+                val detail = if (gate.landmark.isNotBlank()) {
+                    "${gate.landmark} • ${gate.distanceM?.toInt() ?: 0} m"
+                } else {
+                    "${gate.distanceM?.toInt() ?: 0} m"
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DoorFront,
+                        contentDescription = null,
+                        tint = DeepGreenAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.metro_exit_gate, gate.gateName, detail),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DeepGreenAccent,
+                    )
                 }
             }
         }

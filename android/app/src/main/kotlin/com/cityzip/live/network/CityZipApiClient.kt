@@ -11,6 +11,7 @@ import com.cityzip.live.model.JourneyPolylinePointDto
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneyRouteResponse
 import com.cityzip.live.model.JourneyStopDto
+import com.cityzip.live.model.MetroNetworkResponse
 import com.cityzip.live.model.NearbyStopsResponse
 import com.cityzip.live.model.ReachableStopsResponse
 import com.cityzip.live.model.StopSearchResponse
@@ -258,6 +259,11 @@ class CityZipApiClient {
             addQueryParameter("stop_ids", clean.joinToString(","))
             addQueryParameter("limit", limit.toString())
         }
+        return executeGet(url)
+    }
+
+    suspend fun getMetroNetwork(baseUrl: String): MetroNetworkResponse {
+        val url = buildUrl(baseUrl, "api/metro/network") {}
         return executeGet(url)
     }
 
