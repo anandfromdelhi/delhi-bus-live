@@ -328,4 +328,11 @@
     <string name="metro_guide_title">Metro &amp; Exit Gates</string>
     <string name="bus_interchanges_title">Bus Transfer Options</string>
     <string name="bus_interchange_via">Change at %1$s (%2$s → %3$s)</string>
+    <string name="metro_lifts_accessible">Wheelchair • %1$d lifts</string>
+    <string name="metro_wheelchair_ok">Wheelchair accessible</string>
+    <string name="feeders_dest_title">Last-Mile Feeders Near Destination</string>
+    <string name="feeders_origin_title">Last-Mile Feeders Near Start</string>
+    <string name="feeders_banner_summary">Last-mile: %1$s (~%2$d min)</string>
+    <string name="feeder_freq_hours">Every ~%1$d min • %2$s</string>
+    <string name="feeder_stand_dist">Stand: %1$s (%2$d m)</string>
 </resources>

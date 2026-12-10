@@ -776,6 +776,7 @@ def build_corridors_response(
     nearby_radius_m: float = 500.0,
     via_stop_id: str | None = None,
     metro_index: Any | None = None,
+    shared_mobility_index: Any | None = None,
 ) -> dict:
     """Compute physical road corridors (each merging shared-road routes) for origin -> dest (and optional interchange)."""
     dest_stop_ids = index.resolve_destination_stop_ids(dest_query)
@@ -791,6 +792,8 @@ def build_corridors_response(
                 "origin_metro": None,
                 "dest_metro": None,
                 "metro_suggestions": [],
+                "origin_feeders": [],
+                "dest_feeders": [],
                 "destination_query": dest_query,
                 "max_km": max_km,
                 "total_matching_routes": 0,
@@ -812,6 +815,8 @@ def build_corridors_response(
             "origin_metro": None,
             "dest_metro": None,
             "metro_suggestions": [],
+            "origin_feeders": [],
+            "dest_feeders": [],
             "destination_query": dest_query,
             "max_km": max_km,
             "total_matching_routes": 0,
@@ -923,6 +928,24 @@ def build_corridors_response(
             limit=3,
         )
 
+    origin_feeders: list[dict] = []
+    dest_feeders: list[dict] = []
+    if shared_mobility_index is not None:
+        origin_feeders = shared_mobility_index.nearby_feeders(
+            selected_origin.lat, selected_origin.lon, radius_m=500.0, limit=4
+        )
+        dest_ref_lat: float | None = None
+        dest_ref_lon: float | None = None
+        dest_stops = [index.stops[did] for did in dest_stop_ids if did in index.stops]
+        if dest_stops:
+            dest_ref_lat, dest_ref_lon = dest_stops[0].lat, dest_stops[0].lon
+        elif dest_metro is not None:
+            dest_ref_lat, dest_ref_lon = dest_metro["lat"], dest_metro["lon"]
+        if dest_ref_lat is not None and dest_ref_lon is not None:
+            dest_feeders = shared_mobility_index.nearby_feeders(
+                dest_ref_lat, dest_ref_lon, radius_m=600.0, limit=4
+            )
+
     return {
         "error": None,
         "origin": asdict(origin_view),
@@ -932,6 +955,8 @@ def build_corridors_response(
         "origin_metro": origin_metro,
         "dest_metro": dest_metro,
         "metro_suggestions": metro_suggestions,
+        "origin_feeders": origin_feeders,
+        "dest_feeders": dest_feeders,
         "destination_query": dest_query,
         "max_km": max_km,
         "total_matching_routes": total_routes,

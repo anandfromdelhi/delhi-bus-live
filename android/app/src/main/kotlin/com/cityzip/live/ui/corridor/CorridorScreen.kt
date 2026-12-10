@@ -132,6 +132,7 @@ import com.cityzip.live.model.CorridorsResponse
 import com.cityzip.live.model.InterchangeSuggestionDto
 import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.JourneyRouteOptionDto
+import com.cityzip.live.model.LastMileFeederDto
 import com.cityzip.live.model.LiveTrackViewMode
 import com.cityzip.live.model.MetroStationDto
 import com.cityzip.live.model.MetroSuggestionDto
@@ -1736,23 +1737,38 @@ private fun MainTrackScreen(
                     }
                 }
 
-                // Compact Metro & Exit Gate strip when nearby Metro info is available
-                val originMetro = state.corridors?.originMetro
-                val destMetro = state.corridors?.destMetro
-                val hasMetroGuide = originMetro != null || destMetro != null ||
-                    state.corridors?.metroSuggestions?.isNotEmpty() == true
-                if (hasMetroGuide && state.corridors != null && state.corridors.corridors.isNotEmpty()) {
+                // Compact Metro, Exit Gate & Last-Mile Feeder strip when available
+                val currCorridors = state.corridors
+                val originMetro = currCorridors?.originMetro
+                val destMetro = currCorridors?.destMetro
+                val firstFeeder = currCorridors?.destFeeders?.firstOrNull()
+                    ?: currCorridors?.originFeeders?.firstOrNull()
+                val hasMetroOrFeederGuide = originMetro != null || destMetro != null ||
+                    currCorridors?.metroSuggestions?.isNotEmpty() == true ||
+                    firstFeeder != null
+                if (currCorridors != null && hasMetroOrFeederGuide && currCorridors.corridors.isNotEmpty()) {
                     val metroSummary = buildString {
-                        if (destMetro != null) {
-                            val gateTxt = destMetro.bestGate?.let { "${it.gateName} • ${it.distanceM?.toInt() ?: 0} m" }
-                                ?: "${destMetro.distanceM?.toInt() ?: 0} m"
-                            append(stringResource(R.string.metro_nearby_dest, destMetro.name, gateTxt))
-                        } else if (originMetro != null) {
-                            val gateTxt = originMetro.bestGate?.let { "${it.gateName} • ${it.distanceM?.toInt() ?: 0} m" }
-                                ?: "${originMetro.distanceM?.toInt() ?: 0} m"
-                            append(stringResource(R.string.metro_nearby_origin, originMetro.name, gateTxt))
-                        } else {
-                            append(stringResource(R.string.metro_routes_title))
+                        when {
+                            destMetro != null -> {
+                                val gateTxt = destMetro.bestGate?.let { "${it.gateName} • ${it.distanceM?.toInt() ?: 0} m" }
+                                    ?: "${destMetro.distanceM?.toInt() ?: 0} m"
+                                append(stringResource(R.string.metro_nearby_dest, destMetro.name, gateTxt))
+                            }
+                            originMetro != null -> {
+                                val gateTxt = originMetro.bestGate?.let { "${it.gateName} • ${it.distanceM?.toInt() ?: 0} m" }
+                                    ?: "${originMetro.distanceM?.toInt() ?: 0} m"
+                                append(stringResource(R.string.metro_nearby_origin, originMetro.name, gateTxt))
+                            }
+                            firstFeeder != null -> {
+                                append(
+                                    stringResource(
+                                        R.string.feeders_banner_summary,
+                                        firstFeeder.mode,
+                                        firstFeeder.headwayMinutes,
+                                    )
+                                )
+                            }
+                            else -> append(stringResource(R.string.metro_routes_title))
                         }
                     }
                     Surface(
@@ -1981,6 +1997,34 @@ private fun NoDirectBusesContent(
                 }
             }
         }
+
+        if (corridors.destFeeders.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.feeders_dest_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = DeepPurpleAccent,
+                )
+            }
+            items(corridors.destFeeders) { feeder ->
+                LastMileFeederCard(feeder = feeder)
+            }
+        }
+
+        if (corridors.originFeeders.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.feeders_origin_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = DeepPurpleAccent,
+                )
+            }
+            items(corridors.originFeeders) { feeder ->
+                LastMileFeederCard(feeder = feeder)
+            }
+        }
     }
 }
 
@@ -2058,6 +2102,34 @@ private fun MetroGuideBottomSheet(
                     MetroSuggestionCard(suggestion = suggestion)
                 }
             }
+
+            if (corridors.destFeeders.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.feeders_dest_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = DeepPurpleAccent,
+                    )
+                }
+                items(corridors.destFeeders) { feeder ->
+                    LastMileFeederCard(feeder = feeder)
+                }
+            }
+
+            if (corridors.originFeeders.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.feeders_origin_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = DeepPurpleAccent,
+                    )
+                }
+                items(corridors.originFeeders) { feeder ->
+                    LastMileFeederCard(feeder = feeder)
+                }
+            }
         }
     }
 }
@@ -2116,6 +2188,25 @@ private fun MetroStationInfoCard(
                         )
                     }
                 }
+                if (station.wheelchairAccessible || station.liftCount > 0) {
+                    val liftTxt = if (station.liftCount > 0) {
+                        stringResource(R.string.metro_lifts_accessible, station.liftCount)
+                    } else {
+                        stringResource(R.string.metro_wheelchair_ok)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = DeepGreenAccent.copy(alpha = 0.14f),
+                    ) {
+                        Text(
+                            text = liftTxt,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DeepGreenAccent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
             station.bestGate?.let { gate ->
                 val detail = if (gate.landmark.isNotBlank()) {
@@ -2139,6 +2230,75 @@ private fun MetroStationInfoCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LastMileFeederCard(feeder: LastMileFeederDto) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${feeder.mode} • ${feeder.hubName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Periwinkle.copy(alpha = 0.45f),
+                ) {
+                    Text(
+                        text = "~${feeder.headwayMinutes} min",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = DeepInk,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Text(
+                text = stringResource(
+                    R.string.feeder_stand_dist,
+                    feeder.nearestStopName,
+                    feeder.distanceM.toInt(),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(
+                    R.string.feeder_freq_hours,
+                    feeder.headwayMinutes,
+                    feeder.serviceHours,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (feeder.stopNames.size >= 2) {
+                Text(
+                    text = feeder.stopNames.take(5).joinToString(" → "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

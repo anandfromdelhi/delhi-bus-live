@@ -38,6 +38,7 @@ from backend.corridors import (
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
 from backend.metro_index import MetroIndex, load_or_build_metro_index
 from backend.realtime import RealtimeTracker
+from backend.shared_mobility import SharedMobilityIndex, load_or_build_shared_mobility_index
 from backend.telemetry import (
     InstallProfileIn,
     TelemetryCrashIn,
@@ -55,6 +56,7 @@ logger = logging.getLogger(__name__)
 class AppState:
     index: GtfsIndex | None = None
     metro_index: MetroIndex | None = None
+    shared_mobility_index: SharedMobilityIndex | None = None
     tracker: RealtimeTracker | None = None
     cell_repo: CellTowerRepository | None = None
     telemetry_repo: TelemetryRepository | None = None
@@ -114,6 +116,7 @@ async def _initialize_app() -> None:
                 settings.metro_gtfs_dir,
                 settings.metro_gates_xlsx_path,
                 settings.metro_cache_path,
+                settings.metro_pathways_dir,
             )
             if metro_index is not None:
                 logger.info(
@@ -123,8 +126,23 @@ async def _initialize_app() -> None:
                 )
         except Exception as m_exc:
             logger.warning("Metro index initialization failed (%s); continuing bus-only.", m_exc)
+        shared_mobility_index = None
+        try:
+            shared_mobility_index = await asyncio.to_thread(
+                load_or_build_shared_mobility_index,
+                settings.shared_mobility_gtfs_dir,
+                settings.shared_mobility_cache_path,
+            )
+            if shared_mobility_index is not None:
+                logger.info(
+                    "Shared mobility index ready: %d feeder routes",
+                    len(shared_mobility_index.routes),
+                )
+        except Exception as sm_exc:
+            logger.warning("Shared mobility initialization failed (%s); continuing without feeders.", sm_exc)
         state.index = index
         state.metro_index = metro_index
+        state.shared_mobility_index = shared_mobility_index
         state.tracker = tracker
         state.cell_repo = cell_repo
         state.init_error = None
@@ -229,6 +247,7 @@ def health() -> dict:
         "routes_count": len(state.index.routes),
         "patterns_count": len(state.index.patterns),
         "metro_stations_count": len(state.metro_index.stations) if state.metro_index is not None else 0,
+        "feeder_routes_count": len(state.shared_mobility_index.routes) if state.shared_mobility_index is not None else 0,
         "realtime": {
             "source_mode": state.tracker.source_mode,
             "raw_entities": state.tracker.total_raw_entities,
@@ -352,6 +371,7 @@ async def get_corridors(
         max_km=max_km,
         via_stop_id=via_stop_id,
         metro_index=state.metro_index,
+        shared_mobility_index=state.shared_mobility_index,
     )
 
 
@@ -390,6 +410,22 @@ async def search_metro_stations(
         return {"query": q, "stations": []}
     stations = await asyncio.to_thread(state.metro_index.search_stations, q, limit=limit)
     return {"query": q, "stations": stations}
+
+
+@app.get("/api/feeders/nearby")
+async def get_nearby_feeders(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    radius_m: float = Query(600.0, ge=50.0, le=5000.0),
+    limit: int = Query(6, ge=1, le=20),
+) -> dict:
+    await _require_ready()
+    if state.shared_mobility_index is None:
+        return {"lat": lat, "lon": lon, "feeders": []}
+    feeders = await asyncio.to_thread(
+        state.shared_mobility_index.nearby_feeders, lat, lon, radius_m=radius_m, limit=limit
+    )
+    return {"lat": lat, "lon": lon, "feeders": feeders}
 
 
 @app.get("/api/bus-details")

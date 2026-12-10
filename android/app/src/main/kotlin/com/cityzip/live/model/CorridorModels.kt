@@ -195,6 +195,8 @@ data class MetroStationDto(
     val lines: List<MetroLineDto> = emptyList(),
     @SerialName("best_gate") val bestGate: MetroGateDto? = null,
     @SerialName("gate_count") val gateCount: Int = 0,
+    @SerialName("wheelchair_accessible") val wheelchairAccessible: Boolean = false,
+    @SerialName("lift_count") val liftCount: Int = 0,
 )
 
 @Immutable
@@ -250,6 +252,22 @@ data class MetroNetworkStationDto(
     @SerialName("is_interchange") val isInterchange: Boolean = false,
     val lines: List<MetroLineDto> = emptyList(),
     val gates: List<MetroGateDto> = emptyList(),
+    @SerialName("wheelchair_accessible") val wheelchairAccessible: Boolean = false,
+    @SerialName("lift_count") val liftCount: Int = 0,
+)
+
+@Immutable
+@Serializable
+data class LastMileFeederDto(
+    @SerialName("route_id") val routeId: String,
+    val mode: String,
+    @SerialName("hub_name") val hubName: String = "",
+    @SerialName("long_name") val longName: String = "",
+    @SerialName("service_hours") val serviceHours: String = "",
+    @SerialName("headway_minutes") val headwayMinutes: Int = 5,
+    @SerialName("nearest_stop_name") val nearestStopName: String = "",
+    @SerialName("distance_m") val distanceM: Double = 0.0,
+    @SerialName("stop_names") val stopNames: List<String> = emptyList(),
 )
 
 @Serializable
@@ -269,6 +287,8 @@ data class CorridorsResponse(
     @SerialName("origin_metro") val originMetro: MetroStationDto? = null,
     @SerialName("dest_metro") val destMetro: MetroStationDto? = null,
     @SerialName("metro_suggestions") val metroSuggestions: List<MetroSuggestionDto> = emptyList(),
+    @SerialName("origin_feeders") val originFeeders: List<LastMileFeederDto> = emptyList(),
+    @SerialName("dest_feeders") val destFeeders: List<LastMileFeederDto> = emptyList(),
     @SerialName("destination_query") val destinationQuery: String = "",
     @SerialName("max_km") val maxKm: Double = 5.0,
     @SerialName("total_matching_routes") val totalMatchingRoutes: Int = 0,

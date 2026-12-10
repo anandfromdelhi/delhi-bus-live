@@ -20,7 +20,7 @@ from backend.gtfs_index import GtfsIndex, StopInfo
 
 logger = logging.getLogger(__name__)
 
-_METRO_CACHE_VERSION = 1
+_METRO_CACHE_VERSION = 2
 _NCR_LAT_MIN, _NCR_LAT_MAX = 28.1, 29.0
 _NCR_LON_MIN, _NCR_LON_MAX = 76.7, 77.7
 _TRANSFER_PENALTY_SEC = 240
@@ -72,6 +72,8 @@ class MetroStationInfo:
     station_type: str = ""
     is_interchange: bool = False
     gates: tuple[MetroGateInfo, ...] = ()
+    wheelchair_accessible: bool = False
+    lift_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -293,6 +295,8 @@ def _station_to_view(
         ],
         "best_gate": best_gate,
         "gate_count": len(station.gates),
+        "wheelchair_accessible": station.wheelchair_accessible,
+        "lift_count": station.lift_count,
     }
 
 
@@ -390,6 +394,8 @@ class MetroIndex:
                     "station_code": st.station_code,
                     "station_type": st.station_type,
                     "is_interchange": st.is_interchange,
+                    "wheelchair_accessible": st.wheelchair_accessible,
+                    "lift_count": st.lift_count,
                     "lines": [
                         {
                             "line_key": ln.line_key,
@@ -677,8 +683,57 @@ class MetroIndex:
         return candidates[:limit]
 
 
-def build_metro_index(gtfs_dir: Path, gates_xlsx_path: Path) -> MetroIndex:
-    """Parse DMRC static GTFS and gate locations xlsx into a MetroIndex."""
+def _read_pathways_accessibility(
+    pathways_dir: Path | None,
+    raw_stops: dict[str, tuple[str, float, float]],
+) -> dict[str, tuple[bool, int]]:
+    """Map GTFS station stop_id -> (wheelchair_accessible, lift_count) from GTFS Pathways."""
+    if pathways_dir is None or not (pathways_dir / "stops.txt").is_file():
+        return {}
+    parents: dict[str, tuple[str, float | None, float | None, bool]] = {}
+    lifts_by_parent: dict[str, int] = defaultdict(int)
+    with (pathways_dir / "stops.txt").open(encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            loc_type = row.get("location_type", "").strip()
+            sid = row.get("stop_id", "").strip()
+            sname = row.get("stop_name", "").strip()
+            wb = row.get("wheelchair_boarding", "").strip() == "1"
+            if loc_type == "1" and sid:
+                try:
+                    lat = float(row["stop_lat"])
+                    lon = float(row["stop_lon"])
+                except ValueError:
+                    lat = lon = None
+                parents[sid] = (sname, lat, lon, wb)
+            else:
+                ps = row.get("parent_station", "").strip()
+                if ps and "lift" in sname.lower():
+                    lifts_by_parent[ps] += 1
+
+    gtfs_by_norm = {_norm_station_name(v[0]): k for k, v in raw_stops.items()}
+    out: dict[str, tuple[bool, int]] = {}
+    for psid, (pname, plat, plon, wb) in parents.items():
+        lift_cnt = lifts_by_parent.get(psid, 0)
+        target_sid = gtfs_by_norm.get(_norm_station_name(pname))
+        if target_sid is None and plat is not None and plon is not None:
+            cand = min(
+                raw_stops.keys(),
+                key=lambda sid: haversine_m(plat, plon, raw_stops[sid][1], raw_stops[sid][2]),
+            )
+            if haversine_m(plat, plon, raw_stops[cand][1], raw_stops[cand][2]) <= 450.0:
+                target_sid = cand
+        if target_sid is not None:
+            prev_wb, prev_lifts = out.get(target_sid, (False, 0))
+            out[target_sid] = (prev_wb or wb or lift_cnt > 0, max(prev_lifts, lift_cnt))
+    return out
+
+
+def build_metro_index(
+    gtfs_dir: Path,
+    gates_xlsx_path: Path,
+    pathways_dir: Path | None = None,
+) -> MetroIndex:
+    """Parse DMRC static GTFS, gate locations xlsx, and optional pathways into a MetroIndex."""
     routes_line: dict[str, str] = {}
     routes_short: dict[str, str] = {}
     with (gtfs_dir / "routes.txt").open(encoding="utf-8-sig", newline="") as f:
@@ -873,6 +928,8 @@ def build_metro_index(gtfs_dir: Path, gates_xlsx_path: Path) -> MetroIndex:
                 if haversine_m(st_lat, st_lon, g.lat, g.lon) <= 600.0:
                     matched_gates[nearest_sid].append(g)
 
+    accessibility_by_sid = _read_pathways_accessibility(pathways_dir, raw_stops)
+
     stations: dict[str, MetroStationInfo] = {}
     for sid, (sname, slat, slon) in raw_stops.items():
         lkeys = sorted(station_line_keys.get(sid, set()))
@@ -886,6 +943,7 @@ def build_metro_index(gtfs_dir: Path, gates_xlsx_path: Path) -> MetroIndex:
                 seen_gate_names.add(key)
                 dedup_gates.append(g)
 
+        wb_ok, lift_cnt = accessibility_by_sid.get(sid, (False, 0))
         stations[sid] = MetroStationInfo(
             stop_id=sid,
             name=sname,
@@ -896,6 +954,8 @@ def build_metro_index(gtfs_dir: Path, gates_xlsx_path: Path) -> MetroIndex:
             station_type=str(meta.get("station_type", "")),
             is_interchange=bool(meta.get("is_interchange", len(lines) > 1)),
             gates=tuple(dedup_gates),
+            wheelchair_accessible=wb_ok,
+            lift_count=lift_cnt,
         )
 
     return MetroIndex(stations=stations, line_shapes=line_shapes, adj=dict(adj))
@@ -905,8 +965,9 @@ def load_or_build_metro_index(
     gtfs_dir: Path,
     gates_xlsx_path: Path,
     cache_path: Path | None = None,
+    pathways_dir: Path | None = None,
 ) -> MetroIndex | None:
-    """Load cached MetroIndex if fresh, or build from DMRC GTFS + gates xlsx."""
+    """Load cached MetroIndex if fresh, or build from DMRC GTFS, gates xlsx, and pathways."""
     if not gtfs_dir.is_dir() or not (gtfs_dir / "stops.txt").is_file():
         logger.info("Metro GTFS directory not found at %s; Metro features disabled.", gtfs_dir)
         return None
@@ -924,7 +985,7 @@ def load_or_build_metro_index(
         except Exception as exc:
             logger.warning("Failed reading Metro cache (%s); rebuilding.", exc)
 
-    idx = build_metro_index(gtfs_dir, gates_xlsx_path)
+    idx = build_metro_index(gtfs_dir, gates_xlsx_path, pathways_dir=pathways_dir)
     if cache_path:
         try:
             cache_path.parent.mkdir(parents=True, exist_ok=True)

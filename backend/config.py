@@ -32,7 +32,10 @@ class Settings:
     telemetry_db_path: Path = BASE_DIR / "data" / "telemetry.db"
     metro_gtfs_dir: Path = BASE_DIR / "data" / "metro" / "dmrc_static_gtfs_v1"
     metro_gates_xlsx_path: Path = BASE_DIR / "data" / "metro" / "dmrc_station_and_gate_locations.xlsx"
+    metro_pathways_dir: Path = BASE_DIR / "data" / "metro" / "pathways"
     metro_cache_path: Path = BASE_DIR / "data" / "metro_index.pkl"
+    shared_mobility_gtfs_dir: Path = BASE_DIR / "data" / "shared_mobility" / "shared_mobility_gtfs_v1"
+    shared_mobility_cache_path: Path = BASE_DIR / "data" / "shared_mobility_index.pkl"
     admin_dashboard_key: str = ""
     otd_realtime_url: str = DEFAULT_OTD_REALTIME_URL
 
@@ -44,7 +47,10 @@ def load_settings() -> Settings:
     telemetry_db_raw = os.getenv("TELEMETRY_DB_PATH", "").strip()
     metro_gtfs_raw = os.getenv("METRO_GTFS_DIR", "").strip()
     metro_gates_raw = os.getenv("METRO_GATES_XLSX_PATH", "").strip()
+    metro_pathways_raw = os.getenv("METRO_PATHWAYS_DIR", "").strip()
     metro_cache_raw = os.getenv("METRO_CACHE_PATH", "").strip()
+    sm_gtfs_raw = os.getenv("SHARED_MOBILITY_GTFS_DIR", "").strip()
+    sm_cache_raw = os.getenv("SHARED_MOBILITY_CACHE_PATH", "").strip()
     realtime_url_raw = os.getenv("OTD_REALTIME_URL", "").strip()
     return Settings(
         otd_api_key=os.getenv("OTD_API_KEY", "").strip(),
@@ -70,10 +76,25 @@ def load_settings() -> Settings:
             if metro_gates_raw
             else (BASE_DIR / "data" / "metro" / "dmrc_station_and_gate_locations.xlsx")
         ),
+        metro_pathways_dir=(
+            Path(metro_pathways_raw)
+            if metro_pathways_raw
+            else (BASE_DIR / "data" / "metro" / "pathways")
+        ),
         metro_cache_path=(
             Path(metro_cache_raw)
             if metro_cache_raw
             else (BASE_DIR / "data" / "metro_index.pkl")
+        ),
+        shared_mobility_gtfs_dir=(
+            Path(sm_gtfs_raw)
+            if sm_gtfs_raw
+            else (BASE_DIR / "data" / "shared_mobility" / "shared_mobility_gtfs_v1")
+        ),
+        shared_mobility_cache_path=(
+            Path(sm_cache_raw)
+            if sm_cache_raw
+            else (BASE_DIR / "data" / "shared_mobility_index.pkl")
         ),
         admin_dashboard_key=os.getenv("ADMIN_DASHBOARD_KEY", "").strip(),
         otd_realtime_url=realtime_url_raw or DEFAULT_OTD_REALTIME_URL,

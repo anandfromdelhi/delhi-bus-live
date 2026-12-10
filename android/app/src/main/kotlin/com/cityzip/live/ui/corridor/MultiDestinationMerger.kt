@@ -172,6 +172,11 @@ internal fun mergeCorridorResponses(
                 .flatMap { it.second.metroSuggestions }
                 .distinctBy { "${it.entryStation.stopId}:${it.exitStation.stopId}" }
                 .take(3),
+            originFeeders = results.firstOrNull()?.second?.originFeeders.orEmpty(),
+            destFeeders = results
+                .flatMap { it.second.destFeeders }
+                .distinctBy { it.routeId }
+                .take(4),
             destinationQuery = combinedDestLabel,
             maxKm = maxKm.toDouble(),
             totalMatchingRoutes = distinctRoutesCount,

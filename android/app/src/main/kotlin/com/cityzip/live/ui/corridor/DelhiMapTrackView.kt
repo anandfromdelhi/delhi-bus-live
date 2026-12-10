@@ -882,6 +882,25 @@ fun DelhiMapTrackView(
                                     )
                                 }
                             }
+                            if (mStation.wheelchairAccessible || mStation.liftCount > 0) {
+                                val liftTxt = if (mStation.liftCount > 0) {
+                                    stringResource(R.string.metro_lifts_accessible, mStation.liftCount)
+                                } else {
+                                    stringResource(R.string.metro_wheelchair_ok)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = DeepGreenAccent.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        text = liftTxt,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DeepGreenAccent,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                         }
 
                         if (mStation.gates.isNotEmpty()) {

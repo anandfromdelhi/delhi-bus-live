@@ -11,13 +11,19 @@ from backend.corridors import build_corridors_response
 from backend.gtfs_index import load_or_build_gtfs_index
 from backend.main import app, state
 from backend.metro_index import load_or_build_metro_index
+from backend.shared_mobility import load_or_build_shared_mobility_index
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def test_metro_index_loads_stations_gates_and_routes() -> None:
     s = load_settings()
-    metro = load_or_build_metro_index(s.metro_gtfs_dir, s.metro_gates_xlsx_path, s.metro_cache_path)
+    metro = load_or_build_metro_index(
+        s.metro_gtfs_dir,
+        s.metro_gates_xlsx_path,
+        s.metro_cache_path,
+        pathways_dir=s.metro_pathways_dir,
+    )
     assert metro is not None
     assert len(metro.stations) == 262
     assert len(metro.line_shapes) >= 10
@@ -27,6 +33,11 @@ def test_metro_index_loads_stations_gates_and_routes() -> None:
     assert rc.name == "Rajiv Chowk"
     assert rc.is_interchange is True
     assert len(rc.gates) >= 4
+
+    # Central Secretariat / Hauz Khas have pathways accessibility & lifts
+    hk = metro.stations["59"]
+    assert hk.wheelchair_accessible is True
+    assert hk.lift_count >= 1
 
     # Shortest path Kashmere Gate (8) -> Hauz Khas (59) on Yellow Line
     path = metro.shortest_metro_path("8", "59")
@@ -59,6 +70,55 @@ def test_corridors_includes_metro_context_and_bus_metro_suggestions() -> None:
     assert first["entry_station"]["name"]
     assert first["exit_station"]["name"] == "Rajiv Chowk"
     assert len(first["metro_legs"]) >= 1
+
+
+def test_shared_mobility_feeders_and_endpoint() -> None:
+    import asyncio
+
+    s = load_settings()
+    sm = load_or_build_shared_mobility_index(
+        s.shared_mobility_gtfs_dir, s.shared_mobility_cache_path
+    )
+    assert sm is not None
+    assert len(sm.routes) == 316
+
+    # Near Govind Puri (28.5444, 77.2643) should return e-Rickshaw / Cycle Rickshaw feeders
+    feeders = sm.nearby_feeders(28.5444, 77.2643, radius_m=500.0, limit=5)
+    assert len(feeders) >= 1
+    assert feeders[0]["headway_minutes"] >= 1
+    assert feeders[0]["service_hours"]
+
+    bus_idx = load_or_build_gtfs_index(s.gtfs_zip_path, s.gtfs_cache_path)
+    metro_idx = load_or_build_metro_index(
+        s.metro_gtfs_dir,
+        s.metro_gates_xlsx_path,
+        s.metro_cache_path,
+        pathways_dir=s.metro_pathways_dir,
+    )
+    origin = bus_idx.search_stops("Kashmere Gate")[0]
+    corr = build_corridors_response(
+        index=bus_idx,
+        vehicles_by_route={},
+        dest_query="Govind Puri",
+        origin_stop_id=origin.stop_id,
+        metro_index=metro_idx,
+        shared_mobility_index=sm,
+    )
+    assert len(corr["dest_feeders"]) >= 1
+
+    prev_sm, prev_ready = state.shared_mobility_index, state.ready_event
+    ready = asyncio.Event()
+    ready.set()
+    state.shared_mobility_index = sm
+    state.ready_event = ready
+    try:
+        client = TestClient(app)
+        resp = client.get("/api/feeders/nearby?lat=28.5444&lon=77.2643&radius_m=500")
+        assert resp.status_code == 200
+        assert len(resp.json()["feeders"]) >= 1
+    finally:
+        state.shared_mobility_index = prev_sm
+        state.ready_event = prev_ready
 
 
 def test_metro_endpoints_return_network_nearby_and_search() -> None:
