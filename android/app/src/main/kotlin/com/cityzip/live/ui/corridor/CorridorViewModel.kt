@@ -26,6 +26,8 @@ import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneySummaryData
 import com.cityzip.live.model.LiveTrackViewMode
 import com.cityzip.live.model.MetroNetworkResponse
+import com.cityzip.live.model.NearbyBusDto
+import com.cityzip.live.model.RouteSearchItemDto
 import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.model.StopDto
 import com.cityzip.live.model.WatchedBusAlarm
@@ -58,8 +60,13 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
 enum class AppStep {
+    HOME,
     ROUTE_SETUP,
     MAIN_TRACK,
+    NEARBY_BUSES_MAP,
+    ROUTE_SEARCH,
+    ROUTE_DETAILS,
+    JOURNEY_PLANNER,
     JOURNEY_TRACK,
     JOURNEY_END,
 }
@@ -73,7 +80,8 @@ enum class SetupField {
 @Immutable
 data class CorridorUiState(
     val serverUrl: String = DEFAULT_SERVER_URL,
-    val step: AppStep = AppStep.ROUTE_SETUP,
+    val step: AppStep = AppStep.HOME,
+    val journeyReturnStep: AppStep = AppStep.MAIN_TRACK,
     val activeSetupField: SetupField? = null,
     val activeDestIndex: Int = 0,
     val isServerUnavailable: Boolean = false,
@@ -136,6 +144,24 @@ data class CorridorUiState(
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
     val metroNetwork: MetroNetworkResponse? = null,
     val showMetroOverlayOnMap: Boolean = true,
+    // Tile 2: Buses Near You Map
+    val nearbyBuses: List<NearbyBusDto> = emptyList(),
+    val nearbyBusesRadiusM: Int = 1000,
+    val nearbyBusesFilter: String = "ALL",
+    val nearbyCenterLat: Double? = null,
+    val nearbyCenterLon: Double? = null,
+    val nearbyCenterLabel: String = "",
+    val isLoadingNearbyBuses: Boolean = false,
+    val nearbyBusesError: String? = null,
+    val selectedNearbyBus: NearbyBusDto? = null,
+    val selectedNearbyBusDetails: BusDetailsResponse? = null,
+    // Tile 3: Bus Route Search & Details
+    val routeSearchQuery: String = "",
+    val routeSearchResults: List<RouteSearchItemDto> = emptyList(),
+    val isSearchingRoutes: Boolean = false,
+    val selectedRouteDetails: BusDetailsResponse? = null,
+    val isLoadingRouteDetails: Boolean = false,
+    val routeDetailsError: String? = null,
 )
 
 private const val PREFS_NAME = "delhi_bus_prefs"
@@ -178,6 +204,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     private var detailsJob: Job? = null
     private var journeyLoadJob: Job? = null
     private var metroNetworkJob: Job? = null
+    private var nearbyBusesJob: Job? = null
+    private var routeSearchJob: Job? = null
+    private var routeDetailsJob: Job? = null
 
     init {
         _uiState.value.selectedOriginStop?.let { stop ->
@@ -319,13 +348,18 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(isServerUnavailable = false, isCheckingConnection = false, errorMessage = null) }
                 val st = _uiState.value
                 when (st.step) {
-                    AppStep.ROUTE_SETUP -> {
+                    AppStep.HOME -> Unit
+                    AppStep.ROUTE_SETUP,
+                    AppStep.JOURNEY_PLANNER -> {
                         st.selectedOriginStop?.let { fetchReachableDestinationsFor(it.stopId) }
                         if (st.hasLocationPermission && st.originGpsStops.isEmpty()) {
                             fetchViaGps(autoSelectIfEmpty = true, showResults = false)
                         }
                     }
                     AppStep.MAIN_TRACK -> restartPolling()
+                    AppStep.NEARBY_BUSES_MAP -> restartNearbyBusesPolling()
+                    AppStep.ROUTE_SEARCH -> onRouteSearchQueryChanged(st.routeSearchQuery)
+                    AppStep.ROUTE_DETAILS,
                     AppStep.JOURNEY_TRACK,
                     AppStep.JOURNEY_END -> Unit
                 }
@@ -1305,7 +1339,11 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun startJourney(routeIds: List<String>, targetStop: StopDto? = null) {
+    fun startJourney(
+        routeIds: List<String>,
+        targetStop: StopDto? = null,
+        returnStep: AppStep = AppStep.MAIN_TRACK,
+    ) {
         clearWatchedAlarm()
         val state = _uiState.value
         val origin = state.corridors?.origin ?: state.selectedOriginStop
@@ -1323,12 +1361,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
 
         pollingJob?.cancel()
+        nearbyBusesJob?.cancel()
         journeyLoadJob?.cancel()
         JourneySessionBridge.clearCompletedSummary()
 
         _uiState.update {
             it.copy(
                 step = AppStep.JOURNEY_TRACK,
+                journeyReturnStep = returnStep,
                 isLoadingJourneyRoute = true,
                 journeyError = null,
                 journeyRouteOptions = emptyList(),
@@ -1445,14 +1485,17 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         if (JourneySessionBridge.activeSession.value == null) {
             journeyLoadJob?.cancel()
         }
+        val targetStep = _uiState.value.journeyReturnStep
         _uiState.update {
             it.copy(
-                step = AppStep.MAIN_TRACK,
+                step = targetStep,
                 isLoadingJourneyRoute = false,
                 journeyError = null,
             )
         }
-        restartPolling()
+        if (targetStep == AppStep.MAIN_TRACK) {
+            restartPolling()
+        }
     }
 
     fun resumeActiveJourney() {
@@ -1492,13 +1535,20 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun closeJourneySummaryToTracker() {
         JourneySessionBridge.clearCompletedSummary()
+        val targetStep = if (_uiState.value.journeyReturnStep == AppStep.JOURNEY_PLANNER) {
+            AppStep.HOME
+        } else {
+            AppStep.MAIN_TRACK
+        }
         _uiState.update {
             it.copy(
                 journeySummary = null,
-                step = AppStep.MAIN_TRACK,
+                step = targetStep,
             )
         }
-        restartPolling()
+        if (targetStep == AppStep.MAIN_TRACK) {
+            restartPolling()
+        }
     }
 
     fun startReturnTripFromSummary() {
@@ -1538,5 +1588,341 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         val store = CellTowerStore(JourneySessionBridge.cellStoreFile(getApplication()))
         store.clear()
         _uiState.update { it.copy(cellStoreStats = CellStoreStats(0, 0L)) }
+    }
+
+    // --- Home Hub & Tiles 1..4 Navigation ---
+
+    fun openHomeScreen() {
+        pollingJob?.cancel()
+        nearbyBusesJob?.cancel()
+        _uiState.update {
+            it.copy(
+                step = AppStep.HOME,
+                activeSetupField = null,
+                selectedBus = null,
+                busDetails = null,
+                selectedNearbyBus = null,
+                selectedNearbyBusDetails = null,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun openTile1UpcomingBuses() {
+        nearbyBusesJob?.cancel()
+        _uiState.update {
+            it.copy(
+                step = AppStep.ROUTE_SETUP,
+                activeSetupField = null,
+                errorMessage = null,
+            )
+        }
+        val st = _uiState.value
+        if (st.hasLocationPermission && st.selectedOriginStop == null && st.originGpsStops.isEmpty()) {
+            fetchViaGps(autoSelectIfEmpty = true, showResults = false)
+        }
+    }
+
+    fun openTile2NearbyBuses() {
+        pollingJob?.cancel()
+        loadMetroNetworkIfNeeded()
+        val st = _uiState.value
+        val initLat = st.nearbyCenterLat ?: st.gpsFix?.lat ?: st.selectedOriginStop?.lat
+        val initLon = st.nearbyCenterLon ?: st.gpsFix?.lon ?: st.selectedOriginStop?.lon
+        val initLabel = st.nearbyCenterLabel.ifBlank {
+            st.selectedOriginStop?.name ?: lCtx().getString(R.string.nearby_center_gps)
+        }
+        _uiState.update {
+            it.copy(
+                step = AppStep.NEARBY_BUSES_MAP,
+                nearbyCenterLat = initLat,
+                nearbyCenterLon = initLon,
+                nearbyCenterLabel = initLabel,
+                nearbyBusesError = null,
+                selectedNearbyBus = null,
+                selectedNearbyBusDetails = null,
+            )
+        }
+        TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "nearby_buses"))
+        if (st.hasLocationPermission && st.nearbyCenterLat == null) {
+            fetchGpsAndLoadNearbyBuses()
+        } else {
+            restartNearbyBusesPolling()
+        }
+    }
+
+    fun fetchGpsAndLoadNearbyBuses() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingNearbyBuses = true, nearbyBusesError = null) }
+            val fix = LocationHelper.fetchCurrentLocation(getApplication())
+            if (fix != null) {
+                _uiState.update {
+                    it.copy(
+                        gpsFix = fix,
+                        nearbyCenterLat = fix.lat,
+                        nearbyCenterLon = fix.lon,
+                        nearbyCenterLabel = lCtx().getString(R.string.nearby_center_gps),
+                    )
+                }
+            } else if (_uiState.value.nearbyCenterLat == null) {
+                // Fallback to Central Delhi (Connaught Place) if GPS is off and no stop selected
+                _uiState.update {
+                    it.copy(
+                        nearbyCenterLat = 28.6329,
+                        nearbyCenterLon = 77.2196,
+                        nearbyCenterLabel = lCtx().getString(R.string.nearby_center_default),
+                    )
+                }
+            }
+            restartNearbyBusesPolling()
+        }
+    }
+
+    fun setNearbyBusesRadius(radiusM: Int) {
+        _uiState.update { it.copy(nearbyBusesRadiusM = radiusM) }
+        restartNearbyBusesPolling()
+    }
+
+    fun setNearbyBusesFilter(filter: String) {
+        _uiState.update { it.copy(nearbyBusesFilter = filter) }
+    }
+
+    fun setNearbyBusesCenterStop(stop: StopDto) {
+        _uiState.update {
+            it.copy(
+                nearbyCenterLat = stop.lat,
+                nearbyCenterLon = stop.lon,
+                nearbyCenterLabel = stop.name,
+                selectedNearbyBus = null,
+                selectedNearbyBusDetails = null,
+            )
+        }
+        restartNearbyBusesPolling()
+    }
+
+    fun refreshNearbyBusesNow() {
+        restartNearbyBusesPolling()
+    }
+
+    private fun restartNearbyBusesPolling() {
+        nearbyBusesJob?.cancel()
+        nearbyBusesJob = viewModelScope.launch {
+            while (isActive && _uiState.value.step == AppStep.NEARBY_BUSES_MAP) {
+                fetchNearbyBusesOnce()
+                delay(POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun fetchNearbyBusesOnce() {
+        val st = _uiState.value
+        val lat = st.nearbyCenterLat ?: st.gpsFix?.lat ?: st.selectedOriginStop?.lat ?: 28.6329
+        val lon = st.nearbyCenterLon ?: st.gpsFix?.lon ?: st.selectedOriginStop?.lon ?: 77.2196
+        if (st.nearbyBuses.isEmpty()) {
+            _uiState.update { it.copy(isLoadingNearbyBuses = true, nearbyBusesError = null) }
+        }
+        try {
+            val resp = api.getNearbyBuses(
+                baseUrl = st.serverUrl,
+                lat = lat,
+                lon = lon,
+                radiusM = st.nearbyBusesRadiusM,
+                limit = 45,
+            )
+            _uiState.update {
+                it.copy(
+                    nearbyBuses = resp.buses,
+                    isLoadingNearbyBuses = false,
+                    nearbyBusesError = null,
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    isLoadingNearbyBuses = false,
+                    nearbyBusesError = if (isConnectivityFailure(e)) {
+                        lCtx().getString(R.string.err_unable_reach_server)
+                    } else {
+                        e.message ?: lCtx().getString(R.string.err_failed_load_corridors)
+                    },
+                )
+            }
+        }
+    }
+
+    fun onNearbyBusClicked(bus: NearbyBusDto) {
+        detailsJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedNearbyBus = bus,
+                selectedNearbyBusDetails = null,
+                isLoadingBusDetails = true,
+                busDetailsError = null,
+            )
+        }
+        detailsJob = viewModelScope.launch {
+            try {
+                val det = api.getBusDetails(
+                    baseUrl = _uiState.value.serverUrl,
+                    routeId = bus.routeId,
+                    vehicleId = bus.vehicleId,
+                    originStopId = null,
+                    destQuery = null,
+                )
+                _uiState.update {
+                    it.copy(
+                        selectedNearbyBusDetails = det,
+                        isLoadingBusDetails = false,
+                        busDetailsError = det.error,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingBusDetails = false,
+                        busDetailsError = e.message ?: lCtx().getString(R.string.err_could_not_load_bus_details),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissNearbyBusDetails() {
+        detailsJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedNearbyBus = null,
+                selectedNearbyBusDetails = null,
+                isLoadingBusDetails = false,
+                busDetailsError = null,
+            )
+        }
+    }
+
+    // --- Tile 3: Bus Route Number Search & Details ---
+
+    fun openTile3RouteSearch() {
+        pollingJob?.cancel()
+        nearbyBusesJob?.cancel()
+        _uiState.update { it.copy(step = AppStep.ROUTE_SEARCH) }
+        TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "route_search"))
+        val q = _uiState.value.routeSearchQuery
+        if (q.isNotBlank() && _uiState.value.routeSearchResults.isEmpty()) {
+            onRouteSearchQueryChanged(q)
+        }
+    }
+
+    fun onRouteSearchQueryChanged(query: String) {
+        _uiState.update { it.copy(routeSearchQuery = query) }
+        routeSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(routeSearchResults = emptyList(), isSearchingRoutes = false) }
+            return
+        }
+        routeSearchJob = viewModelScope.launch {
+            delay(200)
+            _uiState.update { it.copy(isSearchingRoutes = true) }
+            runCatching { api.searchRoutes(_uiState.value.serverUrl, trimmed, limit = 30) }
+                .onSuccess { resp ->
+                    _uiState.update { it.copy(routeSearchResults = resp.routes, isSearchingRoutes = false) }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(isSearchingRoutes = false) }
+                }
+        }
+    }
+
+    fun openRouteDetails(routeId: String) {
+        routeDetailsJob?.cancel()
+        _uiState.update {
+            it.copy(
+                step = AppStep.ROUTE_DETAILS,
+                isLoadingRouteDetails = true,
+                routeDetailsError = null,
+                selectedRouteDetails = null,
+            )
+        }
+        routeDetailsJob = viewModelScope.launch {
+            try {
+                val det = api.getBusDetails(
+                    baseUrl = _uiState.value.serverUrl,
+                    routeId = routeId,
+                    vehicleId = null,
+                    originStopId = null,
+                    destQuery = null,
+                )
+                _uiState.update {
+                    it.copy(
+                        selectedRouteDetails = det,
+                        isLoadingRouteDetails = false,
+                        routeDetailsError = det.error,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingRouteDetails = false,
+                        routeDetailsError = e.message ?: lCtx().getString(R.string.err_could_not_load_bus_details),
+                    )
+                }
+            }
+        }
+    }
+
+    fun flipRouteDetailsDirection() {
+        val rev = _uiState.value.selectedRouteDetails?.reverseRouteId
+        if (!rev.isNullOrBlank()) {
+            openRouteDetails(rev)
+        }
+    }
+
+    fun backFromRouteDetails() {
+        routeDetailsJob?.cancel()
+        _uiState.update {
+            it.copy(
+                step = AppStep.ROUTE_SEARCH,
+                selectedRouteDetails = null,
+                isLoadingRouteDetails = false,
+                routeDetailsError = null,
+            )
+        }
+    }
+
+    // --- Tile 4: Journey Planner ---
+
+    fun openTile4JourneyPlanner() {
+        pollingJob?.cancel()
+        nearbyBusesJob?.cancel()
+        _uiState.update {
+            it.copy(
+                step = AppStep.JOURNEY_PLANNER,
+                activeSetupField = null,
+                errorMessage = null,
+            )
+        }
+        TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "journey_planner"))
+        val st = _uiState.value
+        if (st.hasLocationPermission && st.selectedOriginStop == null && st.originGpsStops.isEmpty()) {
+            fetchViaGps(autoSelectIfEmpty = true, showResults = false)
+        }
+    }
+
+    fun launchJourneyFromPlanner() {
+        val st = _uiState.value
+        val origin = st.selectedOriginStop
+        val destStop = st.selectedDestStop
+        val destQ = st.destQuery.trim()
+        if (origin == null || (destStop == null && destQ.isBlank())) {
+            _uiState.update { it.copy(errorMessage = lCtx().getString(R.string.err_select_origin_dest)) }
+            return
+        }
+        val target = destStop ?: StopDto(
+            stopId = "q_${destQ.lowercase()}",
+            name = destQ,
+            lat = 0.0,
+            lon = 0.0,
+        )
+        startJourney(routeIds = emptyList(), targetStop = target, returnStep = AppStep.JOURNEY_PLANNER)
     }
 }

@@ -13,6 +13,7 @@ import math
 import pickle
 import re
 from pathlib import Path
+from statistics import median
 from typing import Callable, Sequence, TypeVar
 import zipfile
 
@@ -158,6 +159,14 @@ class RouteInfo:
 
 
 @dataclass(frozen=True)
+class RouteScheduleInfo:
+    first_bus_time: str
+    last_bus_time: str
+    avg_headway_min: int | None
+    trip_count: int
+
+
+@dataclass(frozen=True)
 class ShapePolyline:
     shape_id: str
     lats: Sequence[float]
@@ -189,6 +198,7 @@ class GtfsIndex:
         pattern_by_route_shape: dict[tuple[str, str], RoutePattern] | None = None,
         stop_to_variants: dict[str, list[tuple[str, str, int]]] | None = None,
         trip_to_shape: dict[str, str] | None = None,
+        route_schedules: dict[str, RouteScheduleInfo] | None = None,
     ) -> None:
         self.stops = stops
         self.routes = routes
@@ -211,10 +221,65 @@ class GtfsIndex:
                 for sid, entries in stop_to_routes.items()
             }
         self.trip_to_shape = trip_to_shape or {}
+        self.route_schedules = route_schedules or {}
         self._stop_list = list(stops.values())
         self._stops_by_lower_name: dict[str, list[StopInfo]] = defaultdict(list)
         for s in self._stop_list:
             self._stops_by_lower_name[s.name.strip().lower()].append(s)
+
+    def search_routes(self, query: str, limit: int = 30) -> list[RouteInfo]:
+        """Search routes by route number / name (exact, prefix, then substring)."""
+        q = query.strip().lower()
+        if not q:
+            return []
+        exact: list[RouteInfo] = []
+        prefix: list[RouteInfo] = []
+        contains: list[RouteInfo] = []
+        for rid, route in self.routes.items():
+            if rid not in self.patterns:
+                continue
+            num_l = route.display_number.lower()
+            gtfs_l = route.gtfs_name.lower()
+            if num_l == q or gtfs_l == q:
+                exact.append(route)
+            elif num_l.startswith(q) or gtfs_l.startswith(q):
+                prefix.append(route)
+            elif q in num_l or q in gtfs_l:
+                contains.append(route)
+        key_fn = lambda r: (len(r.display_number), r.display_number, r.route_id)
+        exact.sort(key=key_fn)
+        prefix.sort(key=key_fn)
+        contains.sort(key=key_fn)
+        return (exact + prefix + contains)[:limit]
+
+    def find_reverse_route_id(self, route_id: str) -> str | None:
+        """Find the opposite-direction route_id for the same bus route number."""
+        cur = self.routes.get(route_id)
+        if cur is None:
+            return None
+        cands = [
+            rid
+            for rid, r in self.routes.items()
+            if rid != route_id
+            and rid in self.patterns
+            and r.display_number.lower() == cur.display_number.lower()
+        ]
+        if not cands:
+            return None
+        cur_pat = self.patterns.get(route_id)
+        if cur_pat and len(cur_pat.stop_ids) >= 2:
+            cur_end = cur_pat.stop_ids[-1]
+            cur_start = cur_pat.stop_ids[0]
+            best = max(
+                cands,
+                key=lambda rid: (
+                    1 if self.patterns[rid].stop_ids[0] == cur_end else 0,
+                    1 if self.patterns[rid].stop_ids[-1] == cur_start else 0,
+                    len(self.patterns[rid].stop_ids),
+                ),
+            )
+            return best
+        return cands[0]
 
     def search_stops(self, query: str, limit: int = 20) -> list[StopInfo]:
         """Search physical stops by case-insensitive token match."""
@@ -675,6 +740,7 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
         rep_trip_for_route_shape: dict[tuple[str, str], str] = {}
         route_headsigns: dict[str, Counter[str]] = defaultdict(Counter)
         all_trip_shapes: dict[str, tuple[str, str]] = {}
+        trip_to_route: dict[str, str] = {}
 
         with z.open("trips.txt") as f:
             for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8")):
@@ -683,6 +749,7 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
                 tid = row["trip_id"].strip()
                 hs = row.get("trip_headsign", "").strip()
                 route_shape_counts[rid][shid] += 1
+                trip_to_route[tid] = rid
                 if shid:
                     all_trip_shapes[tid] = (rid, shid)
                 if (rid, shid) not in rep_trip_for_route_shape:
@@ -692,14 +759,22 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
 
         rep_trip_to_key = {tid: key for key, tid in rep_trip_for_route_shape.items()}
 
-        # 4. Stream stop_times.txt ONLY for representative trips
+        # 4. Stream stop_times.txt for representative trips & route departure timings
         rep_stop_seqs: dict[tuple[str, str], list[tuple[int, str]]] = defaultdict(list)
+        route_dep_secs: dict[str, list[int]] = defaultdict(list)
         with z.open("stop_times.txt") as f:
             for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8")):
                 tid = row["trip_id"].strip()
+                seq_raw = row["stop_sequence"].strip()
                 key = rep_trip_to_key.get(tid)
                 if key is not None:
-                    rep_stop_seqs[key].append((int(row["stop_sequence"]), row["stop_id"].strip()))
+                    rep_stop_seqs[key].append((int(seq_raw), row["stop_id"].strip()))
+                if seq_raw in ("1", "0"):
+                    rid = trip_to_route.get(tid)
+                    if rid is not None:
+                        dep_sec = _parse_gtfs_hms_sec(row.get("departure_time", "") or row.get("arrival_time", ""))
+                        if dep_sec is not None:
+                            route_dep_secs[rid].append(dep_sec)
 
         # 5. Routes
         routes: dict[str, RouteInfo] = {}
@@ -815,6 +890,26 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
         if rid in patterns and shid != patterns[rid].shape_id and (rid, shid) in pattern_by_route_shape
     }
 
+    route_schedules: dict[str, RouteScheduleInfo] = {}
+    for rid, secs in route_dep_secs.items():
+        if not secs:
+            continue
+        sorted_secs = sorted(set(secs))
+        first_s = _format_sec_12h(sorted_secs[0])
+        last_s = _format_sec_12h(sorted_secs[-1])
+        gaps = [
+            b - a
+            for a, b in zip(sorted_secs, sorted_secs[1:])
+            if 120 <= (b - a) <= 7200
+        ]
+        hw = max(1, round(median(gaps) / 60.0)) if gaps else None
+        route_schedules[rid] = RouteScheduleInfo(
+            first_bus_time=first_s,
+            last_bus_time=last_s,
+            avg_headway_min=hw,
+            trip_count=len(secs),
+        )
+
     return GtfsIndex(
         stops=stops,
         routes=routes,
@@ -825,7 +920,29 @@ def build_gtfs_index(zip_path: Path) -> GtfsIndex:
         pattern_by_route_shape=pattern_by_route_shape,
         stop_to_variants=dict(stop_to_variants),
         trip_to_shape=trip_to_shape,
+        route_schedules=route_schedules,
     )
+
+
+def _parse_gtfs_hms_sec(raw: str) -> int | None:
+    parts = raw.strip().split(":")
+    if len(parts) != 3:
+        return None
+    try:
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+    except ValueError:
+        return None
+
+
+def _format_sec_12h(sec: int) -> str:
+    sec = sec % 86400
+    h24 = sec // 3600
+    m = (sec % 3600) // 60
+    ampm = "AM" if h24 < 12 else "PM"
+    h12 = h24 % 12
+    if h12 == 0:
+        h12 = 12
+    return f"{h12:02d}:{m:02d} {ampm}"
 
 
 def _compute_stop_bearing(
@@ -892,7 +1009,7 @@ def _compute_stop_bearing(
     return round((math.degrees(math.atan2(sx, cx)) + 360.0) % 360.0, 1)
 
 
-_CACHE_FORMAT_VERSION = 5
+_CACHE_FORMAT_VERSION = 6
 
 
 def _file_signature(path: Path) -> tuple[int, str]:

@@ -332,6 +332,87 @@ data class VehicleDetailDto(
 
 @Immutable
 @Serializable
+data class RouteScheduleDto(
+    @SerialName("first_bus_time") val firstBusTime: String = "",
+    @SerialName("last_bus_time") val lastBusTime: String = "",
+    @SerialName("avg_headway_min") val avgHeadwayMin: Int? = null,
+    @SerialName("trip_count") val tripCount: Int = 0,
+)
+
+@Immutable
+@Serializable
+data class RouteActiveVehicleDto(
+    @SerialName("vehicle_id") val vehicleId: String,
+    @SerialName("bus_type") val busType: String = "green_dtc",
+    @SerialName("bus_type_label") val busTypeLabel: String = "",
+    @SerialName("is_ac") val isAc: Boolean = false,
+    @SerialName("fuel_type") val fuelType: String = "CNG",
+    @SerialName("current_stop_name") val currentStopName: String = "",
+    @SerialName("current_stop_sequence") val currentStopSequence: Int? = null,
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    @SerialName("last_ping_sec") val lastPingSec: Int = 0,
+)
+
+@Immutable
+@Serializable
+data class NearbyBusDto(
+    @SerialName("vehicle_id") val vehicleId: String,
+    @SerialName("route_id") val routeId: String,
+    @SerialName("route_number") val routeNumber: String,
+    @SerialName("agency_id") val agencyId: String = "",
+    @SerialName("bus_type") val busType: String = "green_dtc",
+    @SerialName("bus_type_label") val busTypeLabel: String = "",
+    @SerialName("is_ac") val isAc: Boolean = false,
+    @SerialName("fuel_type") val fuelType: String = "CNG",
+    @SerialName("is_electric") val isElectric: Boolean = false,
+    val headsign: String = "",
+    @SerialName("first_stop_name") val firstStopName: String = "",
+    @SerialName("last_stop_name") val lastStopName: String = "",
+    @SerialName("near_stop") val nearStop: String = "",
+    @SerialName("distance_m") val distanceM: Double = 0.0,
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    @SerialName("last_ping_sec") val lastPingSec: Int = 0,
+    @SerialName("avg_speed_mps") val avgSpeedMps: Double = 5.0,
+)
+
+@Serializable
+data class NearbyBusesResponse(
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    @SerialName("radius_m") val radiusM: Double = 1000.0,
+    @SerialName("total_nearby") val totalNearby: Int = 0,
+    val buses: List<NearbyBusDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class RouteSearchItemDto(
+    @SerialName("route_id") val routeId: String,
+    @SerialName("route_number") val routeNumber: String,
+    @SerialName("gtfs_name") val gtfsName: String = "",
+    @SerialName("agency_id") val agencyId: String = "",
+    @SerialName("bus_type") val busType: String = "green_dtc",
+    @SerialName("bus_type_label") val busTypeLabel: String = "",
+    @SerialName("is_ac") val isAc: Boolean = false,
+    @SerialName("fuel_type") val fuelType: String = "CNG",
+    @SerialName("first_stop_name") val firstStopName: String = "",
+    @SerialName("last_stop_name") val lastStopName: String = "",
+    @SerialName("stop_count") val stopCount: Int = 0,
+    @SerialName("live_bus_count") val liveBusCount: Int = 0,
+    @SerialName("reverse_route_id") val reverseRouteId: String? = null,
+    val schedule: RouteScheduleDto? = null,
+)
+
+@Serializable
+data class RouteSearchResponse(
+    val query: String = "",
+    val routes: List<RouteSearchItemDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
 data class BusDetailsResponse(
     val error: String? = null,
     @SerialName("route_id") val routeId: String = "",
@@ -343,6 +424,10 @@ data class BusDetailsResponse(
     @SerialName("first_stop_name") val firstStopName: String = "",
     @SerialName("last_stop_name") val lastStopName: String = "",
     @SerialName("total_stops") val totalStops: Int = 0,
+    @SerialName("reverse_route_id") val reverseRouteId: String? = null,
+    val schedule: RouteScheduleDto? = null,
+    val polyline: List<List<Double>> = emptyList(),
+    @SerialName("active_vehicles") val activeVehicles: List<RouteActiveVehicleDto> = emptyList(),
     val vehicle: VehicleDetailDto? = null,
     val stops: List<RouteStopDetailDto> = emptyList(),
 )

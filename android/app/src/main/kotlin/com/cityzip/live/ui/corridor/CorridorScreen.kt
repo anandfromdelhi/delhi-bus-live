@@ -136,6 +136,8 @@ import com.cityzip.live.model.LastMileFeederDto
 import com.cityzip.live.model.LiveTrackViewMode
 import com.cityzip.live.model.MetroStationDto
 import com.cityzip.live.model.MetroSuggestionDto
+import com.cityzip.live.model.NearbyBusDto
+import com.cityzip.live.model.RouteSearchItemDto
 import com.cityzip.live.model.RouteStopDetailDto
 import com.cityzip.live.model.SampleCorridorData
 import com.cityzip.live.model.SavedTripPair
@@ -170,6 +172,7 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingGpsUserTap by remember { mutableStateOf(false) }
+    var pendingNearbyGpsTap by remember { mutableStateOf(false) }
     var pendingStartJourney by remember { mutableStateOf<Pair<List<String>, StopDto?>?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -178,10 +181,15 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         val ok = (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
             (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
         val fromTap = pendingGpsUserTap
+        val fromNearby = pendingNearbyGpsTap
         pendingGpsUserTap = false
+        pendingNearbyGpsTap = false
         viewModel.onLocationPermissionResult(ok)
         if (ok && fromTap) {
             viewModel.fetchViaGps(autoSelectIfEmpty = false, showResults = true)
+        }
+        if (ok && fromNearby) {
+            viewModel.fetchGpsAndLoadNearbyBuses()
         }
     }
 
@@ -195,7 +203,11 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         val pending = pendingStartJourney
         pendingStartJourney = null
         if (pending != null) {
-            viewModel.startJourney(pending.first, pending.second)
+            viewModel.startJourney(
+                pending.first,
+                pending.second,
+                returnStep = if (state.step == AppStep.JOURNEY_PLANNER) AppStep.JOURNEY_PLANNER else AppStep.MAIN_TRACK
+            )
         }
     }
 
@@ -211,8 +223,13 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
 
     if (!state.showSettingsScreen && !state.showAboutScreen) {
         when (state.step) {
+            AppStep.HOME -> Unit
             AppStep.ROUTE_SETUP -> Unit
             AppStep.MAIN_TRACK -> BackHandler { viewModel.backToOriginStep() }
+            AppStep.NEARBY_BUSES_MAP -> BackHandler { viewModel.openHomeScreen() }
+            AppStep.ROUTE_SEARCH -> BackHandler { viewModel.openHomeScreen() }
+            AppStep.ROUTE_DETAILS -> BackHandler { viewModel.backFromRouteDetails() }
+            AppStep.JOURNEY_PLANNER -> BackHandler { viewModel.openHomeScreen() }
             AppStep.JOURNEY_TRACK -> Unit
             AppStep.JOURNEY_END -> Unit
         }
@@ -306,6 +323,59 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onEndJourney = viewModel::endJourney,
         onCloseJourneySummary = viewModel::closeJourneySummaryToTracker,
         onPlanReturnJourney = viewModel::startReturnTripFromSummary,
+        onOpenHome = viewModel::openHomeScreen,
+        onOpenTile1 = viewModel::openTile1UpcomingBuses,
+        onOpenTile2 = viewModel::openTile2NearbyBuses,
+        onOpenTile3 = viewModel::openTile3RouteSearch,
+        onOpenTile4 = viewModel::openTile4JourneyPlanner,
+        onRefreshNearbyBuses = viewModel::refreshNearbyBusesNow,
+        onRequestNearbyGps = {
+            if (state.hasLocationPermission) {
+                viewModel.fetchGpsAndLoadNearbyBuses()
+            } else {
+                pendingNearbyGpsTap = true
+                permissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    )
+                )
+            }
+        },
+        onSelectNearbyRadius = viewModel::setNearbyBusesRadius,
+        onSelectNearbyFilter = viewModel::setNearbyBusesFilter,
+        onNearbyBusClick = viewModel::onNearbyBusClicked,
+        onDismissNearbyBusDetails = viewModel::dismissNearbyBusDetails,
+        onRouteSearchQueryChanged = viewModel::onRouteSearchQueryChanged,
+        onSelectRouteSearchItem = { item -> viewModel.openRouteDetails(item.routeId) },
+        onFlipRouteDirection = viewModel::flipRouteDetailsDirection,
+        onBackFromRouteDetails = viewModel::backFromRouteDetails,
+        onLaunchJourneyFromPlanner = {
+            val missingPermissions = buildList {
+                if (!LocationHelper.hasLocationPermission(context)) {
+                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            if (missingPermissions.isEmpty()) {
+                viewModel.launchJourneyFromPlanner()
+            } else {
+                val destStop = state.selectedDestStop ?: StopDto(
+                    stopId = "q_${state.destQuery.trim().lowercase()}",
+                    name = state.destQuery.trim(),
+                    lat = 0.0,
+                    lon = 0.0,
+                )
+                pendingStartJourney = emptyList<String>() to destStop
+                journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
+            }
+        },
     )
 }
 
@@ -353,6 +423,22 @@ fun CorridorScreen(
     onEndJourney: () -> Unit,
     onCloseJourneySummary: () -> Unit,
     onPlanReturnJourney: () -> Unit,
+    onOpenHome: () -> Unit = {},
+    onOpenTile1: () -> Unit = {},
+    onOpenTile2: () -> Unit = {},
+    onOpenTile3: () -> Unit = {},
+    onOpenTile4: () -> Unit = {},
+    onRefreshNearbyBuses: () -> Unit = {},
+    onRequestNearbyGps: () -> Unit = {},
+    onSelectNearbyRadius: (Int) -> Unit = {},
+    onSelectNearbyFilter: (String) -> Unit = {},
+    onNearbyBusClick: (NearbyBusDto) -> Unit = {},
+    onDismissNearbyBusDetails: () -> Unit = {},
+    onRouteSearchQueryChanged: (String) -> Unit = {},
+    onSelectRouteSearchItem: (RouteSearchItemDto) -> Unit = {},
+    onFlipRouteDirection: () -> Unit = {},
+    onBackFromRouteDetails: () -> Unit = {},
+    onLaunchJourneyFromPlanner: () -> Unit = {},
 ) {
     when {
         state.showAboutScreen -> {
@@ -379,9 +465,21 @@ fun CorridorScreen(
             !(state.step == AppStep.JOURNEY_TRACK && state.activeJourneySession != null) -> {
             ServerDisconnectedScreen(
                 isChecking = state.isCheckingConnection,
-                showBack = state.step != AppStep.ROUTE_SETUP,
+                showBack = state.step != AppStep.HOME,
                 onRetry = onRetryConnection,
-                onBack = onBackToSetup,
+                onBack = onOpenHome,
+                onOpenSettings = onOpenSettings,
+            )
+        }
+        state.step == AppStep.HOME -> {
+            HomeScreen(
+                state = state,
+                onTile1UpcomingBuses = onOpenTile1,
+                onTile2NearbyBuses = onOpenTile2,
+                onTile3RouteSearch = onOpenTile3,
+                onTile4JourneyPlanner = onOpenTile4,
+                onLaunchTripPair = onLaunchTripPair,
+                onResumeJourney = onResumeJourney,
                 onOpenSettings = onOpenSettings,
             )
         }
@@ -402,6 +500,48 @@ fun CorridorScreen(
                 onLaunchTripPair = onLaunchTripPair,
                 onTogglePinTrip = onTogglePinTrip,
                 onOpenSettings = onOpenSettings,
+                onBackToHome = onOpenHome,
+            )
+        }
+        state.step == AppStep.NEARBY_BUSES_MAP -> {
+            NearbyBusesMapScreen(
+                state = state,
+                onBack = onOpenHome,
+                onRefresh = onRefreshNearbyBuses,
+                onRequestGps = onRequestNearbyGps,
+                onSelectRadius = onSelectNearbyRadius,
+                onSelectFilter = onSelectNearbyFilter,
+                onToggleMetroOverlay = onToggleMetroOverlay,
+                onBusClicked = onNearbyBusClick,
+                onDismissBusDetails = onDismissNearbyBusDetails,
+            )
+        }
+        state.step == AppStep.ROUTE_SEARCH -> {
+            RouteSearchScreen(
+                state = state,
+                onQueryChanged = onRouteSearchQueryChanged,
+                onSelectRoute = onSelectRouteSearchItem,
+                onBack = onOpenHome,
+            )
+        }
+        state.step == AppStep.ROUTE_DETAILS -> {
+            RouteDetailsScreen(
+                state = state,
+                onFlipDirection = onFlipRouteDirection,
+                onBack = onBackFromRouteDetails,
+            )
+        }
+        state.step == AppStep.JOURNEY_PLANNER -> {
+            JourneyPlannerScreen(
+                state = state,
+                onOriginQueryChanged = onOriginQueryChanged,
+                onSelectOriginStop = onSelectOriginStop,
+                onDestQueryChanged = { q -> onDestQueryChanged(q, 0) },
+                onSelectDestStop = { s -> onSelectDestStop(s, 0) },
+                onSetActiveSetupField = { f -> onSetActiveSetupField(f, 0) },
+                onFetchViaGps = onFetchViaGps,
+                onStartJourneyWithAlerts = onLaunchJourneyFromPlanner,
+                onBack = onOpenHome,
             )
         }
         state.step == AppStep.MAIN_TRACK -> {
@@ -604,12 +744,16 @@ private fun RouteSetupScreen(
     onLaunchTripPair: (SavedTripPair) -> Unit,
     onTogglePinTrip: (SavedTripPair) -> Unit,
     onOpenSettings: () -> Unit,
+    onBackToHome: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val activeField = state.activeSetupField
     val isExpanded = activeField != null
 
+    BackHandler(enabled = !isExpanded) {
+        onBackToHome()
+    }
     BackHandler(enabled = isExpanded) {
         focusManager.clearFocus()
         if (activeField == SetupField.GPS_NEARBY) {
@@ -636,17 +780,23 @@ private fun RouteSetupScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    AppIconBadge(size = 36.dp)
+                    IconButton(onClick = onBackToHome) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                        )
+                    }
+                    AppIconBadge(size = 34.dp)
                     Text(
-                        text = stringResource(R.string.app_name),
+                        text = stringResource(R.string.tile1_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                     )
@@ -2738,7 +2888,7 @@ internal fun StartJourneyFooter(
 }
 
 @Composable
-private fun BusDetailsSheetContent(
+internal fun BusDetailsSheetContent(
     bus: ApproachingBusDto,
     details: BusDetailsResponse?,
     originName: String,
@@ -2748,6 +2898,7 @@ private fun BusDetailsSheetContent(
     watchedAlarm: WatchedBusAlarm?,
     useExpectedBusLocation: Boolean,
     onToggleAlarm: () -> Unit,
+    showAlarmButton: Boolean = true,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -2996,41 +3147,43 @@ private fun BusDetailsSheetContent(
                         value = lastStopFull,
                     )
 
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleAlarm()
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isWatched) Celadon else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isWatched) DeepGreenAccent else MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
+                    if (showAlarmButton) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleAlarm()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isWatched) Celadon else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isWatched) DeepGreenAccent else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
                         ) {
-                            Icon(
-                                imageVector = if (isWatched) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
-                                contentDescription = null,
-                                tint = if (isWatched) DeepGreenAccent else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(
-                                    if (isWatched) R.string.alarm_active_btn else R.string.alarm_set_btn
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isWatched) DeepInk else MaterialTheme.colorScheme.onSurface,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (isWatched) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                    contentDescription = null,
+                                    tint = if (isWatched) DeepGreenAccent else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (isWatched) R.string.alarm_active_btn else R.string.alarm_set_btn
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isWatched) DeepInk else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
 

@@ -12,8 +12,10 @@ import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneyRouteResponse
 import com.cityzip.live.model.JourneyStopDto
 import com.cityzip.live.model.MetroNetworkResponse
+import com.cityzip.live.model.NearbyBusesResponse
 import com.cityzip.live.model.NearbyStopsResponse
 import com.cityzip.live.model.ReachableStopsResponse
+import com.cityzip.live.model.RouteSearchResponse
 import com.cityzip.live.model.StopSearchResponse
 import com.cityzip.live.telemetry.TelemetryBatchRequest
 import com.cityzip.live.telemetry.TelemetryBatchResponse
@@ -264,6 +266,34 @@ class CityZipApiClient {
 
     suspend fun getMetroNetwork(baseUrl: String): MetroNetworkResponse {
         val url = buildUrl(baseUrl, "api/metro/network") {}
+        return executeGet(url)
+    }
+
+    suspend fun getNearbyBuses(
+        baseUrl: String,
+        lat: Double,
+        lon: Double,
+        radiusM: Int = 1000,
+        limit: Int = 45,
+    ): NearbyBusesResponse {
+        val url = buildUrl(baseUrl, "api/buses/nearby") {
+            addQueryParameter("lat", lat.toString())
+            addQueryParameter("lon", lon.toString())
+            addQueryParameter("radius_m", radiusM.toString())
+            addQueryParameter("limit", limit.toString())
+        }
+        return executeGet(url)
+    }
+
+    suspend fun searchRoutes(
+        baseUrl: String,
+        query: String,
+        limit: Int = 30,
+    ): RouteSearchResponse {
+        val url = buildUrl(baseUrl, "api/routes/search") {
+            addQueryParameter("q", query)
+            addQueryParameter("limit", limit.toString())
+        }
         return executeGet(url)
     }
 

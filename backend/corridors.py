@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field
 import re
 from typing import Any
 
-from backend.geo import approx_dist_m, interpolate_shape_point
+from backend.geo import approx_dist_m, haversine_m, interpolate_shape_point
 from backend.gtfs_index import GtfsIndex, RoutePattern, StopInfo, _meaningful_stop_tokens
 from backend.realtime import LiveVehicle
 
@@ -1089,6 +1089,49 @@ def build_bus_details_response(
             "expected_eta_minutes": expected_eta_minutes,
         }
 
+    sched = index.route_schedules.get(route_id)
+    schedule_payload = asdict(sched) if sched is not None else None
+    polyline_pts = _clip_route_polyline(
+        index=index,
+        shape_id=pattern.shape_id,
+        start_m=0.0,
+        end_m=pattern.stop_dists_m[-1] if pattern.stop_dists_m else 0.0,
+        fallback_stops=[
+            {
+                "stop_id": sid,
+                "lat": index.stops[sid].lat,
+                "lon": index.stops[sid].lon,
+                "distance_from_start_km": round(d_m / 1000.0, 2),
+            }
+            for sid, d_m in zip(pattern.stop_ids, pattern.stop_dists_m)
+            if sid in index.stops
+        ],
+        min_spacing_m=35.0,
+    )
+    polyline_coords = [[round(pt["lat"], 5), round(pt["lon"], 5)] for pt in polyline_pts]
+
+    active_vehicles: list[dict] = []
+    for lv in route_vehicles:
+        lv_pat = index.pattern_by_route_shape.get((route_id, lv.shape_id)) or pattern
+        _, cur_sname, cur_sidx = _nearest_preceding_stop(index, lv_pat, lv.dist_along_m)
+        l_bt, l_btl, l_ac, l_fuel = _classify_bus_type(
+            lv.vehicle_id, route_info.agency_id, lv.is_electric, route_info.gtfs_name
+        )
+        active_vehicles.append(
+            {
+                "vehicle_id": lv.vehicle_id,
+                "bus_type": l_bt,
+                "bus_type_label": l_btl,
+                "is_ac": l_ac,
+                "fuel_type": l_fuel,
+                "current_stop_name": cur_sname,
+                "current_stop_sequence": (cur_sidx + 1) if cur_sidx is not None else None,
+                "lat": round(lv.lat, 6),
+                "lon": round(lv.lon, 6),
+                "last_ping_sec": lv.age_sec,
+            }
+        )
+
     return {
         "error": None,
         "route_id": route_id,
@@ -1100,8 +1143,121 @@ def build_bus_details_response(
         "first_stop_name": first_stop.name if first_stop else "",
         "last_stop_name": last_stop.name if last_stop else "",
         "total_stops": len(stops_out),
+        "reverse_route_id": index.find_reverse_route_id(route_id),
+        "schedule": schedule_payload,
+        "polyline": polyline_coords,
+        "active_vehicles": active_vehicles,
         "vehicle": vehicle_payload,
         "stops": stops_out,
+    }
+
+
+def build_nearby_buses_response(
+    index: GtfsIndex,
+    vehicles_by_route: dict[str, list[LiveVehicle]],
+    lat: float,
+    lon: float,
+    radius_m: float = 1000.0,
+    limit: int = 45,
+) -> dict:
+    """Return live buses currently within radius_m of (lat, lon), sorted closest-first."""
+    hits: list[tuple[float, LiveVehicle]] = []
+    for route_vehicles in vehicles_by_route.values():
+        for lv in route_vehicles:
+            d_m = haversine_m(lat, lon, lv.lat, lv.lon)
+            if d_m <= radius_m:
+                hits.append((d_m, lv))
+
+    hits.sort(key=lambda item: item[0])
+    total_nearby = len(hits)
+
+    buses_out: list[dict] = []
+    for d_m, lv in hits[:limit]:
+        route_info = index.routes.get(lv.route_id)
+        pattern = index.pattern_by_route_shape.get((lv.route_id, lv.shape_id)) or index.patterns.get(lv.route_id)
+        if route_info is None or pattern is None:
+            continue
+        _, near_stop_name, _ = _nearest_preceding_stop(index, pattern, lv.dist_along_m)
+        first_stop = index.stops.get(pattern.stop_ids[0]) if pattern.stop_ids else None
+        last_stop = index.stops.get(pattern.stop_ids[-1]) if pattern.stop_ids else None
+        bt, btl, is_ac, fuel_type = _classify_bus_type(
+            lv.vehicle_id, route_info.agency_id, lv.is_electric, route_info.gtfs_name
+        )
+        buses_out.append(
+            {
+                "vehicle_id": lv.vehicle_id,
+                "route_id": lv.route_id,
+                "route_number": route_info.display_number,
+                "agency_id": route_info.agency_id,
+                "bus_type": bt,
+                "bus_type_label": btl,
+                "is_ac": is_ac,
+                "fuel_type": fuel_type,
+                "is_electric": fuel_type == "Electric",
+                "headsign": route_info.headsign or (last_stop.name if last_stop else ""),
+                "first_stop_name": first_stop.name if first_stop else "",
+                "last_stop_name": last_stop.name if last_stop else "",
+                "near_stop": near_stop_name,
+                "distance_m": round(d_m, 1),
+                "lat": round(lv.lat, 6),
+                "lon": round(lv.lon, 6),
+                "last_ping_sec": lv.age_sec,
+                "avg_speed_mps": round(lv.speed_mps, 2),
+            }
+        )
+
+    return {
+        "lat": lat,
+        "lon": lon,
+        "radius_m": radius_m,
+        "total_nearby": total_nearby,
+        "buses": buses_out,
+    }
+
+
+def build_route_search_response(
+    index: GtfsIndex,
+    vehicles_by_route: dict[str, list[LiveVehicle]],
+    query: str,
+    limit: int = 30,
+) -> dict:
+    """Search bus route numbers and return first/last stops, bus type, schedule, and live count."""
+    matches = index.search_routes(query, limit=limit)
+    routes_out: list[dict] = []
+    for route in matches:
+        pat = index.patterns.get(route.route_id)
+        if pat is None or len(pat.stop_ids) < 2:
+            continue
+        first_stop = index.stops.get(pat.stop_ids[0])
+        last_stop = index.stops.get(pat.stop_ids[-1])
+        live_list = vehicles_by_route.get(route.route_id, [])
+        sample_vid = live_list[0].vehicle_id if live_list else ""
+        sample_elec = any(lv.is_electric for lv in live_list)
+        bt, btl, is_ac, fuel_type = _classify_bus_type(
+            sample_vid, route.agency_id, sample_elec, route.gtfs_name
+        )
+        sched = index.route_schedules.get(route.route_id)
+        routes_out.append(
+            {
+                "route_id": route.route_id,
+                "route_number": route.display_number,
+                "gtfs_name": route.gtfs_name,
+                "agency_id": route.agency_id,
+                "bus_type": bt,
+                "bus_type_label": btl,
+                "is_ac": is_ac,
+                "fuel_type": fuel_type,
+                "first_stop_name": first_stop.name if first_stop else "",
+                "last_stop_name": last_stop.name if last_stop else "",
+                "stop_count": len(pat.stop_ids),
+                "live_bus_count": len(live_list),
+                "reverse_route_id": index.find_reverse_route_id(route.route_id),
+                "schedule": asdict(sched) if sched is not None else None,
+            }
+        )
+    return {
+        "query": query,
+        "routes": routes_out,
     }
 
 

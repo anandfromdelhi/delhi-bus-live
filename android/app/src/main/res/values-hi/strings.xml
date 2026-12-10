@@ -335,4 +335,48 @@
     <string name="feeders_banner_summary">लास्ट-माइल: %1$s (~%2$d मिनट)</string>
     <string name="feeder_freq_hours">हर ~%1$d मिनट • %2$s</string>
     <string name="feeder_stand_dist">स्टैंड: %1$s (%2$d मी)</string>
+
+    <!-- Home Hub & Tiles 1..4 -->
+    <string name="home_subtitle">दिल्ली बस, मेट्रो और लास्ट-माइल</string>
+    <string name="tile1_title">आने वाली बसें</string>
+    <string name="tile1_desc">अपने स्टॉप से गंतव्य तक आने वाली बसों का लाइव समय और दूरी देखें</string>
+    <string name="tile2_title">आस-पास की बसें</string>
+    <string name="tile2_desc">मैप पर अपनी लोकेशन के आस-पास चल रही सभी लाइव DTC और इलेक्ट्रिक बसें देखें</string>
+    <string name="tile3_title">बस रूट खोजें</string>
+    <string name="tile3_desc">रूट नंबर डालकर सभी स्टॉप, समय, फ़्रीक्वेंसी और लाइव बसें देखें</string>
+    <string name="tile4_title">यात्रा ट्रैकर</string>
+    <string name="tile4_desc">शुरुआत और गंतव्य चुनकर स्टॉप-दर-स्टॉप ट्रैकिंग और अलर्ट शुरू करें</string>
+    <string name="home_quick_trips">त्वरित यात्राएँ</string>
+
+    <!-- Tile 2: Nearby Buses Map -->
+    <string name="nearby_map_title">आस-पास की बसें</string>
+    <string name="nearby_center_gps">आपकी GPS लोकेशन</string>
+    <string name="nearby_center_default">कनॉट प्लेस</string>
+    <string name="nearby_buses_count">%2$s में %1$d लाइव बसें</string>
+    <string name="nearby_filter_all">सभी</string>
+    <string name="nearby_filter_ac">AC</string>
+    <string name="nearby_filter_electric">इलेक्ट्रिक</string>
+    <string name="nearby_enable_gps">GPS चालू करें</string>
+
+    <!-- Tile 3: Bus Route Search & Details -->
+    <string name="route_search_title">बस रूट खोजें</string>
+    <string name="route_search_hint">रूट नंबर लिखें (जैसे 502, 741, OMS)</string>
+    <string name="route_search_popular">लोकप्रिय रूट</string>
+    <string name="route_search_empty">स्टॉप, समय और लाइव बसें देखने के लिए ऊपर कोई भी बस रूट नंबर लिखें।</string>
+    <string name="route_search_no_match">\"%1$s\" से मिलता कोई बस रूट नहीं मिला।</string>
+    <string name="route_stops_count">%1$d स्टॉप</string>
+    <string name="route_live_count">%1$d लाइव</string>
+    <string name="route_flip_dir">दिशा बदलें</string>
+    <string name="route_schedule_title">समय और फ़्रीक्वेंसी</string>
+    <string name="route_first_bus">पहली बस</string>
+    <string name="route_last_bus">आखिरी बस</string>
+    <string name="route_headway">हर ~%1$d मिनट</string>
+    <string name="route_headway_label">फ़्रीक्वेंसी</string>
+    <string name="route_live_buses_title">इस रूट पर लाइव बसें</string>
+    <string name="route_stops_timeline_title">सभी बस स्टॉप</string>
+
+    <!-- Tile 4: Journey Planner -->
+    <string name="journey_planner_title">यात्रा प्लान व ट्रैक करें</string>
+    <string name="journey_planner_sub">स्टॉप-दर-स्टॉप प्रगति और अलर्ट शुरू करने के लिए अपना बोर्डिंग स्टॉप और गंतव्य चुनें।</string>
+    <string name="btn_start_alerts_journey">यात्रा और अलर्ट शुरू करें</string>
 </resources>

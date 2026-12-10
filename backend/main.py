@@ -34,6 +34,8 @@ from backend.corridors import (
     build_corridors_response,
     build_interchange_suggestions_response,
     build_journey_route_response,
+    build_nearby_buses_response,
+    build_route_search_response,
 )
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
 from backend.metro_index import MetroIndex, load_or_build_metro_index
@@ -282,6 +284,40 @@ async def search_stops(
         }
     stops = await asyncio.to_thread(index.search_stops, q, limit=limit)
     return {"query": q, "stops": [asdict(s) for s in stops]}
+
+
+@app.get("/api/buses/nearby")
+async def get_nearby_buses(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    radius_m: float = Query(1000.0, ge=200.0, le=5000.0),
+    limit: int = Query(45, ge=1, le=80),
+) -> dict:
+    index, tracker = await _require_ready()
+    return await asyncio.to_thread(
+        build_nearby_buses_response,
+        index=index,
+        vehicles_by_route=tracker.vehicles_by_route,
+        lat=lat,
+        lon=lon,
+        radius_m=radius_m,
+        limit=limit,
+    )
+
+
+@app.get("/api/routes/search")
+async def search_routes(
+    q: str = Query(..., min_length=1, description="Bus route number search query"),
+    limit: int = Query(30, ge=1, le=60),
+) -> dict:
+    index, tracker = await _require_ready()
+    return await asyncio.to_thread(
+        build_route_search_response,
+        index=index,
+        vehicles_by_route=tracker.vehicles_by_route,
+        query=q,
+        limit=limit,
+    )
 
 
 @app.get("/api/stops/reachable")
