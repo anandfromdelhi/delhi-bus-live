@@ -39,6 +39,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -125,6 +126,7 @@ fun NearbyBusesMapScreen(
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
     var hasFittedInitial by remember { mutableStateOf(false) }
+    var lastFittedRadiusM by remember { mutableIntStateOf(state.nearbyBusesRadiusM) }
 
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
     val bitmapCache = remember { HashMap<String, Bitmap>() }
@@ -306,6 +308,8 @@ fun NearbyBusesMapScreen(
         filteredBuses,
         centerLat,
         centerLon,
+        state.nearbyBusesRadiusM,
+        state.isLoadingNearbyBuses,
         state.selectedNearbyBus,
         state.selectedNearbyBusDetails,
         state.metroNetwork,
@@ -315,9 +319,15 @@ fun NearbyBusesMapScreen(
         val style = activeStyleRef ?: return@LaunchedEffect
         syncStyle(style)
         val map = mapLibreRef
-        if (map != null && !hasFittedInitial && filteredBuses.isNotEmpty()) {
-            fitCamera(map, animate = false)
-            hasFittedInitial = true
+        if (map != null) {
+            if (!hasFittedInitial && filteredBuses.isNotEmpty()) {
+                fitCamera(map, animate = false)
+                hasFittedInitial = true
+                lastFittedRadiusM = state.nearbyBusesRadiusM
+            } else if (state.nearbyBusesRadiusM != lastFittedRadiusM && !state.isLoadingNearbyBuses) {
+                fitCamera(map, animate = true)
+                lastFittedRadiusM = state.nearbyBusesRadiusM
+            }
         }
     }
 
@@ -386,7 +396,7 @@ fun NearbyBusesMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    listOf(500 to "500 m", 1000 to "1 km", 2000 to "2 km").forEach { (rM, label) ->
+                    listOf(500 to "500 m", 1000 to "1 km", 2000 to "2 km", 5000 to "5 km").forEach { (rM, label) ->
                         FilterChip(
                             selected = state.nearbyBusesRadiusM == rM,
                             onClick = { onSelectRadius(rM) },

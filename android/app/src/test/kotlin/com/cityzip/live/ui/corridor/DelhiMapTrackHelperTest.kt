@@ -4,6 +4,7 @@ import com.cityzip.live.model.ApproachingBusDto
 import com.cityzip.live.model.CorridorStopDto
 import com.cityzip.live.model.CorridorsResponse
 import com.cityzip.live.model.RoadCorridorDto
+import com.cityzip.live.model.RouteActiveVehicleDto
 import com.cityzip.live.model.StopDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,5 +196,40 @@ class DelhiMapTrackHelperTest {
         assertEquals(2, segments.size)
         assertEquals(listOf(28.730 to 77.010, 28.731 to 77.014), segments[0])
         assertEquals(listOf(28.682 to 77.024, 28.684 to 77.028), segments[1])
+    }
+
+    @Test
+    fun collectRouteMapBusMarkers_filtersZeroCoordsDeduplicatesAndOffsetsOverlaps() {
+        val v1 = RouteActiveVehicleDto(vehicleId = "DL51EV3158", lat = 28.567, lon = 77.207)
+        val v2Overlap = RouteActiveVehicleDto(vehicleId = "DL51EV2044", lat = 28.567, lon = 77.207)
+        val v3Zero = RouteActiveVehicleDto(vehicleId = "DL1PD0000", lat = 0.0, lon = 0.0)
+
+        val markers = collectRouteMapBusMarkers(
+            routeNumber = "502",
+            activeVehicles = listOf(v1, v1, v2Overlap, v3Zero),
+            selectedVehicleId = "DL51EV2044",
+        )
+
+        assertEquals(2, markers.size)
+        assertEquals("502 • 3158", markers[0].label)
+        assertEquals("502 • 2044", markers[1].label)
+        assertTrue(markers[1].iconId.endsWith("_s"))
+        assertNotEquals(markers[0].lat, markers[1].lat)
+    }
+
+    @Test
+    fun buildRouteMapPolylineSegments_filtersInvalidAndSplitsJumps() {
+        val poly = listOf(
+            listOf(0.0, 0.0),
+            listOf(28.56, 77.20),
+            listOf(28.57, 77.21),
+            listOf(28.72, 77.10), // > 5km jump
+            listOf(28.73, 77.11),
+        )
+
+        val segments = buildRouteMapPolylineSegments(poly)
+        assertEquals(2, segments.size)
+        assertEquals(listOf(28.56 to 77.20, 28.57 to 77.21), segments[0])
+        assertEquals(listOf(28.72 to 77.10, 28.73 to 77.11), segments[1])
     }
 }

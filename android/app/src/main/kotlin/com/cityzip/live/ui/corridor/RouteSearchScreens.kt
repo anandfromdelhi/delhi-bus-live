@@ -27,9 +27,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -296,6 +299,7 @@ private fun RouteSearchResultCard(
 fun RouteDetailsScreen(
     state: CorridorUiState,
     onFlipDirection: () -> Unit,
+    onOpenMap: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val details = state.selectedRouteDetails
@@ -451,6 +455,32 @@ fun RouteDetailsScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    item {
+                        Button(
+                            onClick = onOpenMap,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DeepGreenAccent,
+                                contentColor = Color.White,
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Map,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.route_view_on_map),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
 

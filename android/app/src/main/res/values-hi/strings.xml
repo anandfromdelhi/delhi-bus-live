@@ -347,6 +347,7 @@
     <string name="tile4_title">यात्रा ट्रैकर</string>
     <string name="tile4_desc">शुरुआत और गंतव्य चुनकर स्टॉप-दर-स्टॉप ट्रैकिंग और अलर्ट शुरू करें</string>
     <string name="home_quick_trips">त्वरित यात्राएँ</string>
+    <string name="home_tile_tap_to_close">बंद करने के लिए कहीं भी टैप करें</string>
 
     <!-- Tile 2: Nearby Buses Map -->
     <string name="nearby_map_title">आस-पास की बसें</string>
@@ -374,6 +375,9 @@
     <string name="route_headway_label">फ़्रीक्वेंसी</string>
     <string name="route_live_buses_title">इस रूट पर लाइव बसें</string>
     <string name="route_stops_timeline_title">सभी बस स्टॉप</string>
+    <string name="route_view_on_map">मैप पर इस रूट की बसें देखें</string>
+    <string name="route_map_live_count">रूट %1$s • %2$d लाइव</string>
+    <string name="route_map_no_live">रूट %1$s • कोई लाइव बस नहीं</string>
 
     <!-- Tile 4: Journey Planner -->
     <string name="journey_planner_title">यात्रा प्लान व ट्रैक करें</string>

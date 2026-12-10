@@ -229,6 +229,7 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
             AppStep.NEARBY_BUSES_MAP -> BackHandler { viewModel.openHomeScreen() }
             AppStep.ROUTE_SEARCH -> BackHandler { viewModel.openHomeScreen() }
             AppStep.ROUTE_DETAILS -> BackHandler { viewModel.backFromRouteDetails() }
+            AppStep.ROUTE_MAP -> BackHandler { viewModel.backFromRouteMap() }
             AppStep.JOURNEY_PLANNER -> BackHandler { viewModel.openHomeScreen() }
             AppStep.JOURNEY_TRACK -> Unit
             AppStep.JOURNEY_END -> Unit
@@ -349,7 +350,10 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onRouteSearchQueryChanged = viewModel::onRouteSearchQueryChanged,
         onSelectRouteSearchItem = { item -> viewModel.openRouteDetails(item.routeId) },
         onFlipRouteDirection = viewModel::flipRouteDetailsDirection,
+        onOpenRouteMap = viewModel::openRouteMap,
+        onRefreshRouteMap = viewModel::refreshRouteMapNow,
         onBackFromRouteDetails = viewModel::backFromRouteDetails,
+        onBackFromRouteMap = viewModel::backFromRouteMap,
         onLaunchJourneyFromPlanner = {
             val missingPermissions = buildList {
                 if (!LocationHelper.hasLocationPermission(context)) {
@@ -437,7 +441,10 @@ fun CorridorScreen(
     onRouteSearchQueryChanged: (String) -> Unit = {},
     onSelectRouteSearchItem: (RouteSearchItemDto) -> Unit = {},
     onFlipRouteDirection: () -> Unit = {},
+    onOpenRouteMap: () -> Unit = {},
+    onRefreshRouteMap: () -> Unit = {},
     onBackFromRouteDetails: () -> Unit = {},
+    onBackFromRouteMap: () -> Unit = {},
     onLaunchJourneyFromPlanner: () -> Unit = {},
 ) {
     when {
@@ -528,7 +535,17 @@ fun CorridorScreen(
             RouteDetailsScreen(
                 state = state,
                 onFlipDirection = onFlipRouteDirection,
+                onOpenMap = onOpenRouteMap,
                 onBack = onBackFromRouteDetails,
+            )
+        }
+        state.step == AppStep.ROUTE_MAP -> {
+            RouteMapScreen(
+                state = state,
+                onFlipDirection = onFlipRouteDirection,
+                onRefresh = onRefreshRouteMap,
+                onToggleMetroOverlay = onToggleMetroOverlay,
+                onBack = onBackFromRouteMap,
             )
         }
         state.step == AppStep.JOURNEY_PLANNER -> {
@@ -1511,7 +1528,7 @@ private fun StopNameWithDirection(
 }
 
 @Composable
-private fun StopGroupCard(
+internal fun StopGroupCard(
     group: StopGroup,
     selectedStopId: String?,
     onSelectStop: (StopDto) -> Unit,
@@ -2899,6 +2916,7 @@ internal fun BusDetailsSheetContent(
     useExpectedBusLocation: Boolean,
     onToggleAlarm: () -> Unit,
     showAlarmButton: Boolean = true,
+    showEtaToStop: Boolean = true,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -3124,16 +3142,18 @@ internal fun BusDetailsSheetContent(
                         ),
                         value = currentNearStop.ifBlank { enRoute } + stopsAwaySuffix,
                     )
-                    InfoLineRow(
-                        icon = Icons.Filled.AccessTime,
-                        iconTint = DeepGreenAccent,
-                        label = stringResource(R.string.label_time_to_stop),
-                        value = if (etaMin == 0) {
-                            stringResource(R.string.val_arriving_now, distKm.toString())
-                        } else {
-                            stringResource(R.string.val_eta_clock, etaMin, arrivalClock, distKm.toString())
-                        },
-                    )
+                    if (showEtaToStop) {
+                        InfoLineRow(
+                            icon = Icons.Filled.AccessTime,
+                            iconTint = DeepGreenAccent,
+                            label = stringResource(R.string.label_time_to_stop),
+                            value = if (etaMin == 0) {
+                                stringResource(R.string.val_arriving_now, distKm.toString())
+                            } else {
+                                stringResource(R.string.val_eta_clock, etaMin, arrivalClock, distKm.toString())
+                            },
+                        )
+                    }
                     InfoLineRow(
                         icon = Icons.Filled.Update,
                         iconTint = DeepBlueAccent,

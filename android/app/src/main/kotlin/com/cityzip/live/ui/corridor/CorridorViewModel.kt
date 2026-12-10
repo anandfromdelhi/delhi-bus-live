@@ -66,6 +66,7 @@ enum class AppStep {
     NEARBY_BUSES_MAP,
     ROUTE_SEARCH,
     ROUTE_DETAILS,
+    ROUTE_MAP,
     JOURNEY_PLANNER,
     JOURNEY_TRACK,
     JOURNEY_END,
@@ -207,6 +208,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     private var nearbyBusesJob: Job? = null
     private var routeSearchJob: Job? = null
     private var routeDetailsJob: Job? = null
+    private var routeMapPollingJob: Job? = null
 
     init {
         _uiState.value.selectedOriginStop?.let { stop ->
@@ -359,6 +361,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     AppStep.MAIN_TRACK -> restartPolling()
                     AppStep.NEARBY_BUSES_MAP -> restartNearbyBusesPolling()
                     AppStep.ROUTE_SEARCH -> onRouteSearchQueryChanged(st.routeSearchQuery)
+                    AppStep.ROUTE_MAP -> restartRouteMapPolling()
                     AppStep.ROUTE_DETAILS,
                     AppStep.JOURNEY_TRACK,
                     AppStep.JOURNEY_END -> Unit
@@ -1595,6 +1598,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun openHomeScreen() {
         pollingJob?.cancel()
         nearbyBusesJob?.cancel()
+        routeMapPollingJob?.cancel()
         _uiState.update {
             it.copy(
                 step = AppStep.HOME,
@@ -1610,6 +1614,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun openTile1UpcomingBuses() {
         nearbyBusesJob?.cancel()
+        routeMapPollingJob?.cancel()
         _uiState.update {
             it.copy(
                 step = AppStep.ROUTE_SETUP,
@@ -1625,6 +1630,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun openTile2NearbyBuses() {
         pollingJob?.cancel()
+        routeMapPollingJob?.cancel()
         loadMetroNetworkIfNeeded()
         val st = _uiState.value
         val initLat = st.nearbyCenterLat ?: st.gpsFix?.lat ?: st.selectedOriginStop?.lat
@@ -1727,7 +1733,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 lat = lat,
                 lon = lon,
                 radiusM = st.nearbyBusesRadiusM,
-                limit = 45,
+                limit = if (st.nearbyBusesRadiusM >= 5000) 80 else 45,
             )
             _uiState.update {
                 it.copy(
@@ -1804,6 +1810,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun openTile3RouteSearch() {
         pollingJob?.cancel()
         nearbyBusesJob?.cancel()
+        routeMapPollingJob?.cancel()
         _uiState.update { it.copy(step = AppStep.ROUTE_SEARCH) }
         TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "route_search"))
         val q = _uiState.value.routeSearchQuery
@@ -1833,14 +1840,16 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun openRouteDetails(routeId: String) {
+    fun openRouteDetails(routeId: String, targetStep: AppStep = AppStep.ROUTE_DETAILS) {
         routeDetailsJob?.cancel()
+        routeMapPollingJob?.cancel()
+        val keepExisting = targetStep == AppStep.ROUTE_MAP && _uiState.value.selectedRouteDetails?.routeId == routeId
         _uiState.update {
             it.copy(
-                step = AppStep.ROUTE_DETAILS,
+                step = targetStep,
                 isLoadingRouteDetails = true,
                 routeDetailsError = null,
-                selectedRouteDetails = null,
+                selectedRouteDetails = if (keepExisting) it.selectedRouteDetails else null,
             )
         }
         routeDetailsJob = viewModelScope.launch {
@@ -1859,6 +1868,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         routeDetailsError = det.error,
                     )
                 }
+                if (targetStep == AppStep.ROUTE_MAP && _uiState.value.step == AppStep.ROUTE_MAP) {
+                    restartRouteMapPolling()
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -1873,12 +1885,70 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun flipRouteDetailsDirection() {
         val rev = _uiState.value.selectedRouteDetails?.reverseRouteId
         if (!rev.isNullOrBlank()) {
-            openRouteDetails(rev)
+            val targetStep = if (_uiState.value.step == AppStep.ROUTE_MAP) {
+                AppStep.ROUTE_MAP
+            } else {
+                AppStep.ROUTE_DETAILS
+            }
+            openRouteDetails(rev, targetStep = targetStep)
         }
+    }
+
+    fun openRouteMap() {
+        val details = _uiState.value.selectedRouteDetails ?: return
+        pollingJob?.cancel()
+        nearbyBusesJob?.cancel()
+        loadMetroNetworkIfNeeded()
+        _uiState.update { it.copy(step = AppStep.ROUTE_MAP) }
+        TelemetryManager.trackEvent("route_map_opened", mapOf("route" to details.routeNumber))
+        restartRouteMapPolling()
+    }
+
+    fun refreshRouteMapNow() {
+        if (_uiState.value.step == AppStep.ROUTE_MAP) {
+            restartRouteMapPolling()
+        }
+    }
+
+    private fun restartRouteMapPolling() {
+        routeMapPollingJob?.cancel()
+        val routeId = _uiState.value.selectedRouteDetails?.routeId?.takeIf { it.isNotBlank() } ?: return
+        routeMapPollingJob = viewModelScope.launch {
+            while (isActive && _uiState.value.step == AppStep.ROUTE_MAP) {
+                runCatching {
+                    api.getBusDetails(
+                        baseUrl = _uiState.value.serverUrl,
+                        routeId = routeId,
+                        vehicleId = null,
+                        originStopId = null,
+                        destQuery = null,
+                    )
+                }.onSuccess { det ->
+                    if (_uiState.value.step == AppStep.ROUTE_MAP &&
+                        _uiState.value.selectedRouteDetails?.routeId == routeId
+                    ) {
+                        _uiState.update {
+                            it.copy(
+                                selectedRouteDetails = det,
+                                isLoadingRouteDetails = false,
+                                routeDetailsError = det.error,
+                            )
+                        }
+                    }
+                }
+                delay(POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun backFromRouteMap() {
+        routeMapPollingJob?.cancel()
+        _uiState.update { it.copy(step = AppStep.ROUTE_DETAILS) }
     }
 
     fun backFromRouteDetails() {
         routeDetailsJob?.cancel()
+        routeMapPollingJob?.cancel()
         _uiState.update {
             it.copy(
                 step = AppStep.ROUTE_SEARCH,
@@ -1894,6 +1964,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     fun openTile4JourneyPlanner() {
         pollingJob?.cancel()
         nearbyBusesJob?.cancel()
+        routeMapPollingJob?.cancel()
         _uiState.update {
             it.copy(
                 step = AppStep.JOURNEY_PLANNER,
