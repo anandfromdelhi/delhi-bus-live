@@ -15,14 +15,14 @@ val keystoreProperties = Properties().apply {
 }
 
 android {
-  namespace = "com.delhibus.live"
+  namespace = "com.cityzip.live"
   compileSdk = 36
   defaultConfig {
-    applicationId = "com.delhibus.live"
+    applicationId = "com.cityzip.live"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = 3
+    versionName = "1.2"
   }
 
   signingConfigs {

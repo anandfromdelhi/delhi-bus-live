@@ -163,7 +163,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Delhi Live Bus Corridor API",
+    title="CityZip Corridor API",
     version="0.1.0",
     lifespan=lifespan,
 )
@@ -179,7 +179,7 @@ app.add_middleware(
 @app.get("/")
 def root() -> dict:
     return {
-        "service": "Delhi Live Bus Corridor API",
+        "service": "CityZip Corridor API",
         "status": "ok",
         "health": "/health",
     }

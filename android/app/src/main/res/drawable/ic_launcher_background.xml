@@ -5,7 +5,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Clean bright sky-to-cream background so the orange bus & dark window frame pop -->
+    <!-- Deep asphalt black background -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -14,17 +14,37 @@
                 android:endX="54"
                 android:endY="108"
                 android:type="linear">
-                <item android:offset="0.0" android:color="#FFE0F2FE" />
-                <item android:offset="0.6" android:color="#FFFFF7ED" />
-                <item android:offset="1.0" android:color="#FFFED7AA" />
+                <item android:offset="0.0" android:color="#FF181A20" />
+                <item android:offset="0.5" android:color="#FF111318" />
+                <item android:offset="1.0" android:color="#FF090A0D" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Subtle asphalt road band along the bottom -->
+    <!-- Center tarmac highway band -->
     <path
-        android:fillColor="#FF334155"
-        android:pathData="M0,77h108v31h-108z" />
+        android:fillColor="#FF1A1D24"
+        android:pathData="M0,26h108v56h-108z" />
+    <!-- Subtle yellow shoulder hairlines -->
     <path
-        android:fillColor="#FF1E293B"
-        android:pathData="M0,79h108v29h-108z" />
+        android:fillColor="#66FACC15"
+        android:pathData="M0,25.5h108v0.9h-108zM0,81.6h108v0.9h-108z" />
+    <!-- Yellow-and-black alternating road curb strips -->
+    <path android:fillColor="#FFFACC15" android:pathData="M0.0,21.5 L6.0,21.5 L6.0,24.0 L0.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M3.0,84.0 L9.0,84.0 L9.0,86.5 L3.0,86.5 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M12.0,21.5 L18.0,21.5 L18.0,24.0 L12.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M15.0,84.0 L21.0,84.0 L21.0,86.5 L15.0,86.5 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M24.0,21.5 L30.0,21.5 L30.0,24.0 L24.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M27.0,84.0 L33.0,84.0 L33.0,86.5 L27.0,86.5 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M36.0,21.5 L42.0,21.5 L42.0,24.0 L36.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M39.0,84.0 L45.0,84.0 L45.0,86.5 L39.0,86.5 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M48.0,21.5 L54.0,21.5 L54.0,24.0 L48.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M51.0,84.0 L57.0,84.0 L57.0,86.5 L51.0,86.5 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M60.0,21.5 L66.0,21.5 L66.0,24.0 L60.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M63.0,84.0 L69.0,84.0 L69.0,86.5 L63.0,86.5 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M72.0,21.5 L78.0,21.5 L78.0,24.0 L72.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M75.0,84.0 L81.0,84.0 L81.0,86.5 L75.0,86.5 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M84.0,21.5 L90.0,21.5 L90.0,24.0 L84.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M87.0,84.0 L93.0,84.0 L93.0,86.5 L87.0,86.5 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M96.0,21.5 L102.0,21.5 L102.0,24.0 L96.0,24.0 Z" />
+    <path android:fillColor="#FFFACC15" android:pathData="M99.0,84.0 L105.0,84.0 L105.0,86.5 L99.0,86.5 Z" />
 </vector>

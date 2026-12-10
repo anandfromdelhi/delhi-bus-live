@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">Delhi Bus Live</string>
-    <string name="app_name_caps">DELHI BUS LIVE</string>
-    <string name="app_icon_desc">Delhi Bus Live आइकन</string>
+    <string name="app_name">CityZip</string>
+    <string name="app_name_caps">City Zip</string>
+    <string name="app_icon_desc">CityZip आइकन</string>
 
     <!-- Common / Navigation -->
     <string name="cd_back">वापस</string>
@@ -230,14 +230,14 @@
     <string name="settings_app">ऐप</string>
     <string name="about_title">ऐप के बारे में</string>
     <string name="about_sub">ऐप का विवरण, आइकन और उद्देश्य</string>
-    <string name="about_version">संस्करण 1.1</string>
+    <string name="about_version">संस्करण 1.2</string>
     <string name="about_developer">app developed by An@nD</string>
     <string name="about_desc_title">विवरण</string>
-    <string name="about_desc_body">Delhi Bus Live दिल्ली के बस नेटवर्क के लिए एक रीयल-टाइम यात्री साथी ऐप है। अपना बोर्डिंग स्टॉप और गंतव्य चुनें, रोड कॉरिडोर के हिसाब से सभी DTC, इलेक्ट्रिक, DEVI और क्लस्टर बसों को देखें, लाइव स्टॉप-दर-स्टॉप प्रगति ट्रैक करें, और अपने स्टॉप से पहले अलर्ट पाएं।</string>
+    <string name="about_desc_body">CityZip दिल्ली के बस नेटवर्क के लिए एक रीयल-टाइम यात्री साथी ऐप है। अपना बोर्डिंग स्टॉप और गंतव्य चुनें, रोड कॉरिडोर के हिसाब से सभी DTC, इलेक्ट्रिक, DEVI और क्लस्टर बसों को देखें, लाइव स्टॉप-दर-स्टॉप प्रगति ट्रैक करें, और अपने स्टॉप से पहले अलर्ट पाएं।</string>
     <string name="about_purpose_title">ऐप का उद्देश्य</string>
     <string name="about_purpose_body">• तय समय-सारणी की जगह आपके रोड कॉरिडोर पर चल रही लाइव GPS बसों को दिखाकर बस स्टॉप पर इंतज़ार की अनिश्चितता दूर करना।\n\n• स्पष्ट बस प्रकार (AC / Non-AC, इलेक्ट्रिक / CNG), दूरी, लाइव ETA और आखिरी GPS अपडेट समय के साथ बस चुनना आसान बनाना।\n\n• एक-टैप GPS नज़दीकी स्टॉप पहचान, अक्सर उपयोग किए जाने वाले स्टॉप और 1-स्टॉप-पहले अलर्ट से रोज़ाना सफ़र तेज़ बनाना।</string>
     <string name="about_disclaimer_title">डेटा स्रोत और अस्वीकरण</string>
-    <string name="about_disclaimer_body">Delhi Bus Live एक स्वतंत्र यात्री सेवा ऐप है और यह दिल्ली परिवहन निगम (DTC), DIMTS या दिल्ली सरकार से संबद्ध या संचालित नहीं है। समय-सारणी और रीयल-टाइम बस डेटा Delhi Open Transit Data (OTD) से लिया गया है।</string>
+    <string name="about_disclaimer_body">CityZip एक स्वतंत्र यात्री सेवा ऐप है और यह दिल्ली परिवहन निगम (DTC), DIMTS या दिल्ली सरकार से संबद्ध या संचालित नहीं है। समय-सारणी और रीयल-टाइम बस डेटा Delhi Open Transit Data (OTD) से लिया गया है।</string>
     <string name="about_privacy_title">गोपनीयता नीति</string>
     <string name="about_privacy_sub">जानें कि लोकेशन और प्राथमिकताएँ कैसे संभाली जाती हैं</string>
 

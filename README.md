@@ -1,5 +1,5 @@
 ---
-title: Delhi Bus Live API
+title: CityZip API
 emoji: 🚌
 colorFrom: blue
 colorTo: green
@@ -8,7 +8,7 @@ app_port: 7860
 pinned: false
 ---
 
-# Delhi Bus Live
+# CityZip
 
 Real-time Delhi bus corridor tracker consisting of a **FastAPI** backend and a **Jetpack Compose** Android app.
 

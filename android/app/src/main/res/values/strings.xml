@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">Delhi Bus Live</string>
-    <string name="app_name_caps">DELHI BUS LIVE</string>
-    <string name="app_icon_desc">Delhi Bus Live Icon</string>
+    <string name="app_name">CityZip</string>
+    <string name="app_name_caps">City Zip</string>
+    <string name="app_icon_desc">CityZip Icon</string>
 
     <!-- Common / Navigation -->
     <string name="cd_back">Back</string>
@@ -230,14 +230,14 @@
     <string name="settings_app">App</string>
     <string name="about_title">About App</string>
     <string name="about_sub">App description, icon &amp; purpose</string>
-    <string name="about_version">Version 1.1</string>
+    <string name="about_version">Version 1.2</string>
     <string name="about_developer">app developed by An@nD</string>
     <string name="about_desc_title">Description</string>
-    <string name="about_desc_body">Delhi Bus Live is a real-time public transit companion built for Delhi\'s bus network. Select your boarding stop and destination to see every approaching DTC, Electric, DEVI, and Cluster bus grouped cleanly by road corridor, inspect live stop-by-stop progress, and set arrival alerts before your bus reaches your stand.</string>
+    <string name="about_desc_body">CityZip is a real-time public transit companion built for Delhi\'s bus network. Select your boarding stop and destination to see every approaching DTC, Electric, DEVI, and Cluster bus grouped cleanly by road corridor, inspect live stop-by-stop progress, and set arrival alerts before your bus reaches your stand.</string>
     <string name="about_purpose_title">Purpose of the App</string>
     <string name="about_purpose_body">• Remove waiting uncertainty at Delhi bus stops by showing live GPS-tracked buses moving along your exact road corridor instead of static schedules.\n\n• Make bus selection effortless at a glance with clear bus types (AC / Non-AC, Electric / CNG), distance away, live ETAs, and last GPS update times.\n\n• Speed up daily commutes with one-tap GPS nearest-stand detection, top frequent stops, and 1-stop-away arrival notifications.</string>
     <string name="about_disclaimer_title">Data Source &amp; Disclaimer</string>
-    <string name="about_disclaimer_body">Delhi Bus Live is an independent commuter utility and is not affiliated with, endorsed by, or operated by Delhi Transport Corporation (DTC), DIMTS, or the Government of NCT of Delhi. Public transit schedules and real-time vehicle feeds are sourced from Delhi Open Transit Data (OTD).</string>
+    <string name="about_disclaimer_body">CityZip is an independent commuter utility and is not affiliated with, endorsed by, or operated by Delhi Transport Corporation (DTC), DIMTS, or the Government of NCT of Delhi. Public transit schedules and real-time vehicle feeds are sourced from Delhi Open Transit Data (OTD).</string>
     <string name="about_privacy_title">Privacy Policy</string>
     <string name="about_privacy_sub">View how location and preferences are handled</string>
 

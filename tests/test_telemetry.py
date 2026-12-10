@@ -73,7 +73,7 @@ def test_telemetry_repository_ingest_and_summary(tmp_path: Path) -> None:
                     is_fatal=True,
                     error_type="java.lang.IllegalStateException",
                     error_message="No ActivityResultRegistryOwner",
-                    stack_trace="java.lang.IllegalStateException: No owner\n  at com.delhibus.live.MainActivityKt.App(MainActivity.kt:85)",
+                    stack_trace="java.lang.IllegalStateException: No owner\n  at com.cityzip.live.MainActivityKt.App(MainActivity.kt:85)",
                     breadcrumbs=["screen:SETTINGS", "lang:HINDI"],
                     context={"view_mode": "MAP"},
                 ),
@@ -89,7 +89,7 @@ def test_telemetry_repository_ingest_and_summary(tmp_path: Path) -> None:
                     is_fatal=False,
                     error_type="ApiHttpException",
                     error_message="HTTP 503 on /api/corridors",
-                    stack_trace="at com.delhibus.live.network.DelhiBusApiClient.executeGet(DelhiBusApiClient.kt:278)",
+                    stack_trace="at com.cityzip.live.network.CityZipApiClient.executeGet(CityZipApiClient.kt:278)",
                     breadcrumbs=["search:Kashmere Gate"],
                     context={"http_code": 503},
                 ),
@@ -175,7 +175,7 @@ def test_dashboard_auth_and_rate_limit(monkeypatch, tmp_path: Path) -> None:
         login_html = client.get("/dashboard")
         assert login_html.status_code == 200
         assert "Enter your admin dashboard key" in login_html.text
-        assert "Delhi Bus Live &middot; Private Console" not in login_html.text
+        assert "CityZip &middot; Private Console" not in login_html.text
         assert client.get("/admin/telemetry/summary").status_code == 401
 
         # 5 wrong login attempts trigger 429 lockout
@@ -197,11 +197,11 @@ def test_dashboard_auth_and_rate_limit(monkeypatch, tmp_path: Path) -> None:
         state.login_limiter.clear("testclient")
         r_ok = client.post("/admin/telemetry/login", json={"key": "super-secret-owner-key"})
         assert r_ok.status_code == 200
-        assert "delhi_bus_admin_session" in r_ok.cookies
+        assert "cityzip_admin_session" in r_ok.cookies
 
         dash_resp = client.get("/dashboard")
         assert dash_resp.status_code == 200
-        assert "Delhi Bus Live &middot; Private Console" in dash_resp.text
+        assert "CityZip &middot; Private Console" in dash_resp.text
 
         sum_resp = client.get("/admin/telemetry/summary?range=7d")
         assert sum_resp.status_code == 200

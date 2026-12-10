@@ -74,7 +74,7 @@ def compute_crash_fingerprint(error_type: str, stack_trace: str, screen: str) ->
     frames: list[str] = []
     for raw_line in stack_trace.splitlines():
         line = raw_line.strip()
-        if line.startswith("at com.delhibus.live."):
+        if line.startswith(("at com.cityzip.live.", "at com.delhibus.live.")):
             frames.append(line.split("(", 1)[0])
         elif not frames and line.startswith("at "):
             frames.append(line.split("(", 1)[0])

@@ -2,10 +2,10 @@
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.SerializationKt
 
--keep,includedescriptorclasses class com.delhibus.live.model.**$$serializer { *; }
--keepclassmembers class com.delhibus.live.model.** {
+-keep,includedescriptorclasses class com.cityzip.live.model.**$$serializer { *; }
+-keepclassmembers class com.cityzip.live.model.** {
     *** Companion;
 }
--keepclasseswithmembers class com.delhibus.live.model.** {
+-keepclasseswithmembers class com.cityzip.live.model.** {
     kotlinx.serialization.KSerializer serializer(...);
 }

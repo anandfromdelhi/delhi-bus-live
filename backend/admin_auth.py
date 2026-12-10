@@ -12,7 +12,7 @@ import time
 
 from fastapi import HTTPException, Request
 
-ADMIN_SESSION_COOKIE = "delhi_bus_admin_session"
+ADMIN_SESSION_COOKIE = "cityzip_admin_session"
 _SESSION_TTL_SEC = 7 * 24 * 60 * 60
 _MAX_FAILS = 5
 _WINDOW_SEC = 300.0
@@ -60,7 +60,7 @@ class LoginRateLimiter:
 
 
 def _derive_signing_key(admin_key: str) -> bytes:
-    return hashlib.sha256(f"delhi-bus-admin-cookie:{admin_key}".encode("utf-8")).digest()
+    return hashlib.sha256(f"cityzip-admin-cookie:{admin_key}".encode("utf-8")).digest()
 
 
 def sign_admin_token(admin_key: str, ttl_sec: int = _SESSION_TTL_SEC) -> str:
