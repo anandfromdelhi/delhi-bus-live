@@ -45,6 +45,8 @@ data class ActiveJourneySession(
     val destinationName: String,
     val serverUrl: String = DEFAULT_SERVER_URL,
     val startedAtMs: Long,
+    val routeRevision: Int = 0,
+    val preserveProgressOnUpdate: Boolean = false,
     val estimate: JourneyEstimateSnapshot = JourneyEstimateSnapshot(),
     val isOneStopDestinationBannerActive: Boolean = false,
     val towersMappedThisTrip: Int = 0,
@@ -94,6 +96,56 @@ object JourneySessionBridge {
         _activeSession.value = transform(current)
     }
 
+    fun updateRouteMidJourney(
+        route: JourneyRouteOptionDto,
+        originName: String,
+        destinationName: String,
+        preserveProgress: Boolean,
+    ) {
+        val current = _activeSession.value ?: return
+        val newTotal = maxOf(
+            route.totalDistanceM,
+            route.stops.lastOrNull()?.distanceFromOriginM ?: 0.0,
+            route.polyline.lastOrNull()?.distM ?: 0.0,
+        )
+        val nextEstimate = if (preserveProgress) {
+            val clampedDist = current.estimate.estimatedDistM.coerceIn(0.0, newTotal)
+            val lastIdx = route.stops.lastIndex.coerceAtLeast(0)
+            var curIdx = 0
+            for (i in route.stops.indices) {
+                if (route.stops[i].distanceFromOriginM <= clampedDist + 40.0) curIdx = i else break
+            }
+            val nextIdx = (curIdx + 1).coerceAtMost(lastIdx)
+            val distToNext = (route.stops.getOrNull(nextIdx)?.distanceFromOriginM ?: newTotal) - clampedDist
+            current.estimate.copy(
+                totalDistM = newTotal,
+                estimatedDistM = clampedDist,
+                currentStopIndex = curIdx,
+                nextStopIndex = nextIdx,
+                stopsLeftToDestination = (lastIdx - curIdx).coerceAtLeast(0),
+                distToNextStopM = distToNext.coerceAtLeast(0.0),
+                distToDestM = (newTotal - clampedDist).coerceAtLeast(0.0),
+            )
+        } else {
+            JourneyEstimateSnapshot(
+                totalDistM = newTotal,
+                stopsLeftToDestination = (route.stops.size - 1).coerceAtLeast(0),
+                distToNextStopM = route.stops.getOrNull(1)?.distanceFromOriginM ?: newTotal,
+                distToDestM = newTotal,
+            )
+        }
+        _activeSession.value = current.copy(
+            route = route,
+            originName = originName,
+            destinationName = destinationName,
+            routeRevision = current.routeRevision + 1,
+            preserveProgressOnUpdate = preserveProgress,
+            estimate = nextEstimate,
+            isOneStopDestinationBannerActive = false,
+            customAlertStopIndices = emptySet(),
+        )
+    }
+
     internal fun finishWithSummary(summary: JourneySummaryData) {
         _completedSummary.value = summary
         _activeSession.value = null
@@ -116,7 +168,7 @@ class JourneyTrackingService : Service() {
     private var tickerJob: Job? = null
     private var routeCellDownloadJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var activeRouteId: String? = null
+    private var activeRouteKey: String? = null
     private var towersMappedThisTrip = 0
     private var lastGpsTagMs = 0L
 
@@ -155,9 +207,10 @@ class JourneyTrackingService : Service() {
             return START_NOT_STICKY
         }
 
-        if (activeRouteId != session.route.routeId) {
-            activeRouteId = session.route.routeId
-            startTrackingLoops(session.route)
+        val routeKey = "${session.route.routeId}:${session.routeRevision}"
+        if (activeRouteKey != routeKey) {
+            activeRouteKey = routeKey
+            startTrackingLoops(session.route, preserveProgress = session.preserveProgressOnUpdate)
         }
         return START_STICKY
     }
@@ -219,12 +272,19 @@ class JourneyTrackingService : Service() {
         }
     }
 
-    private fun startTrackingLoops(route: JourneyRouteOptionDto) {
+    private fun startTrackingLoops(
+        route: JourneyRouteOptionDto,
+        preserveProgress: Boolean = false,
+    ) {
         gpsJob?.cancel()
         tickerJob?.cancel()
         routeCellDownloadJob?.cancel()
         acquireTrackingWakeLock()
-        estimator.reset(route.stops, route.polyline)
+        if (preserveProgress) {
+            estimator.updateRoutePreservingProgress(route.stops, route.polyline)
+        } else {
+            estimator.reset(route.stops, route.polyline)
+        }
         alertEvaluator.reset()
 
         JourneySessionBridge.updateSession {

@@ -1,7 +1,9 @@
 package com.cityzip.live.ui.corridor
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -193,11 +197,21 @@ fun RouteSearchScreen(
     }
 }
 
+internal fun busTypeDrawableRes(busType: String): Int = when (busType) {
+    "blue_electric" -> R.drawable.bus_blue_electric
+    "orange_cluster" -> R.drawable.bus_orange_cluster
+    "green_devi" -> R.drawable.bus_green_devi
+    else -> R.drawable.bus_green_dtc
+}
+
 @Composable
 private fun RouteSearchResultCard(
     route: RouteSearchItemDto,
     onClick: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val busTypeLabel = localizedBusTypeLabel(context, route.busType, route.busTypeLabel)
+    val busDrawableRes = busTypeDrawableRes(route.busType)
     val badgeBg = when (route.busType) {
         "blue_electric" -> Color(0xFF0284C7)
         "orange_cluster" -> Color(0xFFEA580C)
@@ -210,85 +224,107 @@ private fun RouteSearchResultCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Image(
+                painter = painterResource(id = busDrawableRes),
+                contentDescription = busTypeLabel,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(width = 64.dp, height = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp),
+                    ),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = badgeBg,
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = badgeBg,
+                        ) {
+                            Text(
+                                text = route.routeNumber,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
                         Text(
-                            text = route.routeNumber,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            text = busTypeLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    val context = LocalContext.current
+                    if (route.liveBusCount > 0) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Celadon,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.route_live_count, route.liveBusCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepInk,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "${route.firstStopName} → ${route.lastStopName}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = localizedBusTypeLabel(context, route.busType, route.busTypeLabel),
+                        text = stringResource(R.string.route_stops_count, route.stopCount),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                if (route.liveBusCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Celadon,
-                    ) {
+                    route.schedule?.let { sched ->
+                        val hw = sched.avgHeadwayMin?.let {
+                            " • " + stringResource(R.string.route_headway, it)
+                        }.orEmpty()
                         Text(
-                            text = stringResource(R.string.route_live_count, route.liveBusCount),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = DeepInk,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            text = "${sched.firstBusTime} – ${sched.lastBusTime}$hw",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DeepBlueAccent,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-            }
-
-            Text(
-                text = "${route.firstStopName} → ${route.lastStopName}",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.route_stops_count, route.stopCount),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                route.schedule?.let { sched ->
-                    val hw = sched.avgHeadwayMin?.let {
-                        " • " + stringResource(R.string.route_headway, it)
-                    }.orEmpty()
-                    Text(
-                        text = "${sched.firstBusTime} – ${sched.lastBusTime}$hw",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DeepBlueAccent,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }

@@ -1,6 +1,12 @@
 package com.cityzip.live.ui.corridor
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +29,8 @@ import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -35,6 +43,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +55,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,10 +63,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.cityzip.live.R
+import com.cityzip.live.location.LocationHelper
 import com.cityzip.live.model.ApproachingBusDto
 import com.cityzip.live.model.NearbyBusDto
 import com.cityzip.live.ui.theme.DeepGreenAccent
 import com.cityzip.live.ui.theme.LocalIsDarkTheme
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
+import com.google.android.gms.location.Priority
 import kotlin.math.cos
 import kotlin.math.sin
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -103,6 +119,78 @@ fun NearbyBusesMapScreen(
 ) {
     val isDark = LocalIsDarkTheme.current
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val gpsCenterLabel = stringResource(R.string.nearby_center_gps)
+
+    var pendingSystemGpsCheck by remember { mutableStateOf(false) }
+    var showEnableGpsDialog by remember { mutableStateOf(false) }
+
+    val gpsResolutionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK || LocationHelper.isSystemLocationEnabled(context)) {
+            onRequestGps()
+        }
+    }
+
+    val locationSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        if (LocationHelper.isSystemLocationEnabled(context)) {
+            onRequestGps()
+        }
+    }
+
+    fun promptEnableSystemGps() {
+        val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2_500L).build()
+        val settingsRequest = LocationSettingsRequest.Builder()
+            .addLocationRequest(locationRequest)
+            .setAlwaysShow(true)
+            .build()
+        LocationServices.getSettingsClient(context)
+            .checkLocationSettings(settingsRequest)
+            .addOnSuccessListener {
+                onRequestGps()
+            }
+            .addOnFailureListener { exc ->
+                if (exc is ResolvableApiException) {
+                    runCatching {
+                        gpsResolutionLauncher.launch(
+                            IntentSenderRequest.Builder(exc.resolution).build()
+                        )
+                    }.onFailure {
+                        showEnableGpsDialog = true
+                    }
+                } else {
+                    showEnableGpsDialog = true
+                }
+            }
+    }
+
+    fun handleGpsAction(forceFetchGps: Boolean, recenterOnMap: () -> Unit) {
+        if (!LocationHelper.hasLocationPermission(context)) {
+            pendingSystemGpsCheck = true
+            onRequestGps()
+            return
+        }
+        if (!LocationHelper.isSystemLocationEnabled(context)) {
+            promptEnableSystemGps()
+            return
+        }
+        if (forceFetchGps || state.gpsFix == null || state.nearbyCenterLabel != gpsCenterLabel) {
+            onRequestGps()
+        }
+        recenterOnMap()
+    }
+
+    LaunchedEffect(state.hasLocationPermission) {
+        if (pendingSystemGpsCheck && state.hasLocationPermission) {
+            pendingSystemGpsCheck = false
+            if (!LocationHelper.isSystemLocationEnabled(context)) {
+                promptEnableSystemGps()
+            }
+        }
+    }
 
     val filteredBuses = remember(state.nearbyBuses, state.nearbyBusesFilter) {
         when (state.nearbyBusesFilter) {
@@ -127,6 +215,7 @@ fun NearbyBusesMapScreen(
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
     var hasFittedInitial by remember { mutableStateOf(false) }
     var lastFittedRadiusM by remember { mutableIntStateOf(state.nearbyBusesRadiusM) }
+    var lastFittedCenter by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
     val bitmapCache = remember { HashMap<String, Bitmap>() }
@@ -320,13 +409,19 @@ fun NearbyBusesMapScreen(
         syncStyle(style)
         val map = mapLibreRef
         if (map != null) {
+            val centerChanged = lastFittedCenter?.let { (prevLat, prevLon) ->
+                kotlin.math.abs(prevLat - centerLat) > 0.0005 ||
+                    kotlin.math.abs(prevLon - centerLon) > 0.0005
+            } ?: false
             if (!hasFittedInitial && filteredBuses.isNotEmpty()) {
                 fitCamera(map, animate = false)
                 hasFittedInitial = true
                 lastFittedRadiusM = state.nearbyBusesRadiusM
-            } else if (state.nearbyBusesRadiusM != lastFittedRadiusM && !state.isLoadingNearbyBuses) {
+                lastFittedCenter = centerLat to centerLon
+            } else if (centerChanged || (state.nearbyBusesRadiusM != lastFittedRadiusM && !state.isLoadingNearbyBuses)) {
                 fitCamera(map, animate = true)
                 lastFittedRadiusM = state.nearbyBusesRadiusM
+                lastFittedCenter = centerLat to centerLon
             }
         }
     }
@@ -371,7 +466,13 @@ fun NearbyBusesMapScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onRequestGps) {
+                        IconButton(
+                            onClick = {
+                                handleGpsAction(forceFetchGps = true) {
+                                    mapLibreRef?.let { fitCamera(it, animate = true) }
+                                }
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.MyLocation,
                                 contentDescription = stringResource(R.string.nearby_enable_gps),
@@ -537,9 +638,13 @@ fun NearbyBusesMapScreen(
                 }
             }
 
-            // Re-center FAB
+            // Re-center / Use GPS FAB
             FloatingActionButton(
-                onClick = { mapLibreRef?.let { fitCamera(it, animate = true) } },
+                onClick = {
+                    handleGpsAction(forceFetchGps = false) {
+                        mapLibreRef?.let { fitCamera(it, animate = true) }
+                    }
+                },
                 shape = CircleShape,
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.primary,
@@ -599,5 +704,32 @@ fun NearbyBusesMapScreen(
                 showAlarmButton = false,
             )
         }
+    }
+
+    if (showEnableGpsDialog) {
+        AlertDialog(
+            onDismissRequest = { showEnableGpsDialog = false },
+            title = { Text(stringResource(R.string.dialog_enable_gps_title)) },
+            text = { Text(stringResource(R.string.dialog_enable_gps_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEnableGpsDialog = false
+                        runCatching {
+                            locationSettingsLauncher.launch(
+                                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                            )
+                        }
+                    }
+                ) {
+                    Text(stringResource(R.string.btn_open_settings))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEnableGpsDialog = false }) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            },
+        )
     }
 }

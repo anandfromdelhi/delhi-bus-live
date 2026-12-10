@@ -168,6 +168,15 @@
     <string name="btn_add_alert">Add Alert</string>
     <string name="btn_remove_alert">Remove Alert</string>
     <string name="btn_add_alert_count">Add Alert (%1$d)</string>
+    <string name="btn_change_last_stop">Change Stop</string>
+    <string name="dialog_change_last_stop_title">Change Last Stop</string>
+    <string name="dialog_change_last_stop_sub">Current stop: %1$s • Route %2$s</string>
+    <string name="hint_search_new_last_stop">Search any bus stop in Delhi…</string>
+    <string name="section_stops_on_route">Stops ahead on Route %1$s</string>
+    <string name="section_other_reachable_stops">Switch route • reachable from here</string>
+    <string name="badge_current_dest">CURRENT DEST</string>
+    <string name="err_no_route_to_new_stop">No direct bus route found from %1$s to %2$s.</string>
+    <string name="empty_no_stops_found">No matching stops found.</string>
     <string name="btn_ok">OK</string>
     <string name="dialog_add_alert_title">Add Destination Alert?</string>
     <string name="dialog_add_alert_body">When enabled, your phone will sound an alarm and vibrate (even when locked) at 3, 2, and 1 stop before %1$s, and show a flashing banner at the last stop.</string>
@@ -358,6 +367,9 @@
     <string name="nearby_filter_ac">AC</string>
     <string name="nearby_filter_electric">Electric</string>
     <string name="nearby_enable_gps">Use GPS</string>
+    <string name="dialog_enable_gps_title">Turn On Location / GPS</string>
+    <string name="dialog_enable_gps_body">Turn on device location to find your current position and center the map on buses near you.</string>
+    <string name="btn_open_settings">Open Settings</string>
 
     <!-- Tile 3: Bus Route Search & Details -->
     <string name="route_search_title">Search Bus Route</string>

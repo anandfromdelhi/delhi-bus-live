@@ -72,13 +72,18 @@ import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.ui.theme.Celadon
 import com.cityzip.live.ui.theme.DeepGreenAccent
 import com.cityzip.live.ui.theme.DeepInk
+import com.cityzip.live.ui.theme.LocalIsDarkTheme
 
 private data class HomeTileSpec(
-    @param:DrawableRes val imageRes: Int,
+    @param:DrawableRes val lightImageRes: Int,
+    @param:DrawableRes val darkImageRes: Int,
     @param:StringRes val titleRes: Int,
     @param:StringRes val descRes: Int,
     val onClick: () -> Unit,
-)
+) {
+    @DrawableRes
+    fun imageRes(isDarkTheme: Boolean): Int = if (isDarkTheme) darkImageRes else lightImageRes
+}
 
 @Composable
 fun HomeScreen(
@@ -93,25 +98,29 @@ fun HomeScreen(
 ) {
     val tiles = listOf(
         HomeTileSpec(
-            imageRes = R.drawable.tile_upcoming_buses,
+            lightImageRes = R.drawable.tile_upcoming_buses_light,
+            darkImageRes = R.drawable.tile_upcoming_buses,
             titleRes = R.string.tile1_title,
             descRes = R.string.tile1_desc,
             onClick = onTile1UpcomingBuses,
         ),
         HomeTileSpec(
-            imageRes = R.drawable.tile_nearby_buses,
+            lightImageRes = R.drawable.tile_nearby_buses_light,
+            darkImageRes = R.drawable.tile_nearby_buses,
             titleRes = R.string.tile2_title,
             descRes = R.string.tile2_desc,
             onClick = onTile2NearbyBuses,
         ),
         HomeTileSpec(
-            imageRes = R.drawable.tile_route_search,
+            lightImageRes = R.drawable.tile_route_search_light,
+            darkImageRes = R.drawable.tile_route_search,
             titleRes = R.string.tile3_title,
             descRes = R.string.tile3_desc,
             onClick = onTile3RouteSearch,
         ),
         HomeTileSpec(
-            imageRes = R.drawable.tile_journey_tracker,
+            lightImageRes = R.drawable.tile_journey_tracker_light,
+            darkImageRes = R.drawable.tile_journey_tracker,
             titleRes = R.string.tile4_title,
             descRes = R.string.tile4_desc,
             onClick = onTile4JourneyPlanner,
@@ -330,6 +339,7 @@ private fun HomeFeatureTile(
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val isDarkTheme = LocalIsDarkTheme.current
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
@@ -354,7 +364,7 @@ private fun HomeFeatureTile(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Image(
-                painter = painterResource(id = tile.imageRes),
+                painter = painterResource(id = tile.imageRes(isDarkTheme)),
                 contentDescription = stringResource(tile.titleRes),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -386,6 +396,7 @@ private fun ExpandedHomeTilePopup(
     tile: HomeTileSpec,
     onDismiss: () -> Unit,
 ) {
+    val isDarkTheme = LocalIsDarkTheme.current
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
@@ -408,7 +419,7 @@ private fun ExpandedHomeTilePopup(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Image(
-                painter = painterResource(id = tile.imageRes),
+                painter = painterResource(id = tile.imageRes(isDarkTheme)),
                 contentDescription = stringResource(tile.titleRes),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

@@ -107,4 +107,29 @@ class JourneyPositionEstimatorTest {
         assertTrue(promptSnap.isPositionLost)
         assertEquals(JourneyPositionSource.UNAVAILABLE, promptSnap.source)
     }
+
+    @Test
+    fun updateRoutePreservingProgressExtendsDestinationWithoutLosingPosition() {
+        val stops = sampleStops()
+        val estimator = JourneyPositionEstimator(graceLossTimeoutMs = 20_000L)
+        estimator.reset(stops, samplePolyline(stops), nowMs = 1_000L)
+
+        // Move to stop 1 (500m)
+        assertTrue(estimator.onGpsSample(stops[0].lat, stops[0].lon, 10f, 6.0f, nowMs = 2_000L))
+        assertTrue(estimator.onGpsSample(stops[1].lat, stops[1].lon, 10f, 8.0f, nowMs = 52_000L))
+        val beforeSnap = estimator.tick(nowMs = 52_500L, isSystemLocationEnabled = true)
+        assertTrue(beforeSnap.estimatedDistM > 250.0)
+
+        // Extend route with an extra stop at 2000m
+        val stepLat = 500.0 / 111_132.92
+        val extendedStops = stops + JourneyStopDto("s4", "ISBT Terminal", 28.5670 + 4 * stepLat, 77.20773, 5, 2000.0)
+        estimator.updateRoutePreservingProgress(extendedStops, samplePolyline(extendedStops), nowMs = 53_000L)
+
+        val afterSnap = estimator.tick(nowMs = 53_500L, isSystemLocationEnabled = true)
+        assertEquals(JourneyPositionSource.GPS, afterSnap.source)
+        assertFalse(afterSnap.isPositionLost)
+        assertEquals(2000.0, afterSnap.totalDistM, 0.1)
+        assertTrue(afterSnap.estimatedDistM >= beforeSnap.estimatedDistM)
+        assertEquals(beforeSnap.stopsLeftToDestination + 1, afterSnap.stopsLeftToDestination)
+    }
 }

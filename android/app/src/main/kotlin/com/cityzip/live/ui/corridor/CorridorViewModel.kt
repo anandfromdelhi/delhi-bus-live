@@ -28,6 +28,7 @@ import com.cityzip.live.model.LiveTrackViewMode
 import com.cityzip.live.model.MetroNetworkResponse
 import com.cityzip.live.model.NearbyBusDto
 import com.cityzip.live.model.RouteSearchItemDto
+import com.cityzip.live.model.RouteStopDetailDto
 import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.model.StopDto
 import com.cityzip.live.model.WatchedBusAlarm
@@ -142,6 +143,15 @@ data class CorridorUiState(
     val activeJourneySession: ActiveJourneySession? = null,
     val destPreAlertEnabled: Boolean = false,
     val journeySummary: JourneySummaryData? = null,
+    val isChangeJourneyStopSheetOpen: Boolean = false,
+    val journeyChangeStopQuery: String = "",
+    val journeyChangeStopSearchResults: List<StopDto> = emptyList(),
+    val isSearchingJourneyStops: Boolean = false,
+    val journeyCurrentRouteFullStops: List<RouteStopDetailDto> = emptyList(),
+    val journeyReachableStopsFromCurrent: List<StopDto> = emptyList(),
+    val isLoadingJourneyChangeOptions: Boolean = false,
+    val isUpdatingJourneyRoute: Boolean = false,
+    val journeyChangeRouteError: String? = null,
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
     val metroNetwork: MetroNetworkResponse? = null,
     val showMetroOverlayOnMap: Boolean = true,
@@ -204,6 +214,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     private var reachableDestJob: Job? = null
     private var detailsJob: Job? = null
     private var journeyLoadJob: Job? = null
+    private var journeyChangeOptionsJob: Job? = null
+    private var journeyChangeSearchJob: Job? = null
+    private var journeyChangeRouteJob: Job? = null
     private var metroNetworkJob: Job? = null
     private var nearbyBusesJob: Job? = null
     private var routeSearchJob: Job? = null
@@ -1441,10 +1454,308 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun selectJourneyRouteOption(route: JourneyRouteOptionDto) {
         val state = _uiState.value
-        val originName = state.corridors?.origin?.name ?: state.selectedOriginStop?.name ?: lCtx().getString(R.string.label_start)
+        val existing = JourneySessionBridge.activeSession.value
+        val originName = route.stops.firstOrNull()?.name
+            ?: existing?.originName
+            ?: state.corridors?.origin?.name
+            ?: state.selectedOriginStop?.name
+            ?: lCtx().getString(R.string.label_start)
         val destName = route.stops.lastOrNull()?.name ?: state.destQuery.ifBlank { lCtx().getString(R.string.label_destination) }
         _uiState.update { it.copy(selectedJourneyRouteId = route.routeId) }
-        launchJourneyService(route, originName, destName)
+        if (existing != null) {
+            JourneySessionBridge.updateRouteMidJourney(
+                route = route,
+                originName = originName,
+                destinationName = destName,
+                preserveProgress = false,
+            )
+            startJourneyServiceCommand()
+        } else {
+            launchJourneyService(route, originName, destName)
+        }
+    }
+
+    fun openChangeJourneyLastStop() {
+        val session = JourneySessionBridge.activeSession.value
+        val activeRoute = session?.route
+            ?: _uiState.value.journeyRouteOptions.firstOrNull { it.routeId == _uiState.value.selectedJourneyRouteId }
+            ?: _uiState.value.journeyRouteOptions.firstOrNull()
+            ?: return
+        val currentIdx = (session?.estimate?.currentStopIndex ?: 0).coerceIn(0, (activeRoute.stops.size - 1).coerceAtLeast(0))
+        val currentStop = activeRoute.stops.getOrNull(currentIdx) ?: activeRoute.stops.firstOrNull() ?: return
+
+        journeyChangeOptionsJob?.cancel()
+        journeyChangeSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isChangeJourneyStopSheetOpen = true,
+                journeyChangeStopQuery = "",
+                journeyChangeStopSearchResults = emptyList(),
+                isSearchingJourneyStops = false,
+                journeyCurrentRouteFullStops = emptyList(),
+                journeyReachableStopsFromCurrent = emptyList(),
+                isLoadingJourneyChangeOptions = true,
+                journeyChangeRouteError = null,
+            )
+        }
+        val serverUrl = _uiState.value.serverUrl
+        journeyChangeOptionsJob = viewModelScope.launch {
+            coroutineScope {
+                val detailsDeferred = async {
+                    runCatching {
+                        api.getBusDetails(
+                            baseUrl = serverUrl,
+                            routeId = activeRoute.routeId,
+                            vehicleId = null,
+                            originStopId = currentStop.stopId,
+                            destQuery = null,
+                        )
+                    }.getOrNull()
+                }
+                val reachableDeferred = async {
+                    runCatching {
+                        api.reachableStops(
+                            baseUrl = serverUrl,
+                            originStopId = currentStop.stopId,
+                            limit = 60,
+                        )
+                    }.getOrNull()
+                }
+                val details = detailsDeferred.await()
+                val reachable = reachableDeferred.await()
+                _uiState.update {
+                    it.copy(
+                        journeyCurrentRouteFullStops = details?.stops.orEmpty(),
+                        journeyReachableStopsFromCurrent = reachable?.stops.orEmpty(),
+                        isLoadingJourneyChangeOptions = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissChangeJourneyLastStop() {
+        journeyChangeOptionsJob?.cancel()
+        journeyChangeSearchJob?.cancel()
+        journeyChangeRouteJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isChangeJourneyStopSheetOpen = false,
+                journeyChangeStopQuery = "",
+                journeyChangeStopSearchResults = emptyList(),
+                isSearchingJourneyStops = false,
+                isLoadingJourneyChangeOptions = false,
+                isUpdatingJourneyRoute = false,
+                journeyChangeRouteError = null,
+            )
+        }
+    }
+
+    fun onJourneyChangeStopQueryChanged(query: String) {
+        val trimmed = query.trim()
+        _uiState.update {
+            it.copy(
+                journeyChangeStopQuery = query,
+                isSearchingJourneyStops = trimmed.isNotEmpty(),
+                journeyChangeRouteError = null,
+            )
+        }
+        journeyChangeSearchJob?.cancel()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(journeyChangeStopSearchResults = emptyList(), isSearchingJourneyStops = false) }
+            return
+        }
+        val session = JourneySessionBridge.activeSession.value
+        val activeRoute = session?.route
+            ?: _uiState.value.journeyRouteOptions.firstOrNull { it.routeId == _uiState.value.selectedJourneyRouteId }
+        val currentIdx = (session?.estimate?.currentStopIndex ?: 0)
+            .coerceIn(0, ((activeRoute?.stops?.size ?: 1) - 1).coerceAtLeast(0))
+        val currentStopId = activeRoute?.stops?.getOrNull(currentIdx)?.stopId
+        journeyChangeSearchJob = viewModelScope.launch {
+            delay(200)
+            try {
+                val resp = api.searchStops(
+                    baseUrl = _uiState.value.serverUrl,
+                    query = trimmed,
+                    limit = 25,
+                    originStopId = currentStopId,
+                )
+                _uiState.update {
+                    it.copy(
+                        journeyChangeStopSearchResults = resp.stops,
+                        isSearchingJourneyStops = false,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSearchingJourneyStops = false,
+                        journeyChangeRouteError = if (isConnectivityFailure(e)) {
+                            lCtx().getString(R.string.err_unable_reach_server)
+                        } else {
+                            lCtx().getString(R.string.err_could_not_load_journey)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    fun changeJourneyLastStop(newLastStop: StopDto) {
+        val session = JourneySessionBridge.activeSession.value
+        val activeRoute = session?.route
+            ?: _uiState.value.journeyRouteOptions.firstOrNull { it.routeId == _uiState.value.selectedJourneyRouteId }
+            ?: return
+        val stops = activeRoute.stops
+        if (stops.isEmpty()) return
+        val currentIdx = (session?.estimate?.currentStopIndex ?: 0).coerceIn(0, stops.lastIndex)
+        val currentStop = stops[currentIdx]
+        if (newLastStop.stopId == currentStop.stopId) return
+
+        val fullStops = _uiState.value.journeyCurrentRouteFullStops
+        val curFullIdx = fullStops.indexOfFirst { it.isOriginStop || it.stopId == currentStop.stopId }
+        val newFullIdx = fullStops.indexOfFirst { it.stopId == newLastStop.stopId }
+        val isOnSameRouteDownstream = (stops.indexOfFirst { it.stopId == newLastStop.stopId } > currentIdx) ||
+            (curFullIdx >= 0 && newFullIdx > curFullIdx)
+
+        journeyChangeRouteJob?.cancel()
+        _uiState.update { it.copy(isUpdatingJourneyRoute = true, journeyChangeRouteError = null) }
+
+        val serverUrl = _uiState.value.serverUrl
+        val cleanDestId = newLastStop.stopId.takeIf { it.isNotBlank() && !it.startsWith("q_") }
+        journeyChangeRouteJob = viewModelScope.launch {
+            try {
+                if (isOnSameRouteDownstream) {
+                    val sameResp = runCatching {
+                        api.getJourneyRoute(
+                            baseUrl = serverUrl,
+                            originStopId = stops.first().stopId,
+                            destQuery = newLastStop.name,
+                            destStopId = cleanDestId,
+                            routeIds = emptyList(),
+                        )
+                    }.getOrNull()
+                    val sameRoute = sameResp?.routes?.firstOrNull { it.routeId == activeRoute.routeId }
+                    if (sameRoute != null) {
+                        val ordered = listOf(sameRoute) + sameResp.routes.filter { it.routeId != sameRoute.routeId }
+                        val resolvedDest = sameRoute.stops.lastOrNull()?.name ?: newLastStop.name
+                        _uiState.update {
+                            it.copy(
+                                journeyRouteOptions = ordered,
+                                selectedJourneyRouteId = sameRoute.routeId,
+                                destQuery = resolvedDest,
+                                selectedDestStop = newLastStop,
+                                destPreAlertEnabled = false,
+                                isUpdatingJourneyRoute = false,
+                                isChangeJourneyStopSheetOpen = false,
+                                journeyChangeStopQuery = "",
+                                journeyChangeStopSearchResults = emptyList(),
+                                journeyChangeRouteError = null,
+                            )
+                        }
+                        if (session != null) {
+                            JourneySessionBridge.updateRouteMidJourney(
+                                route = sameRoute,
+                                originName = session.originName,
+                                destinationName = resolvedDest,
+                                preserveProgress = true,
+                            )
+                            startJourneyServiceCommand()
+                        } else {
+                            launchJourneyService(sameRoute, stops.first().name, resolvedDest)
+                        }
+                        TelemetryManager.trackEvent(
+                            "journey_route_changed",
+                            mapOf("mode" to "same_route_last_stop", "route" to sameRoute.routeNumber, "dest" to resolvedDest),
+                        )
+                        return@launch
+                    }
+                }
+
+                // Switch route mid-journey from current stop to the new last stop
+                val switchedResp = api.getJourneyRoute(
+                    baseUrl = serverUrl,
+                    originStopId = currentStop.stopId,
+                    destQuery = newLastStop.name,
+                    destStopId = cleanDestId,
+                    routeIds = emptyList(),
+                )
+                val routes = switchedResp.routes
+                if (routes.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isUpdatingJourneyRoute = false,
+                            journeyChangeRouteError = switchedResp.error ?: lCtx().getString(
+                                R.string.err_no_route_to_new_stop,
+                                currentStop.name,
+                                newLastStop.name,
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+                val chosen = routes.first()
+                val resolvedDest = chosen.stops.lastOrNull()?.name ?: newLastStop.name
+                _uiState.update {
+                    it.copy(
+                        journeyRouteOptions = routes,
+                        selectedJourneyRouteId = chosen.routeId,
+                        destQuery = resolvedDest,
+                        selectedDestStop = newLastStop,
+                        destPreAlertEnabled = false,
+                        isUpdatingJourneyRoute = false,
+                        isChangeJourneyStopSheetOpen = false,
+                        journeyChangeStopQuery = "",
+                        journeyChangeStopSearchResults = emptyList(),
+                        journeyChangeRouteError = null,
+                    )
+                }
+                if (session != null) {
+                    JourneySessionBridge.updateRouteMidJourney(
+                        route = chosen,
+                        originName = currentStop.name,
+                        destinationName = resolvedDest,
+                        preserveProgress = false,
+                    )
+                    startJourneyServiceCommand()
+                } else {
+                    launchJourneyService(chosen, currentStop.name, resolvedDest)
+                }
+                TelemetryManager.trackEvent(
+                    "journey_route_changed",
+                    mapOf("mode" to "switched_route", "route" to chosen.routeNumber, "dest" to resolvedDest),
+                )
+            } catch (e: Exception) {
+                val msg = if (e.message?.startsWith("HTTP 404") == true) {
+                    lCtx().getString(R.string.err_no_route_to_new_stop, currentStop.name, newLastStop.name)
+                } else if (isConnectivityFailure(e)) {
+                    lCtx().getString(R.string.err_unable_reach_server)
+                } else {
+                    lCtx().getString(R.string.err_could_not_load_journey)
+                }
+                _uiState.update {
+                    it.copy(
+                        isUpdatingJourneyRoute = false,
+                        journeyChangeRouteError = msg,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startJourneyServiceCommand() {
+        val ctx = getApplication<Application>()
+        val intent = Intent(ctx, JourneyTrackingService::class.java)
+        runCatching {
+            ContextCompat.startForegroundService(ctx, intent)
+        }.onFailure { ex ->
+            TelemetryManager.recordNonFatal(
+                errorType = "JourneyFgsUpdateFailed",
+                errorMessage = ex.message ?: "Failed to update JourneyTrackingService",
+                throwable = ex,
+                screen = "JOURNEY_TRACK",
+            )
+        }
     }
 
     private fun launchJourneyService(

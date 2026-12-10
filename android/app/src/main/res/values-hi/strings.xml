@@ -168,6 +168,15 @@
     <string name="btn_add_alert">अलर्ट जोड़ें</string>
     <string name="btn_remove_alert">अलर्ट हटाएँ</string>
     <string name="btn_add_alert_count">अलर्ट जोड़ें (%1$d)</string>
+    <string name="btn_change_last_stop">स्टॉप बदलें</string>
+    <string name="dialog_change_last_stop_title">अंतिम स्टॉप बदलें</string>
+    <string name="dialog_change_last_stop_sub">वर्तमान स्टॉप: %1$s • रूट %2$s</string>
+    <string name="hint_search_new_last_stop">दिल्ली का कोई भी बस स्टॉप खोजें…</string>
+    <string name="section_stops_on_route">रूट %1$s पर आगे के स्टॉप</string>
+    <string name="section_other_reachable_stops">रूट बदलें • यहाँ से उपलब्ध स्टॉप</string>
+    <string name="badge_current_dest">वर्तमान गंतव्य</string>
+    <string name="err_no_route_to_new_stop">%1$s से %2$s के लिए कोई सीधा बस रूट नहीं मिला।</string>
+    <string name="empty_no_stops_found">कोई मिलता-जुलता स्टॉप नहीं मिला।</string>
     <string name="btn_ok">ठीक है</string>
     <string name="dialog_add_alert_title">गंतव्य अलर्ट जोड़ें?</string>
     <string name="dialog_add_alert_body">चालू करने पर, %1$s से 3, 2 और 1 स्टॉप पहले आपका फ़ोन (लॉक होने पर भी) आवाज़ और वाइब्रेशन से अलर्ट करेगा, और आखिरी स्टॉप पर चमकता हुआ रिमाइंडर दिखाएगा।</string>
@@ -358,6 +367,9 @@
     <string name="nearby_filter_ac">AC</string>
     <string name="nearby_filter_electric">इलेक्ट्रिक</string>
     <string name="nearby_enable_gps">GPS चालू करें</string>
+    <string name="dialog_enable_gps_title">लोकेशन / GPS चालू करें</string>
+    <string name="dialog_enable_gps_body">अपनी वर्तमान स्थिति जानने और मैप को आस-पास की बसों पर केंद्रित करने के लिए डिवाइस लोकेशन चालू करें।</string>
+    <string name="btn_open_settings">सेटिंग्स खोलें</string>
 
     <!-- Tile 3: Bus Route Search & Details -->
     <string name="route_search_title">बस रूट खोजें</string>

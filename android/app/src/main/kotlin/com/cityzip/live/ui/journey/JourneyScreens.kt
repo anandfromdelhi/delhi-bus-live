@@ -36,14 +36,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,14 +55,21 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,11 +90,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cityzip.live.R
 import com.cityzip.live.localizedFormatDistance
+import com.cityzip.live.localizedTowardsLabel
 import com.cityzip.live.model.JourneyPositionSource
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneyStopDto
 import com.cityzip.live.model.JourneySummaryData
 import com.cityzip.live.model.LiveTrackViewMode
+import com.cityzip.live.model.RouteStopDetailDto
+import com.cityzip.live.model.StopDto
 import com.cityzip.live.notifications.ActiveJourneySession
 import com.cityzip.live.ui.corridor.TicketTripInfo
 import com.cityzip.live.ui.corridor.WhatsAppTicketHelperDialog
@@ -98,6 +112,7 @@ import com.cityzip.live.ui.theme.SkyBlueLight
 import com.cityzip.live.ui.theme.SoftCyan
 import kotlin.math.ceil
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JourneyTrackScreen(
     routeOptions: List<JourneyRouteOptionDto>,
@@ -107,9 +122,22 @@ fun JourneyTrackScreen(
     session: ActiveJourneySession?,
     destPreAlertEnabled: Boolean = false,
     defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
+    isChangeStopSheetOpen: Boolean = false,
+    changeStopQuery: String = "",
+    changeStopSearchResults: List<StopDto> = emptyList(),
+    isSearchingChangeStops: Boolean = false,
+    currentRouteFullStops: List<RouteStopDetailDto> = emptyList(),
+    reachableStopsFromCurrent: List<StopDto> = emptyList(),
+    isLoadingChangeStopOptions: Boolean = false,
+    isUpdatingJourneyRoute: Boolean = false,
+    changeStopError: String? = null,
     onSelectRouteOption: (JourneyRouteOptionDto) -> Unit,
     onToggleDestPreAlert: (Boolean) -> Unit = {},
     onToggleCustomStopAlert: (Int) -> Unit = {},
+    onOpenChangeLastStop: () -> Unit = {},
+    onDismissChangeLastStop: () -> Unit = {},
+    onChangeStopQueryChanged: (String) -> Unit = {},
+    onSelectNewLastStop: (StopDto) -> Unit = {},
     onBackToTracker: () -> Unit = {},
     onEndJourney: () -> Unit,
 ) {
@@ -219,13 +247,30 @@ fun JourneyTrackScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Text(
-                                text = "${session?.originName ?: stringResource(R.string.label_start)} → ${session?.destinationName ?: stringResource(R.string.label_destination)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.clickable(enabled = activeRoute != null) {
+                                    onOpenChangeLastStop()
+                                },
+                            ) {
+                                Text(
+                                    text = "${session?.originName ?: stringResource(R.string.label_start)} → ${session?.destinationName ?: stringResource(R.string.label_destination)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (activeRoute != null) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = stringResource(R.string.btn_change_last_stop),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
                             if (estimate != null && activeRoute != null) {
                                 val minsLeft = ceil(estimate.etaToDestSec / 60.0)
                                     .toInt()
@@ -306,9 +351,9 @@ fun JourneyTrackScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Surface(
                                 onClick = { showTicketDialog = true },
@@ -318,7 +363,7 @@ fun JourneyTrackScreen(
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
@@ -328,13 +373,14 @@ fun JourneyTrackScreen(
                                         tint = DeepInk,
                                         modifier = Modifier.size(14.dp),
                                     )
-                                    Spacer(Modifier.width(5.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = stringResource(R.string.btn_buy_ticket),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = DeepInk,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -364,25 +410,56 @@ fun JourneyTrackScreen(
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
                                     Icon(
                                         imageVector = if (isAlertAdded) Icons.Filled.NotificationsOff else Icons.Filled.AddAlert,
                                         contentDescription = null,
-                                        tint = DeepInk,
+                                        tint = if (isAlertAdded) DeepInk else MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(14.dp),
                                     )
-                                    Spacer(Modifier.width(5.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = stringResource(
                                             if (isAlertAdded) R.string.btn_remove_alert else R.string.btn_add_alert
                                         ),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = DeepInk,
+                                        color = if (isAlertAdded) DeepInk else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onOpenChangeLastStop,
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.EditLocationAlt,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.btn_change_last_stop),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -553,6 +630,277 @@ fun JourneyTrackScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (isChangeStopSheetOpen && activeRoute != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val currentIdx = (estimate?.currentStopIndex ?: 0)
+            .coerceIn(0, (activeRoute.stops.size - 1).coerceAtLeast(0))
+        val currentStop = activeRoute.stops.getOrNull(currentIdx) ?: activeRoute.stops.firstOrNull()
+        ModalBottomSheet(
+            onDismissRequest = { if (!isUpdatingJourneyRoute) onDismissChangeLastStop() },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            ChangeLastStopSheetContent(
+                routeNumber = activeRoute.routeNumber,
+                currentStopName = currentStop?.name ?: session?.originName.orEmpty(),
+                currentStopId = currentStop?.stopId.orEmpty(),
+                currentDestStopId = activeRoute.stops.lastOrNull()?.stopId.orEmpty(),
+                currentIdx = currentIdx,
+                activeRouteStops = activeRoute.stops,
+                currentRouteFullStops = currentRouteFullStops,
+                reachableStopsFromCurrent = reachableStopsFromCurrent,
+                query = changeStopQuery,
+                searchResults = changeStopSearchResults,
+                isSearching = isSearchingChangeStops,
+                isLoadingOptions = isLoadingChangeStopOptions,
+                isUpdating = isUpdatingJourneyRoute,
+                error = changeStopError,
+                onQueryChanged = onChangeStopQueryChanged,
+                onSelectStop = onSelectNewLastStop,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChangeLastStopSheetContent(
+    routeNumber: String,
+    currentStopName: String,
+    currentStopId: String,
+    currentDestStopId: String,
+    currentIdx: Int,
+    activeRouteStops: List<JourneyStopDto>,
+    currentRouteFullStops: List<RouteStopDetailDto>,
+    reachableStopsFromCurrent: List<StopDto>,
+    query: String,
+    searchResults: List<StopDto>,
+    isSearching: Boolean,
+    isLoadingOptions: Boolean,
+    isUpdating: Boolean,
+    error: String?,
+    onQueryChanged: (String) -> Unit,
+    onSelectStop: (StopDto) -> Unit,
+) {
+    val context = LocalContext.current
+    val sameRouteStops: List<StopDto> = remember(
+        currentRouteFullStops,
+        activeRouteStops,
+        currentStopId,
+        currentIdx,
+    ) {
+        if (currentRouteFullStops.isNotEmpty()) {
+            val curFullIdx = currentRouteFullStops.indexOfFirst { it.isOriginStop || it.stopId == currentStopId }
+            val startIdx = if (curFullIdx >= 0) curFullIdx + 1 else 0
+            currentRouteFullStops
+                .drop(startIdx)
+                .filter { it.stopId != currentStopId }
+                .map { StopDto(stopId = it.stopId, name = it.name, lat = 0.0, lon = 0.0) }
+        } else {
+            activeRouteStops
+                .drop(currentIdx + 1)
+                .map { StopDto(stopId = it.stopId, name = it.name, lat = it.lat, lon = it.lon) }
+        }
+    }
+    val sameRouteStopIds = remember(sameRouteStops) { sameRouteStops.mapTo(HashSet()) { it.stopId } }
+    val otherReachableStops = remember(reachableStopsFromCurrent, sameRouteStopIds, currentStopId) {
+        reachableStopsFromCurrent.filter { it.stopId != currentStopId && it.stopId !in sameRouteStopIds }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.dialog_change_last_stop_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Text(
+            text = stringResource(R.string.dialog_change_last_stop_sub, currentStopName, routeNumber),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChanged,
+            enabled = !isUpdating,
+            placeholder = { Text(stringResource(R.string.hint_search_new_last_stop)) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChanged("") }) {
+                        Icon(Icons.Filled.Close, contentDescription = null)
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (isLoadingOptions || isSearching || isUpdating) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        if (!error.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (query.isNotBlank()) {
+                val filteredSearch = searchResults.filter { it.stopId != currentStopId }
+                if (!isSearching && filteredSearch.isEmpty()) {
+                    item(key = "no_search_match") {
+                        Text(
+                            text = stringResource(R.string.empty_no_stops_found),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                } else {
+                    items(filteredSearch, key = { "srch_${it.stopId}" }) { stop ->
+                        ChangeLastStopOptionRow(
+                            stop = stop,
+                            subtitle = localizedTowardsLabel(context, stop.towardsLabel),
+                            isCurrentDest = stop.stopId == currentDestStopId,
+                            enabled = !isUpdating,
+                            onClick = { onSelectStop(stop) },
+                        )
+                    }
+                }
+            } else {
+                if (sameRouteStops.isNotEmpty()) {
+                    item(key = "hdr_same_route") {
+                        Text(
+                            text = stringResource(R.string.section_stops_on_route, routeNumber),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = DeepGreenAccent,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                        )
+                    }
+                    items(sameRouteStops, key = { "same_${it.stopId}" }) { stop ->
+                        ChangeLastStopOptionRow(
+                            stop = stop,
+                            subtitle = "",
+                            isCurrentDest = stop.stopId == currentDestStopId,
+                            enabled = !isUpdating,
+                            onClick = { onSelectStop(stop) },
+                        )
+                    }
+                }
+                if (otherReachableStops.isNotEmpty()) {
+                    item(key = "hdr_other_routes") {
+                        Text(
+                            text = stringResource(R.string.section_other_reachable_stops),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                        )
+                    }
+                    items(otherReachableStops, key = { "reach_${it.stopId}" }) { stop ->
+                        ChangeLastStopOptionRow(
+                            stop = stop,
+                            subtitle = localizedTowardsLabel(context, stop.towardsLabel),
+                            isCurrentDest = stop.stopId == currentDestStopId,
+                            enabled = !isUpdating,
+                            onClick = { onSelectStop(stop) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChangeLastStopOptionRow(
+    stop: StopDto,
+    subtitle: String,
+    isCurrentDest: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (isCurrentDest) {
+            Celadon.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isCurrentDest) DeepGreenAccent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stop.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (isCurrentDest) {
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = PinkOrchid,
+                ) {
+                    Text(
+                        text = stringResource(R.string.badge_current_dest),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = DeepInk,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
                 }
             }
         }

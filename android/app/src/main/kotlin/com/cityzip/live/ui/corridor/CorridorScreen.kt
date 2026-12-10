@@ -319,6 +319,10 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
             }
             viewModel.toggleCustomJourneyStopAlert(stopIndex)
         },
+        onOpenChangeJourneyLastStop = viewModel::openChangeJourneyLastStop,
+        onDismissChangeJourneyLastStop = viewModel::dismissChangeJourneyLastStop,
+        onJourneyChangeStopQueryChanged = viewModel::onJourneyChangeStopQueryChanged,
+        onChangeJourneyLastStop = viewModel::changeJourneyLastStop,
         onBackFromJourney = viewModel::returnToUpcomingBusesFromJourney,
         onResumeJourney = viewModel::resumeActiveJourney,
         onEndJourney = viewModel::endJourney,
@@ -422,6 +426,10 @@ fun CorridorScreen(
     onSelectJourneyRouteOption: (JourneyRouteOptionDto) -> Unit,
     onToggleDestPreAlert: (Boolean) -> Unit,
     onToggleCustomStopAlert: (Int) -> Unit,
+    onOpenChangeJourneyLastStop: () -> Unit = {},
+    onDismissChangeJourneyLastStop: () -> Unit = {},
+    onJourneyChangeStopQueryChanged: (String) -> Unit = {},
+    onChangeJourneyLastStop: (StopDto) -> Unit = {},
     onBackFromJourney: () -> Unit,
     onResumeJourney: () -> Unit,
     onEndJourney: () -> Unit,
@@ -584,9 +592,22 @@ fun CorridorScreen(
                 session = state.activeJourneySession,
                 destPreAlertEnabled = state.destPreAlertEnabled,
                 defaultTrackViewMode = state.defaultTrackViewMode,
+                isChangeStopSheetOpen = state.isChangeJourneyStopSheetOpen,
+                changeStopQuery = state.journeyChangeStopQuery,
+                changeStopSearchResults = state.journeyChangeStopSearchResults,
+                isSearchingChangeStops = state.isSearchingJourneyStops,
+                currentRouteFullStops = state.journeyCurrentRouteFullStops,
+                reachableStopsFromCurrent = state.journeyReachableStopsFromCurrent,
+                isLoadingChangeStopOptions = state.isLoadingJourneyChangeOptions,
+                isUpdatingJourneyRoute = state.isUpdatingJourneyRoute,
+                changeStopError = state.journeyChangeRouteError,
                 onSelectRouteOption = onSelectJourneyRouteOption,
                 onToggleDestPreAlert = onToggleDestPreAlert,
                 onToggleCustomStopAlert = onToggleCustomStopAlert,
+                onOpenChangeLastStop = onOpenChangeJourneyLastStop,
+                onDismissChangeLastStop = onDismissChangeJourneyLastStop,
+                onChangeStopQueryChanged = onJourneyChangeStopQueryChanged,
+                onSelectNewLastStop = onChangeJourneyLastStop,
                 onBackToTracker = onBackFromJourney,
                 onEndJourney = onEndJourney,
             )
@@ -2925,12 +2946,7 @@ internal fun BusDetailsSheetContent(
     val busType = details?.vehicle?.busType?.ifBlank { bus.busType } ?: bus.busType
     val rawBusTypeLabel = details?.vehicle?.busTypeLabel?.ifBlank { bus.busTypeLabel } ?: bus.busTypeLabel
     val busTypeLabel = localizedBusTypeLabel(context, busType, rawBusTypeLabel)
-    val drawableRes = when (busType) {
-        "blue_electric" -> R.drawable.bus_blue_electric
-        "orange_cluster" -> R.drawable.bus_orange_cluster
-        "green_devi" -> R.drawable.bus_green_devi
-        else -> R.drawable.bus_green_dtc
-    }
+    val drawableRes = busTypeDrawableRes(busType)
 
     val lastStopFull = details?.lastStopName?.ifBlank { bus.lastStopName }
         ?: bus.lastStopName.ifBlank { bus.headsign }

@@ -87,6 +87,36 @@ class JourneyPositionEstimator(
     }
 
     /**
+     * Updates the active route's stops and polyline (e.g. extending or shortening the last stop on the
+     * same route) while preserving the commuter's current along-route distance and fix state.
+     */
+    fun updateRoutePreservingProgress(
+        stops: List<JourneyStopDto>,
+        polyline: List<JourneyPolylinePointDto>,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        this.stops = stops
+        this.polyline = if (polyline.size >= 2) {
+            polyline
+        } else {
+            stops.filter { it.lat != 0.0 || it.lon != 0.0 }.map {
+                JourneyPolylinePointDto(it.lat, it.lon, it.distanceFromOriginM)
+            }
+        }
+        this.totalDistM = max(
+            stops.lastOrNull()?.distanceFromOriginM ?: 0.0,
+            this.polyline.lastOrNull()?.distM ?: 0.0,
+        )
+        this.estimatedDistM = this.estimatedDistM.coerceIn(0.0, this.totalDistM)
+        this.lastTickMs = nowMs
+        this.backwardDriftCount = 0
+        interpolateLatLonAtDist(this.estimatedDistM)?.let { (lat, lon) ->
+            this.snappedLat = lat
+            this.snappedLon = lon
+        }
+    }
+
+    /**
      * Ingests a raw GPS update, rejects outliers/off-route spikes, snaps onto the
      * route polyline, and smoothly updates distance and speed.
      *
