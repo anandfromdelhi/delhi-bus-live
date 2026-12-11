@@ -178,6 +178,42 @@ def test_metro_endpoints_return_network_nearby_and_search() -> None:
         assert len(s_body["lines"]) >= 12
         assert all(0.0 <= st["x"] <= 1000.0 and 0.0 <= st["y"] <= 1000.0 for st in s_body["stations"])
 
+        # Every station must lie directly on every line polyline containing it (no floating stops)
+        import math
+
+        def _dist_pt_seg(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+            vx, vy = bx - ax, by - ay
+            l2 = vx * vx + vy * vy
+            if l2 < 1e-9:
+                return math.hypot(px - ax, py - ay)
+            t = max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / l2))
+            return math.hypot(px - (ax + t * vx), py - (ay + t * vy))
+
+        st_by_id = {st["stop_id"]: st for st in s_body["stations"]}
+        for ln in s_body["lines"]:
+            pts = ln["points"]
+            for sid in ln["station_ids"]:
+                st = st_by_id[sid]
+                min_d = min(
+                    _dist_pt_seg(st["x"], st["y"], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
+                    for i in range(len(pts) - 1)
+                )
+                assert min_d < 0.5, f"{st['name']} is {min_d:.2f}px off {ln['chain_id']}"
+
+        # Minimum pairwise separation so no station dots collide
+        all_st = s_body["stations"]
+        min_pair = min(
+            math.hypot(all_st[i]["x"] - all_st[j]["x"], all_st[i]["y"] - all_st[j]["y"])
+            for i in range(len(all_st))
+            for j in range(i + 1, len(all_st))
+        )
+        assert min_pair >= 12.0, f"Stations too close: {min_pair:.2f}"
+
+        # Straight Green main tail (Ashok Park Main -> Brigadier Hoshiyar Singh) must have no zig-zags
+        green_main = next(ln for ln in s_body["lines"] if ln["chain_id"] == "G_IB")
+        tail_ys = [st_by_id[sid]["y"] for sid in green_main["station_ids"][1:]]
+        assert max(tail_ys) - min(tail_ys) < 0.1
+
         kg_details = client.get("/api/metro/stations/8")
         assert kg_details.status_code == 200
         kg_body = kg_details.json()

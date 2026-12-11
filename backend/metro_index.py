@@ -22,7 +22,7 @@ from backend.metro_schematic import build_schematic_layout
 
 logger = logging.getLogger(__name__)
 
-_METRO_CACHE_VERSION = 3
+_METRO_CACHE_VERSION = 4
 _NCR_LAT_MIN, _NCR_LAT_MAX = 28.1, 29.0
 _NCR_LON_MIN, _NCR_LON_MAX = 76.7, 77.7
 _TRANSFER_PENALTY_SEC = 240

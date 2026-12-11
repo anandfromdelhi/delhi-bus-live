@@ -1,4 +1,13 @@
-"""Generate a simplified, smooth, non-overlapping schematic layout for Delhi Metro."""
+"""Generate a pure geometric, non-overlapping schematic layout for Delhi Metro.
+
+The schematic uses classic transit-map geometry:
+- Octilinear straight lines (0°, 45°, 90°) with smooth circular corner fillets
+  only at non-station bend waypoints.
+- Concentric circular rings / semi-circles for the Pink Line ring and
+  Magenta Line outer arc, plus a circular loop for Rapid Metro.
+- Every station lies strictly on its line path (zero post-hoc repulsion
+  buckling or skipped control points).
+"""
 
 from __future__ import annotations
 
@@ -8,11 +17,6 @@ import json
 import math
 from pathlib import Path
 from typing import Any
-
-# Central reference: Rajiv Chowk (Connaught Place)
-_CENTER_LAT = 28.6329
-_CENTER_LON = 77.2196
-_COS_LAT = math.cos(math.radians(_CENTER_LAT))
 
 # Preferred canonical route_short_name chains covering every Metro corridor & branch
 _PRIMARY_CHAIN_KEYS: tuple[str, ...] = (
@@ -24,15 +28,13 @@ _PRIMARY_CHAIN_KEYS: tuple[str, ...] = (
     "G_KB",   # Green Branch: Kirti Nagar -> Ashok Park Main -> Brigadier Hoshiyar Singh
     "G_DD",   # Gray: Dwarka -> Dhansa Bus Stand
     "V_KR",   # Violet: Kashmere Gate -> Raja Nahar Singh
-    "P_MS",   # Pink: Majlis Park -> Shiv Vihar (Ring arc)
-    "M_JB",   # Magenta: Janak Puri West -> Botanical Garden
+    "P_MS",   # Pink: Majlis Park -> Shiv Vihar (Ring circle + spurs)
+    "M_JB",   # Magenta: Janak Puri West -> Botanical Garden (Concentric outer arc)
     "O_DN",   # Airport Express: Dwarka Sec 21 -> New Delhi
     "A_NN",   # Aqua North: Noida Sec 51 -> Noida Sec 142
     "A_ND",   # Aqua South: Noida Sec 142 -> Depot Station
-    "R_SP",   # Rapid Metro: Sector 55-56 -> Phase 3
+    "R_SP",   # Rapid Metro: Sector 55-56 -> Sikanderpur -> Phase 3 loop
 )
-
-_CURVED_LINES = {"PINK", "MAGENTA", "RAPID"}
 
 # 8 candidate label directions (dx, dy) in normalized screen space (y down)
 _ANCHOR_DIRS: tuple[tuple[float, float], ...] = (
@@ -46,122 +48,191 @@ _ANCHOR_DIRS: tuple[tuple[float, float], ...] = (
     (0.75, 0.75),     # 7: SE
 )
 
+_CX = 520.0
+_CY = 390.0
+_R_PINK = 205.0
+_R_MAG = 300.0
+
 
 def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def _catmull_rom(
-    p0: tuple[float, float],
-    p1: tuple[float, float],
-    p2: tuple[float, float],
-    p3: tuple[float, float],
-    t: float,
+def _solve_ray_circle(
+    origin: tuple[float, float],
+    unit_dir: tuple[float, float],
+    center: tuple[float, float],
+    radius: float,
 ) -> tuple[float, float]:
-    t2 = t * t
-    t3 = t2 * t
-    x = 0.5 * (
-        (2.0 * p1[0])
-        + (-p0[0] + p2[0]) * t
-        + (2.0 * p0[0] - 5.0 * p1[0] + 4.0 * p2[0] - p3[0]) * t2
-        + (-p0[0] + 3.0 * p1[0] - 3.0 * p2[0] + p3[0]) * t3
-    )
-    y = 0.5 * (
-        (2.0 * p1[1])
-        + (-p0[1] + p2[1]) * t
-        + (2.0 * p0[1] - 5.0 * p1[1] + 4.0 * p2[1] - p3[1]) * t2
-        + (-p0[1] + 3.0 * p1[1] - 3.0 * p2[1] + p3[1]) * t3
-    )
-    return (x, y)
+    """Return the forward (t > 0) intersection of ray origin + t*unit_dir with a circle."""
+    ox, oy = origin[0] - center[0], origin[1] - center[1]
+    ux, uy = unit_dir
+    a = ux * ux + uy * uy
+    b = 2.0 * (ox * ux + oy * uy)
+    c = ox * ox + oy * oy - radius * radius
+    disc = max(0.0, b * b - 4.0 * a * c)
+    t = (-b + math.sqrt(disc)) / (2.0 * a)
+    return (origin[0] + t * ux, origin[1] + t * uy)
 
 
-def _round_polyline_corners(
-    pts: list[tuple[float, float]],
-    corner_ratio: float = 0.28,
-    arc_steps: int = 4,
+def _circle_pt(center: tuple[float, float], radius: float, deg: float) -> tuple[float, float]:
+    rad = math.radians(deg)
+    return (center[0] + radius * math.cos(rad), center[1] + radius * math.sin(rad))
+
+
+def _circle_deg(center: tuple[float, float], pt: tuple[float, float]) -> float:
+    return math.degrees(math.atan2(pt[1] - center[1], pt[0] - center[0]))
+
+
+def _unwrap_deg(start_deg: float, target_deg: float, ccw: bool) -> float:
+    """Return target_deg adjusted by multiples of 360 so direction matches ccw flag."""
+    d = target_deg
+    if ccw:
+        # In screen coords (y down), CCW means decreasing angle
+        while d > start_deg:
+            d -= 360.0
+        while d <= start_deg - 360.0:
+            d += 360.0
+    else:
+        while d < start_deg:
+            d += 360.0
+        while d >= start_deg + 360.0:
+            d -= 360.0
+    return d
+
+
+def _sample_arc_points(
+    center: tuple[float, float],
+    radius: float,
+    start_deg: float,
+    end_deg: float,
+    step_deg: float = 2.5,
 ) -> list[tuple[float, float]]:
-    """Replace sharp polyline corners with smooth quadratic Bezier fillets."""
-    if len(pts) <= 2:
-        return list(pts)
-    out: list[tuple[float, float]] = [pts[0]]
-    for i in range(1, len(pts) - 1):
-        p_prev = pts[i - 1]
-        p_curr = pts[i]
-        p_next = pts[i + 1]
-        d1 = _dist(p_prev, p_curr)
-        d2 = _dist(p_curr, p_next)
-        if d1 < 1e-3 or d2 < 1e-3:
-            continue
-        r = min(d1, d2) * corner_ratio
-        r = min(r, 14.0)
-        q1 = (
-            p_curr[0] + (p_prev[0] - p_curr[0]) * (r / d1),
-            p_curr[1] + (p_prev[1] - p_curr[1]) * (r / d1),
-        )
-        q2 = (
-            p_curr[0] + (p_next[0] - p_curr[0]) * (r / d2),
-            p_curr[1] + (p_next[1] - p_curr[1]) * (r / d2),
-        )
-        out.append(q1)
-        for s in range(1, arc_steps):
-            u = s / arc_steps
-            inv = 1.0 - u
-            bx = inv * inv * q1[0] + 2.0 * inv * u * p_curr[0] + u * u * q2[0]
-            by = inv * inv * q1[1] + 2.0 * inv * u * p_curr[1] + u * u * q2[1]
-            out.append((bx, by))
-        out.append(q2)
-    out.append(pts[-1])
-    return out
+    span = abs(end_deg - start_deg)
+    n = max(2, int(math.ceil(span / step_deg)))
+    return [
+        _circle_pt(center, radius, start_deg + (end_deg - start_deg) * (i / n))
+        for i in range(n + 1)
+    ]
 
 
-def _sample_spline_chain(
-    anchors: list[tuple[float, float]],
-    samples_per_seg: int = 8,
+def _fillet_corner(
+    p_prev: tuple[float, float],
+    p_corner: tuple[float, float],
+    p_next: tuple[float, float],
+    radius: float = 18.0,
+    steps: int = 8,
 ) -> list[tuple[float, float]]:
-    """Sample a smooth Catmull-Rom spline passing through all anchor points."""
-    if len(anchors) <= 2:
-        return list(anchors)
-    pts: list[tuple[float, float]] = []
-    n = len(anchors)
-    for i in range(n - 1):
-        p0 = anchors[max(0, i - 1)]
-        p1 = anchors[i]
-        p2 = anchors[i + 1]
-        p3 = anchors[min(n - 1, i + 2)]
-        for s in range(samples_per_seg):
-            pts.append(_catmull_rom(p0, p1, p2, p3, s / samples_per_seg))
-    pts.append(anchors[-1])
+    """Return smooth quadratic Bezier arc replacing a sharp non-station corner."""
+    d1 = _dist(p_prev, p_corner)
+    d2 = _dist(p_corner, p_next)
+    if d1 < 1e-3 or d2 < 1e-3:
+        return [p_corner]
+    r = min(radius, d1 * 0.42, d2 * 0.42)
+    q1 = (
+        p_corner[0] + (p_prev[0] - p_corner[0]) * (r / d1),
+        p_corner[1] + (p_prev[1] - p_corner[1]) * (r / d1),
+    )
+    q2 = (
+        p_corner[0] + (p_next[0] - p_corner[0]) * (r / d2),
+        p_corner[1] + (p_next[1] - p_corner[1]) * (r / d2),
+    )
+    pts: list[tuple[float, float]] = [q1]
+    for s in range(1, steps):
+        u = s / steps
+        inv = 1.0 - u
+        pts.append(
+            (
+                inv * inv * q1[0] + 2.0 * inv * u * p_corner[0] + u * u * q2[0],
+                inv * inv * q1[1] + 2.0 * inv * u * p_corner[1] + u * u * q2[1],
+            )
+        )
+    pts.append(q2)
     return pts
 
 
-def _point_along_polyline(
-    pts: list[tuple[float, float]],
-    frac: float,
-) -> tuple[float, float]:
-    if not pts:
-        return (500.0, 500.0)
-    if len(pts) == 1 or frac <= 0.0:
-        return pts[0]
-    if frac >= 1.0:
-        return pts[-1]
+def _place_on_polyline(
+    vertices: list[tuple[float, float]],
+    station_ids: list[str],
+    pos: dict[str, tuple[float, float]],
+    fillet_indices: set[int] | None = None,
+    fillet_radius: float = 18.0,
+) -> list[tuple[float, float]]:
+    """Place stations evenly along a piecewise-linear path, returning smooth render points.
+
+    If `fillet_indices` is given, each vertex index in that set is rounded via a
+    quadratic corner fillet and stations are placed evenly along the filleted path
+    so every station remains strictly on the rendered curve.
+    """
+    if fillet_indices:
+        dense: list[tuple[float, float]] = [vertices[0]]
+        for i in range(1, len(vertices) - 1):
+            if i in fillet_indices:
+                dense.extend(_fillet_corner(vertices[i - 1], vertices[i], vertices[i + 1], radius=fillet_radius))
+            else:
+                dense.append(vertices[i])
+        dense.append(vertices[-1])
+        path_pts = dense
+    else:
+        path_pts = list(vertices)
+
     cum = [0.0]
-    for i in range(1, len(pts)):
-        cum.append(cum[-1] + _dist(pts[i - 1], pts[i]))
+    for i in range(1, len(path_pts)):
+        cum.append(cum[-1] + _dist(path_pts[i - 1], path_pts[i]))
     total = cum[-1]
-    if total < 1e-6:
-        return pts[0]
-    target = frac * total
-    for i in range(1, len(cum)):
-        if cum[i] >= target:
-            seg_len = cum[i] - cum[i - 1]
-            if seg_len < 1e-6:
-                return pts[i]
-            u = (target - cum[i - 1]) / seg_len
-            return (
-                pts[i - 1][0] + u * (pts[i][0] - pts[i - 1][0]),
-                pts[i - 1][1] + u * (pts[i][1] - pts[i - 1][1]),
-            )
-    return pts[-1]
+
+    n = len(station_ids)
+    if n == 1 or total < 1e-6:
+        pos[station_ids[0]] = path_pts[0]
+        return path_pts
+
+    for idx, sid in enumerate(station_ids):
+        target = (idx / (n - 1)) * total
+        if idx == 0:
+            pos[sid] = path_pts[0]
+        elif idx == n - 1:
+            pos[sid] = path_pts[-1]
+        else:
+            for seg_i in range(1, len(cum)):
+                if cum[seg_i] >= target - 1e-9:
+                    seg_len = cum[seg_i] - cum[seg_i - 1]
+                    u = 0.0 if seg_len < 1e-9 else (target - cum[seg_i - 1]) / seg_len
+                    u = max(0.0, min(1.0, u))
+                    pos[sid] = (
+                        path_pts[seg_i - 1][0] + u * (path_pts[seg_i][0] - path_pts[seg_i - 1][0]),
+                        path_pts[seg_i - 1][1] + u * (path_pts[seg_i][1] - path_pts[seg_i - 1][1]),
+                    )
+                    break
+
+    return path_pts
+
+
+def _place_on_arc(
+    center: tuple[float, float],
+    radius: float,
+    start_deg: float,
+    end_deg: float,
+    station_ids: list[str],
+    pos: dict[str, tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Place stations at equal angular intervals along a circular arc."""
+    n = len(station_ids)
+    for idx, sid in enumerate(station_ids):
+        frac = 0.0 if n <= 1 else idx / (n - 1)
+        deg = start_deg + frac * (end_deg - start_deg)
+        pos[sid] = _circle_pt(center, radius, deg)
+    return _sample_arc_points(center, radius, start_deg, end_deg)
+
+
+def _append_pts(dst: list[tuple[float, float]], seg: list[tuple[float, float]]) -> None:
+    if not seg:
+        return
+    if not dst:
+        dst.extend(seg)
+    elif _dist(dst[-1], seg[0]) < 1e-3:
+        dst.extend(seg[1:])
+    else:
+        dst.extend(seg)
 
 
 def _extract_line_chains(gtfs_dir: Path) -> list[dict[str, Any]]:
@@ -227,7 +298,7 @@ def _extract_line_chains(gtfs_dir: Path) -> list[dict[str, Any]]:
                 }
             )
 
-    # Green branch tail: from Ashok Park Main -> Kirti Nagar
+    # Green branch tail: from Kirti Nagar -> Ashok Park Main
     if "G_KB" in by_short and "G_IB" in by_short:
         ib_set = set(by_short["G_IB"][1])
         kb_sids = by_short["G_KB"][1]
@@ -248,15 +319,347 @@ def _extract_line_chains(gtfs_dir: Path) -> list[dict[str, Any]]:
     return chains
 
 
+def _build_geometric_network(
+    chains: list[dict[str, Any]],
+    stations: dict[str, Any],
+) -> tuple[dict[str, tuple[float, float]], dict[str, list[tuple[float, float]]]]:
+    """Build exact octilinear + circular schematic coordinates and line polylines."""
+    name_to_sid: dict[str, str] = {st.name: sid for sid, st in stations.items()}
+    chain_map: dict[str, list[str]] = {c["chain_id"]: c["station_ids"] for c in chains}
+
+    # Verify all expected DMRC chains & key hubs exist; otherwise caller uses fallback
+    required_chains = {
+        "R_RS", "Y_HS", "B_DN", "B_DV_BRANCH", "G_IB", "G_KB_BRANCH",
+        "G_DD", "V_KR", "P_MS", "M_JB", "O_DN", "AQUA_MAIN", "R_SP",
+    }
+    if not required_chains.issubset(chain_map.keys()):
+        return {}, {}
+
+    center = (_CX, _CY)
+    inv_sqrt2 = 1.0 / math.sqrt(2.0)
+
+    # Exact geometric hub coordinates
+    pt_kashmere_gate = (_CX, 265.0)
+    pt_inderlok = (425.0, 265.0)
+    pt_new_delhi = (_CX, 340.0)
+    pt_rajiv_chowk = (_CX, _CY)
+    pt_central_sec = (_CX, 462.0)
+    pt_kirti_nagar = (380.0, _CY)
+    pt_mandi_house = (585.0, _CY)
+    pt_yamuna_bank = (650.0, _CY)
+    pt_ashok_park = (390.0, 285.0)
+
+    # Exact circle-ray intersections on Pink Ring (R = 205) & Magenta Arc (R = 300)
+    pt_azadpur = _solve_ray_circle(pt_kashmere_gate, (-inv_sqrt2, -inv_sqrt2), center, _R_PINK)
+    pt_nsp = _solve_ray_circle(pt_inderlok, (-inv_sqrt2, -inv_sqrt2), center, _R_PINK)
+    pt_welcome = (_CX + math.sqrt(_R_PINK**2 - (265.0 - _CY) ** 2), 265.0)
+    pt_rajouri = (_CX - _R_PINK, _CY)
+    pt_ina = (_CX, _CY + _R_PINK)
+    pt_lajpat = _solve_ray_circle(pt_central_sec, (inv_sqrt2, inv_sqrt2), center, _R_PINK)
+    pt_mayur_vihar = _solve_ray_circle(pt_yamuna_bank, (inv_sqrt2, inv_sqrt2), center, _R_PINK)
+
+    pt_anand_vihar = _circle_pt(center, _R_PINK, -7.0)
+    pt_karkarduma = _circle_pt(center, _R_PINK, -15.0)
+    pt_south_campus = _circle_pt(center, _R_PINK, 135.0)
+
+    pt_janakpuri_west = _solve_ray_circle(pt_rajouri, (-inv_sqrt2, inv_sqrt2), center, _R_MAG)
+    pt_hauz_khas = (_CX, _CY + _R_MAG)
+    pt_kalkaji = _solve_ray_circle(pt_central_sec, (inv_sqrt2, inv_sqrt2), center, _R_MAG)
+    pt_botanical = _solve_ray_circle(pt_yamuna_bank, (inv_sqrt2, inv_sqrt2), center, _R_MAG)
+
+    # Outer terminals & branch hubs
+    pt_samaypur = (pt_azadpur[0] - 85.0, pt_azadpur[1] - 85.0)
+    pt_rithala = (pt_nsp[0] - 85.0, pt_nsp[1] - 85.0)
+    pt_shaheed_sthal = (935.0, 265.0)
+    pt_majlis_park = (pt_azadpur[0], 145.0)
+    pt_shiv_vihar = (pt_welcome[0], 115.0)
+    pt_bahadurgarh = (40.0, 285.0)
+
+    pt_dwarka = (130.0, pt_janakpuri_west[1])
+    pt_dhansa = (42.0, pt_janakpuri_west[1])
+    pt_dwarka_corner = (130.0, 555.0)
+    pt_dwarka_21 = (200.0, 625.0)
+    pt_dhaula_kuan = _circle_pt(center, _R_PINK + 28.0, 135.0)
+    pt_o_bend_inner = (412.0, 448.0)
+    pt_o_bend_outer_1 = (230.0, 655.0)
+    pt_o_bend_outer_2 = (328.0, 655.0)
+
+    pt_noida_52 = (pt_botanical[0] + 54.0, pt_botanical[1] - 54.0)
+    pt_noida_ec = (pt_noida_52[0], 405.0)
+    pt_vaishali = (792.0, pt_anand_vihar[1])
+
+    pt_noida_51 = (pt_noida_52[0] + 28.0, pt_noida_52[1] + 6.0)
+    pt_aqua_bend = (pt_noida_51[0], 776.0)
+    pt_depot = (min(938.0, pt_aqua_bend[0] + 82.0), pt_aqua_bend[1] - 82.0)
+
+    pt_sikanderpur = (375.0, 835.0)
+    pt_huda = (305.0, 905.0)
+    pt_sector_55_56 = (460.0, 920.0)
+    pt_rapid_center = (318.0, 772.0)
+    pt_rapid_r = 40.0
+
+    pt_violet_bend_n = (585.0, 330.0)
+    pt_violet_bend_s = (pt_kalkaji[0] + 55.0, pt_kalkaji[1] + 55.0)
+    pt_raja_nahar = (pt_violet_bend_s[0], 955.0)
+
+    pos: dict[str, tuple[float, float]] = {}
+    line_pts: dict[str, list[tuple[float, float]]] = {}
+
+    def sub(sids: list[str], start_name: str, end_name: str) -> list[str]:
+        s_id = name_to_sid[start_name]
+        e_id = name_to_sid[end_name]
+        i0 = sids.index(s_id)
+        i1 = sids.index(e_id)
+        return sids[i0 : i1 + 1]
+
+    # 1. RED LINE (45° NW Rithala -> NSP -> Inderlok, then 0° East -> Kashmere Gate -> Welcome -> Shaheed Sthal)
+    r_sids = chain_map["R_RS"]
+    r_pts: list[tuple[float, float]] = []
+    _append_pts(r_pts, _place_on_polyline([pt_rithala, pt_nsp], sub(r_sids, "Rithala", "Netaji Subash Place"), pos))
+    _append_pts(r_pts, _place_on_polyline([pt_nsp, pt_inderlok], sub(r_sids, "Netaji Subash Place", "Inderlok"), pos))
+    _append_pts(r_pts, _place_on_polyline([pt_inderlok, pt_kashmere_gate], sub(r_sids, "Inderlok", "Kashmere Gate"), pos))
+    _append_pts(r_pts, _place_on_polyline([pt_kashmere_gate, pt_welcome], sub(r_sids, "Kashmere Gate", "Welcome"), pos))
+    _append_pts(r_pts, _place_on_polyline([pt_welcome, pt_shaheed_sthal], sub(r_sids, "Welcome", "Shaheed Sthal (New Bus Adda)"), pos))
+    line_pts["R_RS"] = r_pts
+
+    # 2. YELLOW LINE (45° NE Huda -> Sikanderpur -> Hauz Khas, 90° N -> Kashmere Gate, 45° NW -> Azadpur -> Samaypur Badli)
+    y_sids = chain_map["Y_HS"]
+    y_pts: list[tuple[float, float]] = []
+    _append_pts(y_pts, _place_on_polyline([pt_huda, pt_sikanderpur], sub(y_sids, "Huda City Centre", "Sikanderpur"), pos))
+    _append_pts(y_pts, _place_on_polyline([pt_sikanderpur, pt_hauz_khas], sub(y_sids, "Sikanderpur", "Hauz Khas"), pos))
+    _append_pts(y_pts, _place_on_polyline([pt_hauz_khas, pt_ina], sub(y_sids, "Hauz Khas", "Dilli Haat - INA"), pos))
+    _append_pts(y_pts, _place_on_polyline([pt_ina, pt_central_sec], sub(y_sids, "Dilli Haat - INA", "Central Secretariat"), pos))
+    _append_pts(y_pts, _place_on_polyline([pt_central_sec, pt_rajiv_chowk], sub(y_sids, "Central Secretariat", "Rajiv Chowk"), pos))
+    _append_pts(y_pts, _place_on_polyline([pt_rajiv_chowk, pt_new_delhi], sub(y_sids, "Rajiv Chowk", "New Delhi"), pos))
+    _append_pts(y_pts, _place_on_polyline([pt_new_delhi, pt_kashmere_gate], sub(y_sids, "New Delhi", "Kashmere Gate"), pos))
+    _append_pts(y_pts, _place_on_polyline([pt_kashmere_gate, pt_azadpur], sub(y_sids, "Kashmere Gate", "Azadpur"), pos))
+    _append_pts(y_pts, _place_on_polyline([pt_azadpur, pt_samaypur], sub(y_sids, "Azadpur", "Samaypur Badli"), pos))
+    line_pts["Y_HS"] = y_pts
+
+    # 3. BLUE MAIN (Dwarka Sec 21 -> Dwarka -> Janak Puri West -> Rajouri -> Kirti Nagar -> Rajiv Chowk -> Mandi House -> Yamuna Bank -> Mayur Vihar -> Botanical -> Noida Sec 52 -> Noida EC)
+    b_sids = chain_map["B_DN"]
+    b_pts: list[tuple[float, float]] = []
+    _append_pts(
+        b_pts,
+        _place_on_polyline(
+            [pt_dwarka_21, pt_dwarka_corner, pt_dwarka],
+            sub(b_sids, "Dwarka Sector - 21", "Dwarka"),
+            pos,
+            fillet_indices={1},
+            fillet_radius=20.0,
+        ),
+    )
+    _append_pts(b_pts, _place_on_polyline([pt_dwarka, pt_janakpuri_west], sub(b_sids, "Dwarka", "Janak Puri West"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_janakpuri_west, pt_rajouri], sub(b_sids, "Janak Puri West", "Rajouri Garden"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_rajouri, pt_kirti_nagar], sub(b_sids, "Rajouri Garden", "Kirti Nagar"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_kirti_nagar, pt_rajiv_chowk], sub(b_sids, "Kirti Nagar", "Rajiv Chowk"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_rajiv_chowk, pt_mandi_house], sub(b_sids, "Rajiv Chowk", "Mandi House"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_mandi_house, pt_yamuna_bank], sub(b_sids, "Mandi House", "Yamuna Bank"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_yamuna_bank, pt_mayur_vihar], sub(b_sids, "Yamuna Bank", "Mayur Vihar-I"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_mayur_vihar, pt_botanical], sub(b_sids, "Mayur Vihar-I", "Botanical Garden"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_botanical, pt_noida_52], sub(b_sids, "Botanical Garden", "Noida Sec-52"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_noida_52, pt_noida_ec], sub(b_sids, "Noida Sec-52", "Noida Electronic City"), pos))
+    line_pts["B_DN"] = b_pts
+
+    # 4. BLUE BRANCH (Yamuna Bank -> Karkarduma -> Anand Vihar -> Vaishali)
+    bv_sids = chain_map["B_DV_BRANCH"]
+    bv_pts: list[tuple[float, float]] = []
+    _append_pts(bv_pts, _place_on_polyline([pt_yamuna_bank, pt_karkarduma], sub(bv_sids, "Yamuna Bank", "Karkarduma"), pos))
+    _append_pts(bv_pts, _place_on_polyline([pt_karkarduma, pt_anand_vihar], sub(bv_sids, "Karkarduma", "Anand Vihar"), pos))
+    _append_pts(bv_pts, _place_on_polyline([pt_anand_vihar, pt_vaishali], sub(bv_sids, "Anand Vihar", "Vaishali"), pos))
+    line_pts["B_DV_BRANCH"] = bv_pts
+
+    # 5. GREEN MAIN & BRANCH (Inderlok -> Ashok Park Main -> horizontal West to Bahadurgarh; Kirti Nagar -> Ashok Park Main)
+    g_sids = chain_map["G_IB"]
+    g_pts: list[tuple[float, float]] = []
+    _append_pts(g_pts, _place_on_polyline([pt_inderlok, pt_ashok_park], sub(g_sids, "Inderlok", "Ashok Park Main"), pos))
+    _append_pts(g_pts, _place_on_polyline([pt_ashok_park, pt_bahadurgarh], sub(g_sids, "Ashok Park Main", "Brigadier Hoshiyar Singh"), pos))
+    line_pts["G_IB"] = g_pts
+
+    gk_sids = chain_map["G_KB_BRANCH"]
+    line_pts["G_KB_BRANCH"] = _place_on_polyline(
+        [pt_kirti_nagar, pt_ashok_park],
+        sub(gk_sids, "Kirti Nagar", "Ashok Park Main"),
+        pos,
+    )
+
+    # 6. GRAY LINE (Dwarka -> straight West -> Dhansa Bus Stand)
+    gd_sids = chain_map["G_DD"]
+    line_pts["G_DD"] = _place_on_polyline(
+        [pt_dwarka, pt_dhansa],
+        sub(gd_sids, "Dwarka", "Dhansa Bus Stand"),
+        pos,
+    )
+
+    # 7. VIOLET LINE (Kashmere Gate -> 45° SE + rounded 90° S -> Mandi House -> Central Secretariat -> 45° SE Lajpat -> Kalkaji -> rounded 90° S -> Raja Nahar Singh)
+    v_sids = chain_map["V_KR"]
+    v_pts: list[tuple[float, float]] = []
+    _append_pts(
+        v_pts,
+        _place_on_polyline(
+            [pt_kashmere_gate, pt_violet_bend_n, pt_mandi_house],
+            sub(v_sids, "Kashmere Gate", "Mandi House"),
+            pos,
+            fillet_indices={1},
+            fillet_radius=20.0,
+        ),
+    )
+    _append_pts(v_pts, _place_on_polyline([pt_mandi_house, pt_central_sec], sub(v_sids, "Mandi House", "Central Secretariat"), pos))
+    _append_pts(v_pts, _place_on_polyline([pt_central_sec, pt_lajpat], sub(v_sids, "Central Secretariat", "Lajpat Nagar"), pos))
+    _append_pts(v_pts, _place_on_polyline([pt_lajpat, pt_kalkaji], sub(v_sids, "Lajpat Nagar", "Kalkaji Mandir"), pos))
+    _append_pts(
+        v_pts,
+        _place_on_polyline(
+            [pt_kalkaji, pt_violet_bend_s, pt_raja_nahar],
+            sub(v_sids, "Kalkaji Mandir", "Raja Nahar Singh"),
+            pos,
+            fillet_indices={1},
+            fillet_radius=24.0,
+        ),
+    )
+    line_pts["V_KR"] = v_pts
+
+    # 8. PINK LINE (Majlis Park -> Azadpur vertical spur, true Ring Circle CCW Azadpur -> Welcome, Welcome -> Shiv Vihar vertical spur)
+    p_sids = chain_map["P_MS"]
+    p_pts: list[tuple[float, float]] = []
+    _append_pts(p_pts, _place_on_polyline([pt_majlis_park, pt_azadpur], sub(p_sids, "Majlis Park", "Azadpur"), pos))
+
+    pink_ring_stops = [
+        ("Azadpur", pt_azadpur),
+        ("Netaji Subash Place", pt_nsp),
+        ("Rajouri Garden", pt_rajouri),
+        ("Durgabai Deshmukh South Campus", pt_south_campus),
+        ("Dilli Haat - INA", pt_ina),
+        ("Lajpat Nagar", pt_lajpat),
+        ("Mayur Vihar-I", pt_mayur_vihar),
+        ("Anand Vihar", pt_anand_vihar),
+        ("Karkarduma", pt_karkarduma),
+        ("Welcome", pt_welcome),
+    ]
+    for k in range(len(pink_ring_stops) - 1):
+        s_name, s_pt = pink_ring_stops[k]
+        e_name, e_pt = pink_ring_stops[k + 1]
+        a0 = _circle_deg(center, s_pt)
+        a1 = _unwrap_deg(a0, _circle_deg(center, e_pt), ccw=True)
+        _append_pts(p_pts, _place_on_arc(center, _R_PINK, a0, a1, sub(p_sids, s_name, e_name), pos))
+
+    _append_pts(p_pts, _place_on_polyline([pt_welcome, pt_shiv_vihar], sub(p_sids, "Welcome", "Shiv Vihar"), pos))
+    line_pts["P_MS"] = p_pts
+
+    # 9. MAGENTA LINE (Concentric outer semi-circle R = 300: Janak Puri West -> Hauz Khas -> Kalkaji Mandir -> Botanical Garden)
+    m_sids = chain_map["M_JB"]
+    m_pts: list[tuple[float, float]] = []
+    mag_stops = [
+        ("Janak Puri West", pt_janakpuri_west),
+        ("Hauz Khas", pt_hauz_khas),
+        ("Kalkaji Mandir", pt_kalkaji),
+        ("Botanical Garden", pt_botanical),
+    ]
+    for k in range(len(mag_stops) - 1):
+        s_name, s_pt = mag_stops[k]
+        e_name, e_pt = mag_stops[k + 1]
+        a0 = _circle_deg(center, s_pt)
+        a1 = _unwrap_deg(a0, _circle_deg(center, e_pt), ccw=True)
+        _append_pts(m_pts, _place_on_arc(center, _R_MAG, a0, a1, sub(m_sids, s_name, e_name), pos))
+    line_pts["M_JB"] = m_pts
+
+    # 10. AIRPORT EXPRESS (Dwarka Sec 21 -> rounded 0°/45° -> Dhaula Kuan -> rounded 45° NE -> New Delhi)
+    o_sids = chain_map["O_DN"]
+    o_pts: list[tuple[float, float]] = []
+    _append_pts(
+        o_pts,
+        _place_on_polyline(
+            [pt_dwarka_21, pt_o_bend_outer_1, pt_o_bend_outer_2, pt_dhaula_kuan],
+            sub(o_sids, "Dwarka Sector - 21", "Dhaula Kuan"),
+            pos,
+            fillet_indices={1, 2},
+            fillet_radius=20.0,
+        ),
+    )
+    _append_pts(
+        o_pts,
+        _place_on_polyline(
+            [pt_dhaula_kuan, pt_o_bend_inner, pt_new_delhi],
+            sub(o_sids, "Dhaula Kuan", "New Delhi"),
+            pos,
+            fillet_indices={1},
+            fillet_radius=22.0,
+        ),
+    )
+    line_pts["O_DN"] = o_pts
+
+    # 11. AQUA LINE (Noida Sector 51 -> straight South -> rounded corner -> 45° NE -> Depot Station)
+    a_sids = chain_map["AQUA_MAIN"]
+    line_pts["AQUA_MAIN"] = _place_on_polyline(
+        [pt_noida_51, pt_aqua_bend, pt_depot],
+        a_sids,
+        pos,
+        fillet_indices={1},
+        fillet_radius=24.0,
+    )
+
+    # 12. RAPID METRO (45° NW stem Sector 55-56 -> Sikanderpur, then smooth circular loop -> Phase 3)
+    rp_sids = chain_map["R_SP"]
+    rp_pts: list[tuple[float, float]] = []
+    _append_pts(rp_pts, _place_on_polyline([pt_sector_55_56, pt_sikanderpur], sub(rp_sids, "Sector 55-56 (Rapid Metro)", "Sikanderpur"), pos))
+    # Entry on circle at 45° (SE side of loop circle, facing Sikanderpur)
+    loop_entry_deg = 45.0
+    pt_rapid_entry = _circle_pt(pt_rapid_center, pt_rapid_r, loop_entry_deg)
+    _append_pts(rp_pts, [pt_sikanderpur, pt_rapid_entry])
+    # Place Sikanderpur (Rapid Metro) -> ... -> Phase 3 evenly around a 295° CCW circle arc
+    loop_sids = sub(rp_sids, "Sikanderpur (Rapid Metro)", "Phase 3 (Rapid Metro)")
+    _append_pts(
+        rp_pts,
+        _place_on_arc(
+            pt_rapid_center,
+            pt_rapid_r,
+            loop_entry_deg,
+            loop_entry_deg - 295.0,
+            loop_sids,
+            pos,
+        ),
+    )
+    line_pts["R_SP"] = rp_pts
+
+    return pos, line_pts
+
+
+def _build_fallback_layout(
+    chains: list[dict[str, Any]],
+    stations: dict[str, Any],
+) -> tuple[dict[str, tuple[float, float]], dict[str, list[tuple[float, float]]]]:
+    """Simple fallback radial layout for synthetic/non-DMRC GTFS test inputs."""
+    pos: dict[str, tuple[float, float]] = {}
+    lats = [st.lat for st in stations.values()] or [28.6]
+    lons = [st.lon for st in stations.values()] or [77.2]
+    c_lat = sum(lats) / len(lats)
+    c_lon = sum(lons) / len(lons)
+    cos_lat = math.cos(math.radians(c_lat))
+    raw: dict[str, tuple[float, float]] = {}
+    for sid, st in stations.items():
+        raw[sid] = ((st.lon - c_lon) * 111.32 * cos_lat, -(st.lat - c_lat) * 110.57)
+    xs = [p[0] for p in raw.values()]
+    ys = [p[1] for p in raw.values()]
+    span = max(1e-3, max(max(xs) - min(xs), max(ys) - min(ys)))
+    scale = 880.0 / span
+    mx = 0.5 * (min(xs) + max(xs))
+    my = 0.5 * (min(ys) + max(ys))
+    for sid, (rx, ry) in raw.items():
+        pos[sid] = (round(500.0 + (rx - mx) * scale, 2), round(500.0 + (ry - my) * scale, 2))
+    line_pts: dict[str, list[tuple[float, float]]] = {}
+    for ch in chains:
+        line_pts[ch["chain_id"]] = [pos[sid] for sid in ch["station_ids"] if sid in pos]
+    return pos, line_pts
+
+
 def build_schematic_layout(
     gtfs_dir: Path,
     stations: dict[str, Any],
     line_meta_lookup: dict[str, tuple[str, str]],
 ) -> dict[str, Any]:
-    """Build a simplified, smooth, non-overlapping schematic map layout in [40..960] canvas space."""
+    """Build a pure geometric, non-overlapping schematic map layout in [40..960] canvas space."""
     chains = _extract_line_chains(gtfs_dir)
 
-    # Identify terminals & interchanges
     terminal_ids: set[str] = set()
     station_chains: dict[str, set[str]] = defaultdict(set)
     for ch in chains:
@@ -273,255 +676,34 @@ def build_schematic_layout(
         if st.is_interchange or len(station_chains.get(sid, set())) > 1
     }
 
-    # 1. Initial radially-compressed projection around Rajiv Chowk
-    anchor_pos: dict[str, tuple[float, float]] = {}
-    pos: dict[str, list[float]] = {}
-    for sid, st in stations.items():
-        dx_km = (st.lon - _CENTER_LON) * 111.32 * _COS_LAT
-        dy_km = -(st.lat - _CENTER_LAT) * 110.57
-        r = math.hypot(dx_km, dy_km)
-        if r < 1e-4:
-            sx, sy = 0.0, 0.0
-        else:
-            r_new = (r ** 0.64) * 56.0
-            scale = r_new / r
-            sx, sy = dx_km * scale, dy_km * scale
-        anchor_pos[sid] = (sx, sy)
-        pos[sid] = [sx, sy]
+    norm_pos, line_pts = _build_geometric_network(chains, stations)
+    if not norm_pos or len(norm_pos) < len(stations):
+        norm_pos, line_pts = _build_fallback_layout(chains, stations)
 
-    # Fix zero-gap overlapping GTFS stops (e.g. Bhikaji Cama Place & Sarojini Nagar) before relaxation
-    for ch in chains:
-        sids = ch["station_ids"]
-        for i in range(1, len(sids) - 1):
-            p_prev = pos[sids[i - 1]]
-            p_curr = pos[sids[i]]
-            p_next = pos[sids[i + 1]]
-            if math.hypot(p_curr[0] - p_prev[0], p_curr[1] - p_prev[1]) < 4.0:
-                pos[sids[i]][0] = 0.5 * (p_prev[0] + p_next[0])
-                pos[sids[i]][1] = 0.5 * (p_prev[1] + p_next[1])
-                anchor_pos[sids[i]] = (pos[sids[i]][0], pos[sids[i]][1])
-
-    # 2. Force-directed relaxation: enforce minimum node separation & even chain spacing
-    all_sids = list(stations.keys())
-    edges: list[tuple[str, str]] = []
-    for ch in chains:
-        sids = ch["station_ids"]
-        for i in range(len(sids) - 1):
-            edges.append((sids[i], sids[i + 1]))
-
-    min_sep = 23.0
-    ideal_edge = 24.0
-    for _ in range(42):
-        forces: dict[str, list[float]] = {sid: [0.0, 0.0] for sid in all_sids}
-        # Mild anchor tether keeps Delhi's compass topology faithful
-        for sid in all_sids:
-            ax, ay = anchor_pos[sid]
-            cx, cy = pos[sid]
-            tether = 0.16 if (sid in interchange_ids or sid in terminal_ids) else 0.06
-            forces[sid][0] += (ax - cx) * tether
-            forces[sid][1] += (ay - cy) * tether
-
-        # Chain edge springs
-        for u, v in edges:
-            dx = pos[v][0] - pos[u][0]
-            dy = pos[v][1] - pos[u][1]
-            d = math.hypot(dx, dy)
-            if d < 1e-4:
-                dx, dy, d = 1.0, 0.0, 1.0
-            diff = (d - ideal_edge) * 0.18
-            fx = (dx / d) * diff
-            fy = (dy / d) * diff
-            forces[u][0] += fx
-            forces[u][1] += fy
-            forces[v][0] -= fx
-            forces[v][1] -= fy
-
-        # Pairwise repulsion so no two stations sit on top of each other
-        for i in range(len(all_sids)):
-            u = all_sids[i]
-            ux, uy = pos[u]
-            for j in range(i + 1, len(all_sids)):
-                v = all_sids[j]
-                dx = pos[v][0] - ux
-                dy = pos[v][1] - uy
-                d2 = dx * dx + dy * dy
-                if d2 < min_sep * min_sep:
-                    d = math.sqrt(d2) if d2 > 1e-5 else 0.01
-                    push = (min_sep - d) * 0.42
-                    fx = (dx / d) * push
-                    fy = (dy / d) * push
-                    forces[u][0] -= fx
-                    forces[u][1] -= fy
-                    forces[v][0] += fx
-                    forces[v][1] += fy
-
-        for sid in all_sids:
-            pos[sid][0] += max(-12.0, min(12.0, forces[sid][0]))
-            pos[sid][1] += max(-12.0, min(12.0, forces[sid][1]))
-
-    # 3. Smooth intermediate stops between anchor nodes on each chain
-    # Fixed anchors = interchanges + terminals
-    for ch in chains:
-        sids = ch["station_ids"]
-        lk = ch["line_key"]
-        anchor_indices = [
-            i
-            for i, sid in enumerate(sids)
-            if i == 0 or i == len(sids) - 1 or sid in interchange_ids
-        ]
-        if lk in _CURVED_LINES and len(anchor_indices) >= 3:
-            # Add gentle midpoints on long Pink/Magenta arcs so circular shape holds
-            expanded_anchors: list[int] = [anchor_indices[0]]
-            for idx_pos in range(len(anchor_indices) - 1):
-                a = anchor_indices[idx_pos]
-                b = anchor_indices[idx_pos + 1]
-                if b - a >= 6:
-                    expanded_anchors.append((a + b) // 2)
-                expanded_anchors.append(b)
-            anchor_pts = [(pos[sids[i]][0], pos[sids[i]][1]) for i in expanded_anchors]
-            spline_pts = _sample_spline_chain(anchor_pts, samples_per_seg=10)
-            # Re-seat intermediate stations evenly along the smooth spline sub-arcs
-            total_segs = len(expanded_anchors) - 1
-            for seg_idx in range(total_segs):
-                i_start = expanded_anchors[seg_idx]
-                i_end = expanded_anchors[seg_idx + 1]
-                span = i_end - i_start
-                if span <= 1:
-                    continue
-                sub_pts = spline_pts[seg_idx * 10 : (seg_idx + 1) * 10 + 1]
-                for k in range(1, span):
-                    sid = sids[i_start + k]
-                    if sid in interchange_ids or sid in terminal_ids:
-                        continue
-                    pt = _point_along_polyline(sub_pts, k / span)
-                    pos[sid][0], pos[sid][1] = pt
-        else:
-            # Straight, evenly-spaced segments between consecutive interchanges/terminals
-            for seg_idx in range(len(anchor_indices) - 1):
-                i_start = anchor_indices[seg_idx]
-                i_end = anchor_indices[seg_idx + 1]
-                span = i_end - i_start
-                if span <= 1:
-                    continue
-                p_start = pos[sids[i_start]]
-                p_end = pos[sids[i_end]]
-                # If a long tail bends noticeably (e.g. Red/Blue outer curve), keep 1 midpoint hinge
-                if span >= 9:
-                    mid_i = (i_start + i_end) // 2
-                    p_mid = pos[sids[mid_i]]
-                    # Check perpendicular deviation of midpoint
-                    vx, vy = p_end[0] - p_start[0], p_end[1] - p_start[1]
-                    seg_d = math.hypot(vx, vy)
-                    if seg_d > 1e-3:
-                        perp = abs((p_mid[0] - p_start[0]) * vy - (p_mid[1] - p_start[1]) * vx) / seg_d
-                        if perp > 38.0:
-                            # Smooth 2-part polyline through midpoint
-                            for k in range(1, mid_i - i_start):
-                                sid = sids[i_start + k]
-                                if sid in interchange_ids or sid in terminal_ids:
-                                    continue
-                                f = k / (mid_i - i_start)
-                                pos[sid][0] = p_start[0] + f * (p_mid[0] - p_start[0])
-                                pos[sid][1] = p_start[1] + f * (p_mid[1] - p_start[1])
-                            for k in range(1, i_end - mid_i):
-                                sid = sids[mid_i + k]
-                                if sid in interchange_ids or sid in terminal_ids:
-                                    continue
-                                f = k / (i_end - mid_i)
-                                pos[sid][0] = p_mid[0] + f * (p_end[0] - p_mid[0])
-                                pos[sid][1] = p_mid[1] + f * (p_end[1] - p_mid[1])
-                            continue
-                for k in range(1, span):
-                    sid = sids[i_start + k]
-                    if sid in interchange_ids or sid in terminal_ids:
-                        continue
-                    f = k / span
-                    pos[sid][0] = p_start[0] + f * (p_end[0] - p_start[0])
-                    pos[sid][1] = p_start[1] + f * (p_end[1] - p_start[1])
-
-    # 3b. Gentle post-smoothing repulsion so no intermediate stop sits too close to another station
-    post_min_sep = 26.0
-    for _ in range(24):
-        moved = False
-        for i in range(len(all_sids)):
-            u = all_sids[i]
-            ux, uy = pos[u]
-            for j in range(i + 1, len(all_sids)):
-                v = all_sids[j]
-                dx = pos[v][0] - ux
-                dy = pos[v][1] - uy
-                d2 = dx * dx + dy * dy
-                if d2 < post_min_sep * post_min_sep:
-                    d = math.sqrt(d2) if d2 > 1e-5 else 0.01
-                    push = (post_min_sep - d) * 0.45
-                    fx, fy = (dx / d) * push, (dy / d) * push
-                    u_fixed = u in interchange_ids or u in terminal_ids
-                    v_fixed = v in interchange_ids or v in terminal_ids
-                    if not u_fixed and not v_fixed:
-                        pos[u][0] -= fx
-                        pos[u][1] -= fy
-                        pos[v][0] += fx
-                        pos[v][1] += fy
-                        moved = True
-                    elif not u_fixed:
-                        pos[u][0] -= fx * 1.8
-                        pos[u][1] -= fy * 1.8
-                        moved = True
-                    elif not v_fixed:
-                        pos[v][0] += fx * 1.8
-                        pos[v][1] += fy * 1.8
-                        moved = True
-        if not moved:
-            break
-
-    # 4. Normalize all coordinates into [45..955] x [45..955] preserving aspect ratio
-    xs = [p[0] for p in pos.values()]
-    ys = [p[1] for p in pos.values()]
-    min_x, max_x = min(xs), max(xs)
-    min_y, max_y = min(ys), max(ys)
-    span_x = max(1.0, max_x - min_x)
-    span_y = max(1.0, max_y - min_y)
-    scale_norm = 910.0 / max(span_x, span_y)
-    off_x = 500.0 - 0.5 * (min_x + max_x) * scale_norm
-    off_y = 500.0 - 0.5 * (min_y + max_y) * scale_norm
-
-    norm_pos: dict[str, tuple[float, float]] = {
-        sid: (round(p[0] * scale_norm + off_x, 2), round(p[1] * scale_norm + off_y, 2))
-        for sid, p in pos.items()
+    # Round final coordinates cleanly within [0..1000]
+    norm_pos = {
+        sid: (round(pt[0], 2), round(pt[1], 2))
+        for sid, pt in norm_pos.items()
     }
 
-    # 5. Build smooth line polylines from normalized anchor/station paths
     schematic_lines: list[dict[str, Any]] = []
     for ch in chains:
+        cid = ch["chain_id"]
         lk = ch["line_key"]
         name, color_hex = line_meta_lookup.get(lk, (lk.title(), "#0284C7"))
-        sids = ch["station_ids"]
-        raw_pts = [norm_pos[sid] for sid in sids if sid in norm_pos]
-        if lk in _CURVED_LINES and len(raw_pts) >= 4:
-            # Sample smooth spline through sparse control points
-            ctrl_indices = [0]
-            for i in range(1, len(raw_pts) - 1):
-                if sids[i] in interchange_ids or (i - ctrl_indices[-1]) >= 4:
-                    ctrl_indices.append(i)
-            if ctrl_indices[-1] != len(raw_pts) - 1:
-                ctrl_indices.append(len(raw_pts) - 1)
-            smooth_pts = _sample_spline_chain([raw_pts[i] for i in ctrl_indices], samples_per_seg=6)
-        else:
-            smooth_pts = _round_polyline_corners(raw_pts, corner_ratio=0.30, arc_steps=4)
-
+        pts = line_pts.get(cid, [norm_pos[sid] for sid in ch["station_ids"] if sid in norm_pos])
         schematic_lines.append(
             {
-                "chain_id": ch["chain_id"],
+                "chain_id": cid,
                 "line_key": lk,
                 "name": name,
                 "color_hex": color_hex,
-                "station_ids": sids,
-                "points": [[round(pt[0], 2), round(pt[1], 2)] for pt in smooth_pts],
+                "station_ids": ch["station_ids"],
+                "points": [[round(pt[0], 2), round(pt[1], 2)] for pt in pts],
             }
         )
 
-    # 6. Compute priority_tier & collision-aware label_anchor per station
-    # Tier 1: interchanges + terminals; Tier 2: periodic hubs along chains; Tier 3: remaining stops
+    # Compute priority_tier & collision-aware label_anchor per station
     tier2_ids: set[str] = set()
     for ch in chains:
         sids = ch["station_ids"]
@@ -529,7 +711,6 @@ def build_schematic_layout(
             if i % 4 == 0 and sid not in interchange_ids and sid not in terminal_ids:
                 tier2_ids.add(sid)
 
-    # Build incident unit vectors per station to avoid placing labels along track directions
     incident_dirs: dict[str, list[tuple[float, float]]] = defaultdict(list)
     for ch in chains:
         sids = ch["station_ids"]
@@ -558,18 +739,14 @@ def build_schematic_layout(
         else:
             tier = 3
 
-        # Score each of the 8 anchor directions: maximize angular distance from track vectors
         inc = incident_dirs.get(sid, [])
         best_anchor = 0
         best_score = -1e9
         for a_idx, (ax, ay) in enumerate(_ANCHOR_DIRS):
             norm_a = math.hypot(ax, ay)
             ux, uy = ax / norm_a, ay / norm_a
-            # Minimum angular clearance from any track segment leaving this station
             track_clear = min((1.0 - abs(ux * tx + uy * ty) for tx, ty in inc), default=1.0)
-            # Slight preference for E/NE/SE/W horizontal-friendly labels over pure N/S
             horiz_bonus = 0.14 if a_idx in (0, 4) else (0.08 if a_idx in (1, 3, 5, 7) else 0.0)
-            # Push away from canvas edges
             edge_bonus = 0.0
             if sx < 140 and ux < 0:
                 edge_bonus -= 0.8
