@@ -145,6 +145,12 @@ import com.cityzip.live.model.StopDto
 import com.cityzip.live.model.WatchedBusAlarm
 import com.cityzip.live.ui.journey.JourneyEndScreen
 import com.cityzip.live.ui.journey.JourneyTrackScreen
+import com.cityzip.live.ui.metro.MetroJourneyPlannerScreen
+import com.cityzip.live.ui.metro.MetroJourneyResultScreen
+import com.cityzip.live.ui.metro.MetroMapScreen
+import com.cityzip.live.ui.metro.MetroStationDetailScreen
+import com.cityzip.live.ui.metro.MetroUiState
+import com.cityzip.live.ui.metro.MetroViewModel
 import com.cityzip.live.ui.theme.AppThemeMode
 import com.cityzip.live.ui.theme.BabyBlueIce
 import com.cityzip.live.ui.theme.Celadon
@@ -168,11 +174,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
+fun CorridorRoute(
+    viewModel: CorridorViewModel = viewModel(),
+    metroViewModel: MetroViewModel = viewModel(),
+) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val metroState by metroViewModel.uiState.collectAsStateWithLifecycle()
     var pendingGpsUserTap by remember { mutableStateOf(false) }
     var pendingNearbyGpsTap by remember { mutableStateOf(false) }
+    var pendingMetroGpsTap by remember { mutableStateOf(false) }
     var pendingStartJourney by remember { mutableStateOf<Pair<List<String>, StopDto?>?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -182,14 +193,19 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
             (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
         val fromTap = pendingGpsUserTap
         val fromNearby = pendingNearbyGpsTap
+        val fromMetro = pendingMetroGpsTap
         pendingGpsUserTap = false
         pendingNearbyGpsTap = false
+        pendingMetroGpsTap = false
         viewModel.onLocationPermissionResult(ok)
         if (ok && fromTap) {
             viewModel.fetchViaGps(autoSelectIfEmpty = false, showResults = true)
         }
         if (ok && fromNearby) {
             viewModel.fetchGpsAndLoadNearbyBuses()
+        }
+        if (ok && fromMetro) {
+            metroViewModel.fetchNearestMetroViaGps(state.serverUrl)
         }
     }
 
@@ -233,6 +249,19 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
             AppStep.JOURNEY_PLANNER -> BackHandler { viewModel.openHomeScreen() }
             AppStep.JOURNEY_TRACK -> Unit
             AppStep.JOURNEY_END -> Unit
+            AppStep.METRO_MAP -> BackHandler { viewModel.openHomeScreen() }
+            AppStep.METRO_STATION_DETAILS -> BackHandler { viewModel.backFromMetroStationDetails() }
+            AppStep.METRO_JOURNEY_PLANNER -> BackHandler { viewModel.backToMetroMap() }
+            AppStep.METRO_JOURNEY_RESULT -> BackHandler { viewModel.openMetroJourneyPlannerStep() }
+        }
+    }
+
+    LaunchedEffect(state.step) {
+        if (state.step == AppStep.METRO_MAP ||
+            state.step == AppStep.METRO_JOURNEY_PLANNER ||
+            state.step == AppStep.METRO_JOURNEY_RESULT
+        ) {
+            metroViewModel.ensureSchematicLoaded(state.serverUrl)
         }
     }
 
@@ -333,6 +362,38 @@ fun CorridorRoute(viewModel: CorridorViewModel = viewModel()) {
         onOpenTile2 = viewModel::openTile2NearbyBuses,
         onOpenTile3 = viewModel::openTile3RouteSearch,
         onOpenTile4 = viewModel::openTile4JourneyPlanner,
+        onOpenTile5 = {
+            metroViewModel.ensureSchematicLoaded(state.serverUrl)
+            viewModel.openTile5MetroMap()
+        },
+        metroState = metroState,
+        metroViewModel = metroViewModel,
+        onMetroStationTap = { stopId ->
+            val retStep = if (state.step == AppStep.METRO_JOURNEY_RESULT) {
+                AppStep.METRO_JOURNEY_RESULT
+            } else {
+                AppStep.METRO_MAP
+            }
+            metroViewModel.openStationDetails(state.serverUrl, stopId)
+            viewModel.openMetroStationDetailsStep(returnStep = retStep)
+        },
+        onMetroBackFromStationDetails = viewModel::backFromMetroStationDetails,
+        onMetroOpenJourneyPlanner = viewModel::openMetroJourneyPlannerStep,
+        onMetroBackToMap = viewModel::backToMetroMap,
+        onMetroOpenJourneyResult = viewModel::openMetroJourneyResultStep,
+        onMetroRequestNearestGps = {
+            if (state.hasLocationPermission) {
+                metroViewModel.fetchNearestMetroViaGps(state.serverUrl)
+            } else {
+                pendingMetroGpsTap = true
+                permissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    )
+                )
+            }
+        },
         onRefreshNearbyBuses = viewModel::refreshNearbyBusesNow,
         onRequestNearbyGps = {
             if (state.hasLocationPermission) {
@@ -440,6 +501,15 @@ fun CorridorScreen(
     onOpenTile2: () -> Unit = {},
     onOpenTile3: () -> Unit = {},
     onOpenTile4: () -> Unit = {},
+    onOpenTile5: () -> Unit = {},
+    metroState: MetroUiState = MetroUiState(),
+    metroViewModel: MetroViewModel? = null,
+    onMetroStationTap: (String) -> Unit = {},
+    onMetroBackFromStationDetails: () -> Unit = {},
+    onMetroOpenJourneyPlanner: () -> Unit = {},
+    onMetroBackToMap: () -> Unit = {},
+    onMetroOpenJourneyResult: () -> Unit = {},
+    onMetroRequestNearestGps: () -> Unit = {},
     onRefreshNearbyBuses: () -> Unit = {},
     onRequestNearbyGps: () -> Unit = {},
     onSelectNearbyRadius: (Int) -> Unit = {},
@@ -477,7 +547,11 @@ fun CorridorScreen(
         }
         state.isServerUnavailable &&
             !(state.step == AppStep.MAIN_TRACK && state.corridors != null) &&
-            !(state.step == AppStep.JOURNEY_TRACK && state.activeJourneySession != null) -> {
+            !(state.step == AppStep.JOURNEY_TRACK && state.activeJourneySession != null) &&
+            state.step != AppStep.METRO_MAP &&
+            state.step != AppStep.METRO_STATION_DETAILS &&
+            state.step != AppStep.METRO_JOURNEY_PLANNER &&
+            state.step != AppStep.METRO_JOURNEY_RESULT -> {
             ServerDisconnectedScreen(
                 isChecking = state.isCheckingConnection,
                 showBack = state.step != AppStep.HOME,
@@ -493,6 +567,7 @@ fun CorridorScreen(
                 onTile2NearbyBuses = onOpenTile2,
                 onTile3RouteSearch = onOpenTile3,
                 onTile4JourneyPlanner = onOpenTile4,
+                onTile5MetroMap = onOpenTile5,
                 onLaunchTripPair = onLaunchTripPair,
                 onResumeJourney = onResumeJourney,
                 onOpenSettings = onOpenSettings,
@@ -622,6 +697,70 @@ fun CorridorScreen(
                 )
             } else {
                 onCloseJourneySummary()
+            }
+        }
+        state.step == AppStep.METRO_MAP -> {
+            MetroMapScreen(
+                state = metroState,
+                onSelectLineFilter = { metroViewModel?.selectLineFilter(it) },
+                onSearchQueryChanged = { metroViewModel?.onMapSearchQueryChanged(it) },
+                onSelectSearchResult = { metroViewModel?.focusStationOnMap(it) },
+                filterStations = { q -> metroViewModel?.filterStationsLocally(q).orEmpty() },
+                onStationTap = onMetroStationTap,
+                onOpenPlanJourney = onMetroOpenJourneyPlanner,
+                onBack = onOpenHome,
+            )
+        }
+        state.step == AppStep.METRO_STATION_DETAILS -> {
+            MetroStationDetailScreen(
+                station = metroState.selectedStationDetails,
+                isLoading = metroState.isLoadingStationDetails,
+                errorMessage = metroState.stationDetailsError,
+                onStartJourneyFromHere = { st ->
+                    metroViewModel?.preparePlannerFromStation(st, asOrigin = true)
+                    onMetroOpenJourneyPlanner()
+                },
+                onGoToThisStation = { st ->
+                    metroViewModel?.preparePlannerFromStation(st, asOrigin = false)
+                    onMetroOpenJourneyPlanner()
+                },
+                onBack = onMetroBackFromStationDetails,
+            )
+        }
+        state.step == AppStep.METRO_JOURNEY_PLANNER -> {
+            MetroJourneyPlannerScreen(
+                state = metroState,
+                filterStations = { q -> metroViewModel?.filterStationsLocally(q).orEmpty() },
+                onFromQueryChanged = { metroViewModel?.onFromQueryChanged(it) },
+                onToQueryChanged = { metroViewModel?.onToQueryChanged(it) },
+                onSelectFromStation = { metroViewModel?.selectFromStation(it) },
+                onSelectToStation = { metroViewModel?.selectToStation(it) },
+                onSetActiveField = { metroViewModel?.setActivePlannerField(it) },
+                onSwapStations = { metroViewModel?.swapPlannerStations() },
+                onFetchNearestGps = onMetroRequestNearestGps,
+                onSubmit = {
+                    metroViewModel?.submitJourneyPlan(state.serverUrl) {
+                        onMetroOpenJourneyResult()
+                    }
+                },
+                onBack = onMetroBackToMap,
+            )
+        }
+        state.step == AppStep.METRO_JOURNEY_RESULT -> {
+            val jRes = metroState.journeyResponse
+            if (jRes != null) {
+                MetroJourneyResultScreen(
+                    response = jRes,
+                    schematic = metroState.schematic,
+                    selectedRouteIndex = metroState.selectedRouteIndex,
+                    viewMode = metroState.journeyViewMode,
+                    onSelectRouteOption = { metroViewModel?.selectRouteOption(it) },
+                    onSelectViewMode = { metroViewModel?.setJourneyViewMode(it) },
+                    onStationTap = onMetroStationTap,
+                    onBack = onMetroOpenJourneyPlanner,
+                )
+            } else {
+                onMetroOpenJourneyPlanner()
             }
         }
     }

@@ -436,6 +436,15 @@ async def get_nearby_metro_stations(
     return {"lat": lat, "lon": lon, "stations": stations}
 
 
+@app.get("/api/metro/schematic")
+async def get_metro_schematic() -> JSONResponse:
+    await _require_ready()
+    if state.metro_index is None:
+        return JSONResponse({"canvas_width": 1000.0, "canvas_height": 1000.0, "lines": [], "stations": []})
+    payload = await asyncio.to_thread(state.metro_index.schematic_payload)
+    return JSONResponse(payload, headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/api/metro/stations/search")
 async def search_metro_stations(
     q: str = Query(..., min_length=1, description="Metro station search query"),
@@ -446,6 +455,42 @@ async def search_metro_stations(
         return {"query": q, "stations": []}
     stations = await asyncio.to_thread(state.metro_index.search_stations, q, limit=limit)
     return {"query": q, "stations": stations}
+
+
+@app.get("/api/metro/stations/{stop_id}")
+async def get_metro_station_details(stop_id: str) -> JSONResponse:
+    await _require_ready()
+    if state.metro_index is None:
+        raise HTTPException(status_code=503, detail="Metro index unavailable")
+    details = await asyncio.to_thread(
+        state.metro_index.station_details_payload,
+        stop_id,
+        bus_index=state.index,
+        shared_mobility_index=state.shared_mobility_index,
+    )
+    if details is None:
+        raise HTTPException(status_code=404, detail="Metro station not found")
+    return JSONResponse(details, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/metro/journey")
+async def plan_metro_journey(
+    from_station_id: str = Query(..., min_length=1),
+    to_station_id: str = Query(..., min_length=1),
+) -> JSONResponse:
+    await _require_ready()
+    if state.metro_index is None:
+        raise HTTPException(status_code=503, detail="Metro index unavailable")
+    if from_station_id == to_station_id:
+        raise HTTPException(status_code=400, detail="Origin and destination stations must differ")
+    result = await asyncio.to_thread(
+        state.metro_index.plan_metro_journeys,
+        from_station_id,
+        to_station_id,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="No Metro route found between these stations")
+    return JSONResponse(result, headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/api/feeders/nearby")

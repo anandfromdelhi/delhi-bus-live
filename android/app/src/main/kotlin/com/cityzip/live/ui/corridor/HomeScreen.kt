@@ -92,6 +92,7 @@ fun HomeScreen(
     onTile2NearbyBuses: () -> Unit,
     onTile3RouteSearch: () -> Unit,
     onTile4JourneyPlanner: () -> Unit,
+    onTile5MetroMap: () -> Unit = {},
     onLaunchTripPair: (SavedTripPair) -> Unit,
     onResumeJourney: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -125,6 +126,13 @@ fun HomeScreen(
             descRes = R.string.tile4_desc,
             onClick = onTile4JourneyPlanner,
         ),
+    )
+    val metroTile = HomeTileSpec(
+        lightImageRes = R.drawable.tile_metro_map_light,
+        darkImageRes = R.drawable.tile_metro_map,
+        titleRes = R.string.tile5_title,
+        descRes = R.string.tile5_desc,
+        onClick = onTile5MetroMap,
     )
 
     var expandedTile by remember { mutableStateOf<HomeTileSpec?>(null) }
@@ -250,6 +258,13 @@ fun HomeScreen(
                         }
                     }
                 }
+
+                // 5th Tile: Full-width Metro Map card
+                HomeWideFeatureTile(
+                    tile = metroTile,
+                    onLongPress = { expandedTile = metroTile },
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
                 // Optional 1-tap Quick Trips strip for returning commuters
                 if (state.quickTrips.isNotEmpty()) {
@@ -387,6 +402,70 @@ private fun HomeFeatureTile(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeWideFeatureTile(
+    tile: HomeTileSpec,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val isDarkTheme = LocalIsDarkTheme.current
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickable(
+                onClick = tile.onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPress()
+                },
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Image(
+                painter = painterResource(id = tile.imageRes(isDarkTheme)),
+                contentDescription = stringResource(tile.titleRes),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(tile.titleRes),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(tile.descRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

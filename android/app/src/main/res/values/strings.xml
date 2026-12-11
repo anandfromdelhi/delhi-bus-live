@@ -395,4 +395,47 @@
     <string name="journey_planner_title">Plan &amp; Track Journey</string>
     <string name="journey_planner_sub">Pick your boarding stop and destination to start stop-by-stop progress &amp; arrival alerts.</string>
     <string name="btn_start_alerts_journey">Start Journey &amp; Alerts</string>
+
+    <!-- Tile 5: Metro Map & Planner -->
+    <string name="tile5_title">Metro Map</string>
+    <string name="tile5_desc">Explore simplified Delhi Metro routes, station timings, exit gates, fares, and journey plans</string>
+    <string name="metro_map_title">Delhi Metro Map</string>
+    <string name="metro_search_station_hint">Jump to station…</string>
+    <string name="metro_all_lines">All Lines</string>
+    <string name="metro_plan_journey_fab">Plan Journey</string>
+    <string name="metro_zoom_in">Zoom in</string>
+    <string name="metro_zoom_out">Zoom out</string>
+    <string name="metro_reset_view">Reset map view</string>
+    <string name="metro_tap_hint">Tap any station for timings &amp; exit gates</string>
+    <string name="metro_station_interchange">Interchange</string>
+    <string name="metro_lines_serving">Lines Serving This Station</string>
+    <string name="metro_timings_title">First &amp; Last Metro Timings</string>
+    <string name="metro_tab_weekday">Weekdays</string>
+    <string name="metro_tab_saturday">Saturday</string>
+    <string name="metro_tab_sunday_holiday">Sun &amp; Holidays</string>
+    <string name="metro_first_train">First Metro</string>
+    <string name="metro_last_train">Last Metro</string>
+    <string name="metro_sunday_est_note">Sun/Holiday timings are estimated per official DMRC schedules.</string>
+    <string name="metro_nearby_areas">Nearby Areas</string>
+    <string name="metro_exit_gates_title">Exit Gates &amp; Areas</string>
+    <string name="metro_no_gates_info">Exit gate landmark details are not listed for this station.</string>
+    <string name="metro_nearby_bus_feeders">Nearby Bus &amp; Feeder Stands</string>
+    <string name="metro_set_as_start">Start From Here</string>
+    <string name="metro_set_as_dest">Go Here</string>
+    <string name="metro_journey_planner_title">Plan Metro Journey</string>
+    <string name="metro_from_hint">Starting station</string>
+    <string name="metro_to_hint">Destination station</string>
+    <string name="metro_nearest_gps">Nearest Metro (GPS)</string>
+    <string name="metro_submit_journey">Find Metro Routes</string>
+    <string name="metro_view_track">Track</string>
+    <string name="metro_view_simplified_map">Metro Map</string>
+    <string name="metro_view_delhi_map">Delhi Map</string>
+    <string name="metro_fare_token">Token/QR</string>
+    <string name="metro_fare_card">Smart Card</string>
+    <string name="metro_fare_sunday">Sun/Holiday</string>
+    <string name="metro_stops_fmt">%1$d stops</string>
+    <string name="metro_changes_none">Direct</string>
+    <string name="metro_changes_fmt">%1$d change(s)</string>
+    <string name="metro_dest_exits_header">Exit Gates at %1$s</string>
+    <string name="metro_entry_gates_header">Entry Gates at %1$s</string>
 </resources>

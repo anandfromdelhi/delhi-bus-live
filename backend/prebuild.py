@@ -1,10 +1,12 @@
 """Pre-build and verify the GTFS cache so server startup is sub-second."""
 
 import logging
+from pathlib import Path
 
-from backend.config import load_settings
+from backend.config import BASE_DIR, load_settings
 from backend.gtfs_index import load_or_build_gtfs_index
 from backend.metro_index import load_or_build_metro_index
+from backend.metro_schematic import save_schematic_json
 from backend.shared_mobility import load_or_build_shared_mobility_index
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -33,6 +35,11 @@ def main() -> None:
             len(metro_idx.stations),
             len(metro_idx.line_shapes),
         )
+        schematic_payload = metro_idx.schematic_payload()
+        save_schematic_json(schematic_payload, BASE_DIR / "data" / "metro" / "schematic_layout.json")
+        assets_dir = BASE_DIR / "android" / "app" / "src" / "main" / "assets"
+        if (BASE_DIR / "android").is_dir():
+            save_schematic_json(schematic_payload, assets_dir / "metro_schematic_fallback.json")
     sm_idx = load_or_build_shared_mobility_index(
         settings.shared_mobility_gtfs_dir,
         settings.shared_mobility_cache_path,

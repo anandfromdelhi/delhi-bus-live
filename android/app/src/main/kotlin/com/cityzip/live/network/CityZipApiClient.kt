@@ -11,7 +11,12 @@ import com.cityzip.live.model.JourneyPolylinePointDto
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneyRouteResponse
 import com.cityzip.live.model.JourneyStopDto
+import com.cityzip.live.model.MetroJourneyResponse
+import com.cityzip.live.model.MetroNearbyStationsResponse
 import com.cityzip.live.model.MetroNetworkResponse
+import com.cityzip.live.model.MetroSchematicResponse
+import com.cityzip.live.model.MetroStationDetailsResponse
+import com.cityzip.live.model.MetroStationSearchResponse
 import com.cityzip.live.model.NearbyBusesResponse
 import com.cityzip.live.model.NearbyStopsResponse
 import com.cityzip.live.model.ReachableStopsResponse
@@ -266,6 +271,56 @@ class CityZipApiClient {
 
     suspend fun getMetroNetwork(baseUrl: String): MetroNetworkResponse {
         val url = buildUrl(baseUrl, "api/metro/network") {}
+        return executeGet(url)
+    }
+
+    suspend fun getMetroSchematic(baseUrl: String): MetroSchematicResponse {
+        val url = buildUrl(baseUrl, "api/metro/schematic") {}
+        return executeGet(url)
+    }
+
+    suspend fun getMetroStationDetails(baseUrl: String, stopId: String): MetroStationDetailsResponse {
+        val url = buildUrl(baseUrl, "api/metro/stations/$stopId") {}
+        return executeGet(url)
+    }
+
+    suspend fun searchMetroStations(
+        baseUrl: String,
+        query: String,
+        limit: Int = 20,
+    ): MetroStationSearchResponse {
+        val url = buildUrl(baseUrl, "api/metro/stations/search") {
+            addQueryParameter("q", query)
+            addQueryParameter("limit", limit.toString())
+        }
+        return executeGet(url)
+    }
+
+    suspend fun getNearbyMetroStations(
+        baseUrl: String,
+        lat: Double,
+        lon: Double,
+        radiusM: Int = 2500,
+        limit: Int = 5,
+    ): MetroNearbyStationsResponse {
+        val url = buildUrl(baseUrl, "api/metro/stations/nearby") {
+            addQueryParameter("lat", lat.toString())
+            addQueryParameter("lon", lon.toString())
+            addQueryParameter("radius_m", radiusM.toString())
+            addQueryParameter("limit", limit.toString())
+        }
+        return executeGet(url)
+    }
+
+    suspend fun planMetroJourney(
+        baseUrl: String,
+        fromStationId: String,
+        toStationId: String,
+    ): MetroJourneyResponse {
+        val url = buildUrl(baseUrl, "api/metro/journey") {
+            addQueryParameter("from_station_id", fromStationId)
+            addQueryParameter("to_station_id", toStationId)
+        }
         return executeGet(url)
     }
 

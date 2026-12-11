@@ -170,8 +170,61 @@ def test_metro_endpoints_return_network_nearby_and_search() -> None:
         srch = client.get("/api/metro/stations/search?q=Hauz")
         assert srch.status_code == 200
         assert any(st["name"] == "Hauz Khas" for st in srch.json()["stations"])
+
+        schem = client.get("/api/metro/schematic")
+        assert schem.status_code == 200
+        s_body = schem.json()
+        assert len(s_body["stations"]) == 262
+        assert len(s_body["lines"]) >= 12
+        assert all(0.0 <= st["x"] <= 1000.0 and 0.0 <= st["y"] <= 1000.0 for st in s_body["stations"])
+
+        kg_details = client.get("/api/metro/stations/8")
+        assert kg_details.status_code == 200
+        kg_body = kg_details.json()
+        assert kg_body["name"] == "Kashmere Gate"
+        assert len(kg_body["timings"]) >= 3
+        assert len(kg_body["gates"]) >= 5
+        assert any(g["landmark"] for g in kg_body["gates"])
+        assert len(kg_body["nearby_areas"]) >= 1
+
+        journey = client.get("/api/metro/journey?from_station_id=8&to_station_id=508")
+        assert journey.status_code == 200
+        j_body = journey.json()
+        assert len(j_body["routes"]) >= 2
+        first_route = j_body["routes"][0]
+        assert first_route["fare"]["standard_token_inr"] > 0
+        assert first_route["fare"]["smart_card_inr"] < first_route["fare"]["standard_token_inr"]
+        assert any(lg["kind"] == "WALK" and lg["is_out_of_system"] for lg in first_route["legs"])
+        assert len(j_body["to_station"]["gates"]) >= 0
     finally:
         state.index = prev_index
         state.metro_index = prev_metro
         state.tracker = prev_tracker
         state.ready_event = prev_ready
+
+
+def test_metro_fare_calculations() -> None:
+    from backend.metro_fares import calculate_metro_journey_fare
+
+    # Short DMRC ride <= 2km -> ₹11 token, ₹9.9 smart card, ₹11 Sunday
+    f_short = calculate_metro_journey_fare(
+        [{"kind": "METRO", "line_key": "YELLOW", "distance_km": 1.6, "stops_count": 1}]
+    )
+    assert f_short["standard_token_inr"] == 11
+    assert f_short["smart_card_inr"] == 9.9
+    assert f_short["sunday_holiday_inr"] == 11
+
+    # Long DMRC ride > 32km -> ₹64 token, ₹57.6 smart card, ₹54 Sunday
+    f_long = calculate_metro_journey_fare(
+        [{"kind": "METRO", "line_key": "BLUE", "distance_km": 36.0, "stops_count": 28}]
+    )
+    assert f_long["standard_token_inr"] == 64
+    assert f_long["smart_card_inr"] == 57.6
+    assert f_long["sunday_holiday_inr"] == 54
+
+    # Aqua Line standalone 8 stops -> ₹30 token, ₹20 Sunday
+    f_aqua = calculate_metro_journey_fare(
+        [{"kind": "METRO", "line_key": "AQUA", "distance_km": 10.0, "stops_count": 8}]
+    )
+    assert f_aqua["standard_token_inr"] == 30
+    assert f_aqua["sunday_holiday_inr"] == 20

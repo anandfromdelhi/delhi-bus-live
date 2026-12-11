@@ -395,4 +395,47 @@
     <string name="journey_planner_title">यात्रा प्लान व ट्रैक करें</string>
     <string name="journey_planner_sub">स्टॉप-दर-स्टॉप प्रगति और अलर्ट शुरू करने के लिए अपना बोर्डिंग स्टॉप और गंतव्य चुनें।</string>
     <string name="btn_start_alerts_journey">यात्रा और अलर्ट शुरू करें</string>
+
+    <!-- Tile 5: Metro Map & Planner -->
+    <string name="tile5_title">मेट्रो मैप</string>
+    <string name="tile5_desc">सरल दिल्ली मेट्रो रूट, स्टेशन समय, एग्ज़िट गेट, किराया और यात्रा प्लान देखें</string>
+    <string name="metro_map_title">दिल्ली मेट्रो मैप</string>
+    <string name="metro_search_station_hint">स्टेशन खोजें…</string>
+    <string name="metro_all_lines">सभी लाइनें</string>
+    <string name="metro_plan_journey_fab">यात्रा प्लान करें</string>
+    <string name="metro_zoom_in">ज़ूम इन</string>
+    <string name="metro_zoom_out">ज़ूम आउट</string>
+    <string name="metro_reset_view">मैप रीसेट करें</string>
+    <string name="metro_tap_hint">समय और एग्ज़िट गेट देखने के लिए किसी भी स्टेशन पर टैप करें</string>
+    <string name="metro_station_interchange">इंटरचेंज</string>
+    <string name="metro_lines_serving">इस स्टेशन की लाइनें</string>
+    <string name="metro_timings_title">पहली और आखिरी मेट्रो का समय</string>
+    <string name="metro_tab_weekday">सप्ताह के दिन</string>
+    <string name="metro_tab_saturday">शनिवार</string>
+    <string name="metro_tab_sunday_holiday">रविवार व छुट्टी</string>
+    <string name="metro_first_train">पहली मेट्रो</string>
+    <string name="metro_last_train">आखिरी मेट्रो</string>
+    <string name="metro_sunday_est_note">रविवार और राष्ट्रीय अवकाश का समय DMRC नियमों पर आधारित अनुमानित है।</string>
+    <string name="metro_nearby_areas">आस-पास के इलाके</string>
+    <string name="metro_exit_gates_title">एग्ज़िट गेट और इलाके</string>
+    <string name="metro_no_gates_info">इस स्टेशन के एग्ज़िट गेट का विवरण उपलब्ध नहीं है।</string>
+    <string name="metro_nearby_bus_feeders">नज़दीकी बस और फ़ीडर स्टैंड</string>
+    <string name="metro_set_as_start">यहाँ से शुरू करें</string>
+    <string name="metro_set_as_dest">यहाँ जाएँ</string>
+    <string name="metro_journey_planner_title">मेट्रो यात्रा प्लान करें</string>
+    <string name="metro_from_hint">शुरुआती स्टेशन</string>
+    <string name="metro_to_hint">गंतव्य स्टेशन</string>
+    <string name="metro_nearest_gps">नज़दीकी मेट्रो (GPS)</string>
+    <string name="metro_submit_journey">मेट्रो रूट खोजें</string>
+    <string name="metro_view_track">ट्रैक</string>
+    <string name="metro_view_simplified_map">मेट्रो मैप</string>
+    <string name="metro_view_delhi_map">दिल्ली मैप</string>
+    <string name="metro_fare_token">टोकन/QR</string>
+    <string name="metro_fare_card">स्मार्ट कार्ड</string>
+    <string name="metro_fare_sunday">रविवार/छुट्टी</string>
+    <string name="metro_stops_fmt">%1$d स्टॉप</string>
+    <string name="metro_changes_none">सीधी मेट्रो</string>
+    <string name="metro_changes_fmt">%1$d बदलाव</string>
+    <string name="metro_dest_exits_header">%1$s के एग्ज़िट गेट</string>
+    <string name="metro_entry_gates_header">%1$s के एंट्री गेट</string>
 </resources>

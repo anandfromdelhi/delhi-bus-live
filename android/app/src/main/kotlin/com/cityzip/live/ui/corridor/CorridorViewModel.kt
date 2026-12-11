@@ -71,6 +71,10 @@ enum class AppStep {
     JOURNEY_PLANNER,
     JOURNEY_TRACK,
     JOURNEY_END,
+    METRO_MAP,
+    METRO_STATION_DETAILS,
+    METRO_JOURNEY_PLANNER,
+    METRO_JOURNEY_RESULT,
 }
 
 enum class SetupField {
@@ -84,6 +88,7 @@ data class CorridorUiState(
     val serverUrl: String = DEFAULT_SERVER_URL,
     val step: AppStep = AppStep.HOME,
     val journeyReturnStep: AppStep = AppStep.MAIN_TRACK,
+    val metroStationReturnStep: AppStep = AppStep.METRO_MAP,
     val activeSetupField: SetupField? = null,
     val activeDestIndex: Int = 0,
     val isServerUnavailable: Boolean = false,
@@ -377,7 +382,11 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     AppStep.ROUTE_MAP -> restartRouteMapPolling()
                     AppStep.ROUTE_DETAILS,
                     AppStep.JOURNEY_TRACK,
-                    AppStep.JOURNEY_END -> Unit
+                    AppStep.JOURNEY_END,
+                    AppStep.METRO_MAP,
+                    AppStep.METRO_STATION_DETAILS,
+                    AppStep.METRO_JOURNEY_PLANNER,
+                    AppStep.METRO_JOURNEY_RESULT -> Unit
                 }
             } catch (_: Exception) {
                 _uiState.update { it.copy(isServerUnavailable = true, isCheckingConnection = false) }
@@ -2306,5 +2315,45 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             lon = 0.0,
         )
         startJourney(routeIds = emptyList(), targetStop = target, returnStep = AppStep.JOURNEY_PLANNER)
+    }
+
+    // --- Tile 5: Metro Map, Station Details & Metro Journey Planner ---
+
+    fun openTile5MetroMap() {
+        pollingJob?.cancel()
+        nearbyBusesJob?.cancel()
+        routeMapPollingJob?.cancel()
+        _uiState.update {
+            it.copy(
+                step = AppStep.METRO_MAP,
+                errorMessage = null,
+            )
+        }
+        TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "metro_map"))
+    }
+
+    fun openMetroStationDetailsStep(returnStep: AppStep = AppStep.METRO_MAP) {
+        _uiState.update {
+            it.copy(
+                step = AppStep.METRO_STATION_DETAILS,
+                metroStationReturnStep = returnStep,
+            )
+        }
+    }
+
+    fun backFromMetroStationDetails() {
+        _uiState.update { it.copy(step = it.metroStationReturnStep) }
+    }
+
+    fun openMetroJourneyPlannerStep() {
+        _uiState.update { it.copy(step = AppStep.METRO_JOURNEY_PLANNER) }
+    }
+
+    fun openMetroJourneyResultStep() {
+        _uiState.update { it.copy(step = AppStep.METRO_JOURNEY_RESULT) }
+    }
+
+    fun backToMetroMap() {
+        _uiState.update { it.copy(step = AppStep.METRO_MAP) }
     }
 }
