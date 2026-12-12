@@ -163,6 +163,7 @@
     <string name="chip_bus_route">बस %1$s</string>
     <string name="tab_timeline">टाइमलाइन</string>
     <string name="btn_map_view">मैप व्यू</string>
+    <string name="btn_3d_navigation">3D नेविगेशन</string>
     <string name="btn_track_view">ट्रैक व्यू</string>
     <string name="btn_buy_ticket">टिकट खरीदें</string>
     <string name="btn_add_alert">अलर्ट जोड़ें</string>
@@ -362,6 +363,8 @@
     <string name="nearby_map_title">आस-पास की बसें</string>
     <string name="nearby_center_gps">आपकी GPS लोकेशन</string>
     <string name="nearby_center_default">कनॉट प्लेस</string>
+    <string name="nearby_center_cell">अनुमानित (सेल)</string>
+    <string name="nearby_center_last_gps">पिछला स्थान</string>
     <string name="nearby_buses_count">%2$s में %1$d लाइव बसें</string>
     <string name="nearby_filter_all">सभी</string>
     <string name="nearby_filter_ac">AC</string>

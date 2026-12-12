@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Route
@@ -145,6 +146,7 @@ fun JourneyTrackScreen(
     var showTicketDialog by remember { mutableStateOf(false) }
     var showAddAlertDialog by remember { mutableStateOf(false) }
     var journeyViewMode by remember(defaultTrackViewMode) { mutableStateOf(defaultTrackViewMode) }
+    var is3dNavigation by remember { mutableStateOf(false) }
 
     BackHandler {
         onBackToTracker()
@@ -527,11 +529,48 @@ fun JourneyTrackScreen(
                             DelhiJourneyMapView(
                                 route = activeRoute,
                                 estimate = estimate,
+                                is3dNavigation = is3dNavigation,
                                 recenterButtonBottomPadding = 76.dp,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .alpha(if (isLost) 0.32f else 1f),
                             )
+                            Surface(
+                                onClick = { is3dNavigation = !is3dNavigation },
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (is3dNavigation) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (is3dNavigation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(start = 16.dp, bottom = 16.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Navigation,
+                                        contentDescription = null,
+                                        tint = if (is3dNavigation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.btn_3d_navigation),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (is3dNavigation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
                             if (isLost) {
                                 Box(
                                     modifier = Modifier
@@ -599,7 +638,12 @@ fun JourneyTrackScreen(
                     val showingMap = journeyViewMode == LiveTrackViewMode.MAP
                     Surface(
                         onClick = {
-                            journeyViewMode = if (showingMap) LiveTrackViewMode.ROAD else LiveTrackViewMode.MAP
+                            if (showingMap) {
+                                is3dNavigation = false
+                                journeyViewMode = LiveTrackViewMode.ROAD
+                            } else {
+                                journeyViewMode = LiveTrackViewMode.MAP
+                            }
                         },
                         shape = RoundedCornerShape(24.dp),
                         color = Celadon,

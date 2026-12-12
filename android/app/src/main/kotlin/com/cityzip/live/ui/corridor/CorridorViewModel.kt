@@ -11,9 +11,11 @@ import com.cityzip.live.KEY_APP_LANGUAGE
 import com.cityzip.live.R
 import com.cityzip.live.localizedFor
 import com.cityzip.live.location.CellStoreStats
+import com.cityzip.live.location.CellTowerScanner
 import com.cityzip.live.location.CellTowerStore
 import com.cityzip.live.location.CellTowerSyncWorker
 import com.cityzip.live.location.GpsFix
+import com.cityzip.live.location.JourneyPositionEstimator
 import com.cityzip.live.location.LocationHelper
 import com.cityzip.live.model.AppLanguage
 import com.cityzip.live.model.ApproachingBusDto
@@ -176,6 +178,8 @@ data class CorridorUiState(
     val routeSearchResults: List<RouteSearchItemDto> = emptyList(),
     val isSearchingRoutes: Boolean = false,
     val selectedRouteDetails: BusDetailsResponse? = null,
+    val focusedRouteMapVehicleId: String? = null,
+    val routeMapReturnStep: AppStep = AppStep.ROUTE_DETAILS,
     val isLoadingRouteDetails: Boolean = false,
     val routeDetailsError: String? = null,
 )
@@ -237,6 +241,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         refreshCellStoreStats()
         runCatching { CellTowerSyncWorker.ensureDailySchedule(application) }
         checkServerConnectivity()
+        startForegroundCellCollector()
 
         viewModelScope.launch {
             JourneySessionBridge.activeSession.collect { session ->
@@ -1899,6 +1904,80 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun startForegroundCellCollector() {
+        viewModelScope.launch {
+            var cachedStops: List<StopDto> = emptyList()
+            var lastStopFetchLat = 0.0
+            var lastStopFetchLon = 0.0
+            var lastStopFetchMs = 0L
+
+            delay(5_000L)
+            while (isActive) {
+                val ctx = getApplication<Application>()
+                if (LocationHelper.hasFineLocationPermission(ctx) && LocationHelper.isSystemLocationEnabled(ctx)) {
+                    val fix = LocationHelper.fetchCurrentLocation(ctx)
+                    if (fix != null) {
+                        val nowMs = System.currentTimeMillis()
+                        val movedFromCache = if (lastStopFetchMs == 0L) {
+                            Double.MAX_VALUE
+                        } else {
+                            JourneyPositionEstimator.approxDistM(lastStopFetchLat, lastStopFetchLon, fix.lat, fix.lon)
+                        }
+                        if (movedFromCache > 400.0 || (nowMs - lastStopFetchMs) > 180_000L) {
+                            runCatching {
+                                api.nearbyStops(
+                                    baseUrl = _uiState.value.serverUrl,
+                                    lat = fix.lat,
+                                    lon = fix.lon,
+                                    radiusM = 1_200.0,
+                                    limit = 30,
+                                ).stops
+                            }.onSuccess { stops ->
+                                cachedStops = stops
+                                lastStopFetchLat = fix.lat
+                                lastStopFetchLon = fix.lon
+                                lastStopFetchMs = nowMs
+                            }
+                        }
+
+                        val nearStopIds = mutableListOf<String>()
+                        for (st in cachedStops) {
+                            if (JourneyPositionEstimator.approxDistM(fix.lat, fix.lon, st.lat, st.lon) <= 100.0) {
+                                nearStopIds.add(st.stopId)
+                            }
+                        }
+                        val metroStations = _uiState.value.metroNetwork?.stations.orEmpty()
+                        for (ms in metroStations) {
+                            if (JourneyPositionEstimator.approxDistM(fix.lat, fix.lon, ms.lat, ms.lon) <= 100.0) {
+                                nearStopIds.add("metro:${ms.stopId}")
+                            }
+                        }
+
+                        if (nearStopIds.isNotEmpty()) {
+                            val cells = runCatching { CellTowerScanner.scanCells(ctx) }.getOrNull().orEmpty()
+                            if (cells.isNotEmpty()) {
+                                val store = CellTowerStore(JourneySessionBridge.cellStoreFile(ctx))
+                                store.load()
+                                val updated = store.recordObservation(
+                                    lat = fix.lat,
+                                    lon = fix.lon,
+                                    observedCells = cells,
+                                    nearbyStopIds = nearStopIds.distinct(),
+                                    nowMs = nowMs,
+                                )
+                                if (updated > 0) {
+                                    store.flushIfDirty(nowMs)
+                                    refreshCellStoreStats()
+                                }
+                            }
+                        }
+                    }
+                }
+                delay(45_000L)
+            }
+        }
+    }
+
     fun refreshCellStoreStats() {
         viewModelScope.launch {
             val store = CellTowerStore(JourneySessionBridge.cellStoreFile(getApplication()))
@@ -1972,8 +2051,53 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "nearby_buses"))
         if (st.hasLocationPermission && st.nearbyCenterLat == null) {
             fetchGpsAndLoadNearbyBuses()
+        } else if (st.nearbyCenterLat == null) {
+            viewModelScope.launch {
+                applyNearbyLocationFallback()
+                restartNearbyBusesPolling()
+            }
         } else {
             restartNearbyBusesPolling()
+        }
+    }
+
+    private fun saveLastNearbyGps(lat: Double, lon: Double) {
+        prefs.edit()
+            .putString("nearby_last_gps_lat", lat.toString())
+            .putString("nearby_last_gps_lon", lon.toString())
+            .apply()
+    }
+
+    private fun loadLastNearbyGps(): Pair<Double, Double>? {
+        val lat = prefs.getString("nearby_last_gps_lat", null)?.toDoubleOrNull() ?: return null
+        val lon = prefs.getString("nearby_last_gps_lon", null)?.toDoubleOrNull() ?: return null
+        if (lat == 0.0 && lon == 0.0) return null
+        return lat to lon
+    }
+
+    private suspend fun estimateLocationFromCell(): Pair<Double, Double>? {
+        val ctx = getApplication<Application>()
+        val cells = runCatching { CellTowerScanner.scanCells(ctx) }.getOrNull() ?: return null
+        if (cells.isEmpty()) return null
+        val store = CellTowerStore(JourneySessionBridge.cellStoreFile(ctx))
+        store.load()
+        return store.estimateLatLon(cells)
+    }
+
+    private suspend fun applyNearbyLocationFallback() {
+        val cellEst = estimateLocationFromCell()
+        val lastGps = loadLastNearbyGps()
+        val (lat, lon, label) = when {
+            cellEst != null -> Triple(cellEst.first, cellEst.second, lCtx().getString(R.string.nearby_center_cell))
+            lastGps != null -> Triple(lastGps.first, lastGps.second, lCtx().getString(R.string.nearby_center_last_gps))
+            else -> Triple(28.6329, 77.2196, lCtx().getString(R.string.nearby_center_default))
+        }
+        _uiState.update {
+            it.copy(
+                nearbyCenterLat = lat,
+                nearbyCenterLon = lon,
+                nearbyCenterLabel = label,
+            )
         }
     }
 
@@ -1982,6 +2106,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(isLoadingNearbyBuses = true, nearbyBusesError = null) }
             val fix = LocationHelper.fetchCurrentLocation(getApplication())
             if (fix != null) {
+                saveLastNearbyGps(fix.lat, fix.lon)
                 _uiState.update {
                     it.copy(
                         gpsFix = fix,
@@ -1991,14 +2116,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } else if (_uiState.value.nearbyCenterLat == null) {
-                // Fallback to Central Delhi (Connaught Place) if GPS is off and no stop selected
-                _uiState.update {
-                    it.copy(
-                        nearbyCenterLat = 28.6329,
-                        nearbyCenterLon = 77.2196,
-                        nearbyCenterLabel = lCtx().getString(R.string.nearby_center_default),
-                    )
-                }
+                applyNearbyLocationFallback()
             }
             restartNearbyBusesPolling()
         }
@@ -2219,9 +2337,31 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         pollingJob?.cancel()
         nearbyBusesJob?.cancel()
         loadMetroNetworkIfNeeded()
-        _uiState.update { it.copy(step = AppStep.ROUTE_MAP) }
+        _uiState.update {
+            it.copy(
+                step = AppStep.ROUTE_MAP,
+                focusedRouteMapVehicleId = null,
+                routeMapReturnStep = AppStep.ROUTE_DETAILS,
+            )
+        }
         TelemetryManager.trackEvent("route_map_opened", mapOf("route" to details.routeNumber))
         restartRouteMapPolling()
+    }
+
+    fun openApproachingBusMap(bus: ApproachingBusDto) {
+        val returnStep = _uiState.value.step
+        loadMetroNetworkIfNeeded()
+        _uiState.update {
+            it.copy(
+                selectedBus = null,
+                busDetails = null,
+                busDetailsError = null,
+                focusedRouteMapVehicleId = bus.vehicleId,
+                routeMapReturnStep = returnStep,
+            )
+        }
+        TelemetryManager.trackEvent("route_map_opened", mapOf("route" to bus.routeNumber, "vehicle_id" to bus.vehicleId))
+        openRouteDetails(bus.routeId, targetStep = AppStep.ROUTE_MAP)
     }
 
     fun refreshRouteMapNow() {
@@ -2263,7 +2403,17 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun backFromRouteMap() {
         routeMapPollingJob?.cancel()
-        _uiState.update { it.copy(step = AppStep.ROUTE_DETAILS) }
+        val target = _uiState.value.routeMapReturnStep
+        _uiState.update {
+            it.copy(
+                step = target,
+                focusedRouteMapVehicleId = null,
+                routeMapReturnStep = AppStep.ROUTE_DETAILS,
+            )
+        }
+        if (target == AppStep.MAIN_TRACK) {
+            restartPolling()
+        }
     }
 
     fun backFromRouteDetails() {

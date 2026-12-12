@@ -113,7 +113,6 @@ fun NearbyBusesMapScreen(
     onRequestGps: () -> Unit,
     onSelectRadius: (Int) -> Unit,
     onSelectFilter: (String) -> Unit,
-    onToggleMetroOverlay: () -> Unit,
     onBusClicked: (NearbyBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
 ) {
@@ -240,9 +239,9 @@ fun NearbyBusesMapScreen(
     fun syncStyle(style: Style) {
         if (!style.isFullyLoaded) return
 
-        // 0. Metro overlay lines & dots
+        // 0. Metro overlay lines & dots (always shown by default)
         val metroNet = latestMetro
-        val metroLineFeatures = if (latestShowMetro && metroNet != null) {
+        val metroLineFeatures = if (metroNet != null) {
             metroNet.lines.mapNotNull { ln ->
                 val pts = ln.points.mapNotNull { p -> if (p.size >= 2) Point.fromLngLat(p[1], p[0]) else null }
                 if (pts.size < 2) return@mapNotNull null
@@ -264,7 +263,7 @@ fun NearbyBusesMapScreen(
             )
         }
 
-        val metroStFeatures = if (latestShowMetro && metroNet != null) {
+        val metroStFeatures = if (metroNet != null) {
             metroNet.stations.map { st ->
                 Feature.fromGeometry(Point.fromLngLat(st.lon, st.lat)).apply {
                     addStringProperty("color", st.lines.firstOrNull()?.colorHex ?: "#0284C7")
@@ -596,45 +595,6 @@ fun NearbyBusesMapScreen(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                }
-            }
-
-            // Metro overlay toggle (TopEnd)
-            if (state.metroNetwork != null && state.metroNetwork.stations.isNotEmpty()) {
-                Surface(
-                    onClick = onToggleMetroOverlay,
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (state.showMetroOverlayOnMap) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f)
-                    } else {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (state.showMetroOverlayOnMap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                    shadowElevation = 3.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DirectionsSubway,
-                            contentDescription = null,
-                            tint = if (state.showMetroOverlayOnMap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.map_metro_toggle),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
                 }
             }
 

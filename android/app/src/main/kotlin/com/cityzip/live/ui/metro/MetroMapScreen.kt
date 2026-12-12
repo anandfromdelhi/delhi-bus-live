@@ -747,7 +747,10 @@ fun MetroSchematicCanvas(
 
     val canvasBg = if (isDark) Color(0xFF0E111D) else Color(0xFFF4F7FC)
     val casingColor = if (isDark) Color(0xFF0E111D) else Color(0xFFFFFFFF)
-    val labelPillBg = if (isDark) Color(0xDF181E30) else Color(0xEBFFFFFF)
+    val labelPillBg = if (isDark) Color(0xEA181E30) else Color(0xF5FFFFFF)
+    val labelBoxBorder = if (isDark) Color(0xFF475569) else Color(0xFFCBD5E1)
+    val labelBorderPx = with(density) { 1.dp.toPx() }
+    val renderedLabelRects = remember(schematic) { arrayOfNulls<Rect>(schematic.stations.size) }
     val interchangeBorder = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
     val interchangeFill = if (isDark) Color(0xFF151B2E) else Color(0xFFFFFFFF)
 
@@ -789,6 +792,17 @@ fun MetroSchematicCanvas(
                         },
                         onTap = { tap ->
                             if (viewportSize.width <= 0) return@detectTapGestures
+                            val boxSlopPx = with(density) { 4.dp.toPx() }
+                            for (i in measuredLabels.indices.reversed()) {
+                                val rect = renderedLabelRects.getOrNull(i) ?: continue
+                                if (labelAlphas.getOrElse(i) { 0f } <= 0.25f) continue
+                                if (tap.x in (rect.left - boxSlopPx)..(rect.right + boxSlopPx) &&
+                                    tap.y in (rect.top - boxSlopPx)..(rect.bottom + boxSlopPx)
+                                ) {
+                                    onStationTap(measuredLabels[i].station.stopId)
+                                    return@detectTapGestures
+                                }
+                            }
                             val hitThresholdPx = with(density) { 26.dp.toPx() }
                             var bestStation: MetroSchematicStationDto? = null
                             var bestDist = hitThresholdPx
@@ -925,10 +939,16 @@ fun MetroSchematicCanvas(
 
             for (i in measuredLabels.indices) {
                 val alpha = labelAlphas[i]
-                if (alpha <= 0.03f) continue
+                if (alpha <= 0.03f) {
+                    renderedLabelRects[i] = null
+                    continue
+                }
                 val m = measuredLabels[i]
                 val sp = projectPoint(m.station.x.toFloat(), m.station.y.toFloat(), scale, panOffset, viewportSize)
-                if (sp.x < -60f || sp.x > size.width + 60f || sp.y < -30f || sp.y > size.height + 30f) continue
+                if (sp.x < -60f || sp.x > size.width + 60f || sp.y < -30f || sp.y > size.height + 30f) {
+                    renderedLabelRects[i] = null
+                    continue
+                }
 
                 val pref = (targetVisibleAnchors[i] ?: lastAcceptedAnchors[i]).coerceIn(0, 7)
                 val (dx, dy) = anchorOffsets[pref]
@@ -945,11 +965,24 @@ fun MetroSchematicCanvas(
                 left = left.coerceIn(6f, (size.width - m.widthPx - 6f).coerceAtLeast(6f))
                 top = top.coerceIn(8f, (size.height - m.heightPx - 8f).coerceAtLeast(8f))
 
+                val boxLeft = left - pillPadX
+                val boxTop = top - pillPadY
+                val boxW = m.widthPx + pillPadX * 2f
+                val boxH = m.heightPx + pillPadY * 2f
+                renderedLabelRects[i] = Rect(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
+
                 drawRoundRect(
                     color = labelPillBg.copy(alpha = labelPillBg.alpha * alpha),
-                    topLeft = Offset(left - pillPadX, top - pillPadY),
-                    size = Size(m.widthPx + pillPadX * 2f, m.heightPx + pillPadY * 2f),
+                    topLeft = Offset(boxLeft, boxTop),
+                    size = Size(boxW, boxH),
                     cornerRadius = CornerRadius(pillRadius, pillRadius),
+                )
+                drawRoundRect(
+                    color = labelBoxBorder.copy(alpha = 0.85f * alpha),
+                    topLeft = Offset(boxLeft, boxTop),
+                    size = Size(boxW, boxH),
+                    cornerRadius = CornerRadius(pillRadius, pillRadius),
+                    style = Stroke(width = labelBorderPx),
                 )
                 drawText(
                     textLayoutResult = m.layout,

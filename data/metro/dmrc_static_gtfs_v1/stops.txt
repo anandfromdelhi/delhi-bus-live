@@ -16,9 +16,9 @@ stop_id,stop_code,stop_name,stop_desc,stop_lat,stop_lon
 15,,Keshav Puram,,28.688944,77.161774
 16,,Netaji Subash Place,,28.695637,77.152428
 17,,Kohat Enclave,,28.697943,77.140465
-18,,Pitampura,,28.70318,77.132355
-19,,Rohini East,,28.707941,77.125732
-20,,Rohini West,,28.715008,77.115746
+18,,Madhuban Chowk,,28.70318,77.132355
+19,,Rohini,,28.707941,77.125732
+20,,Dr. Baba Saheb Ambedkar Hospital,,28.715008,77.115746
 21,,Rithala,,28.720821,77.105042
 22,,Mundka,,28.682411,77.028282
 23,,Rajdhani Park,,28.682217,77.043869
@@ -51,7 +51,7 @@ stop_id,stop_code,stop_name,stop_desc,stop_lat,stop_lon
 50,,Rajiv Chowk,,28.632896,77.219574
 51,,Patel Chowk,,28.622967,77.212288
 52,,Central Secretariat,,28.614973,77.212029
-53,,Udyog Bhawan,,28.611525,77.210052
+53,,Seva Teerth Bhawan,,28.611525,77.210052
 54,,Lok Kalyan Marg,,28.597519,77.209122
 55,,Jorbagh,,28.587234,77.212662
 56,,Dilli Haat - INA,,28.575195,77.209473
@@ -111,7 +111,7 @@ stop_id,stop_code,stop_name,stop_desc,stop_lat,stop_lon
 110,,Uttam Nagar West,,28.621672,77.055664
 111,,Nawada,,28.620222,77.044991
 112,,Dwarka Mor,,28.619366,77.033188
-113,,Dwarka,,28.614899,77.022629
+113,,Dwarka-Kakrola,,28.614899,77.022629
 114,,Dwarka Sector - 14,,28.602232,77.02594
 115,,Dwarka Sector - 13,,28.59705,77.033043
 116,,Dwarka Sector - 12,,28.592234,77.040558
@@ -222,7 +222,7 @@ stop_id,stop_code,stop_name,stop_desc,stop_lat,stop_lon
 221,,Vinobapuri,,28.566179,77.249367
 222,,Ashram,,28.576065,77.25753
 223,,Sarai Kale Khan - Nizamuddin,,28.5889,77.253189
-224,,Mayur Vihar Pocket 1,,28.606598,77.296326
+224,,Shree Ram Mandir Mayur Vihar,,28.606598,77.296326
 225,,Shaheed Sthal (New Bus Adda),,28.670177,77.416031
 226,,Hindon River,,28.673508,77.40654
 227,,Arthala,,28.6772,77.391876

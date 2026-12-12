@@ -46,8 +46,11 @@ class CityZipApiClient {
     }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(70, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     suspend fun ping(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
@@ -382,38 +385,48 @@ class CityZipApiClient {
             reqBuilder.header("X-Install-Id", id)
         }
         val req = reqBuilder.build()
-        try {
-            client.newCall(req).execute().use { resp ->
-                val bodyStr = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    if (resp.code >= 500) {
-                        TelemetryManager.recordNonFatal(
-                            errorType = "ApiHttp${resp.code}",
-                            errorMessage = "GET ${req.url.encodedPath} -> HTTP ${resp.code}: ${bodyStr.take(200)}",
-                            contextMap = mapOf("path" to req.url.encodedPath, "code" to resp.code.toString()),
-                        )
+        var attempt = 0
+        while (true) {
+            try {
+                return@withContext client.newCall(req).execute().use { resp ->
+                    val bodyStr = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        if (resp.code >= 500) {
+                            TelemetryManager.recordNonFatal(
+                                errorType = "ApiHttp${resp.code}",
+                                errorMessage = "GET ${req.url.encodedPath} -> HTTP ${resp.code}: ${bodyStr.take(200)}",
+                                contextMap = mapOf("path" to req.url.encodedPath, "code" to resp.code.toString()),
+                            )
+                        }
+                        throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
                     }
-                    throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
+                    json.decodeFromString<T>(bodyStr)
                 }
-                json.decodeFromString<T>(bodyStr)
+            } catch (e: SerializationException) {
+                TelemetryManager.recordNonFatal(
+                    errorType = "ApiJsonParseError",
+                    errorMessage = "GET ${req.url.encodedPath}: ${e.message.orEmpty()}",
+                    throwable = e,
+                    contextMap = mapOf("path" to req.url.encodedPath),
+                )
+                throw e
+            } catch (e: SocketTimeoutException) {
+                if (attempt == 0) {
+                    attempt += 1
+                    kotlinx.coroutines.delay(400L)
+                    continue
+                }
+                TelemetryManager.recordNonFatal(
+                    errorType = "ApiTimeout",
+                    errorMessage = "GET ${req.url.encodedPath} timed out",
+                    throwable = e,
+                    contextMap = mapOf("path" to req.url.encodedPath),
+                )
+                throw e
             }
-        } catch (e: SerializationException) {
-            TelemetryManager.recordNonFatal(
-                errorType = "ApiJsonParseError",
-                errorMessage = "GET ${req.url.encodedPath}: ${e.message.orEmpty()}",
-                throwable = e,
-                contextMap = mapOf("path" to req.url.encodedPath),
-            )
-            throw e
-        } catch (e: SocketTimeoutException) {
-            TelemetryManager.recordNonFatal(
-                errorType = "ApiTimeout",
-                errorMessage = "GET ${req.url.encodedPath} timed out",
-                throwable = e,
-                contextMap = mapOf("path" to req.url.encodedPath),
-            )
-            throw e
         }
+        @Suppress("UNREACHABLE_CODE")
+        error("Unreachable")
     }
 
     private suspend inline fun <reified T> executePost(

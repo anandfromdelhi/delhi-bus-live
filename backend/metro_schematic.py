@@ -443,13 +443,13 @@ def _build_geometric_network(
         b_pts,
         _place_on_polyline(
             [pt_dwarka_21, pt_dwarka_corner, pt_dwarka],
-            sub(b_sids, "Dwarka Sector - 21", "Dwarka"),
+            sub(b_sids, "Dwarka Sector - 21", "Dwarka-Kakrola"),
             pos,
             fillet_indices={1},
             fillet_radius=20.0,
         ),
     )
-    _append_pts(b_pts, _place_on_polyline([pt_dwarka, pt_janakpuri_west], sub(b_sids, "Dwarka", "Janak Puri West"), pos))
+    _append_pts(b_pts, _place_on_polyline([pt_dwarka, pt_janakpuri_west], sub(b_sids, "Dwarka-Kakrola", "Janak Puri West"), pos))
     _append_pts(b_pts, _place_on_polyline([pt_janakpuri_west, pt_rajouri], sub(b_sids, "Janak Puri West", "Rajouri Garden"), pos))
     _append_pts(b_pts, _place_on_polyline([pt_rajouri, pt_kirti_nagar], sub(b_sids, "Rajouri Garden", "Kirti Nagar"), pos))
     _append_pts(b_pts, _place_on_polyline([pt_kirti_nagar, pt_rajiv_chowk], sub(b_sids, "Kirti Nagar", "Rajiv Chowk"), pos))
@@ -487,7 +487,7 @@ def _build_geometric_network(
     gd_sids = chain_map["G_DD"]
     line_pts["G_DD"] = _place_on_polyline(
         [pt_dwarka, pt_dhansa],
-        sub(gd_sids, "Dwarka", "Dhansa Bus Stand"),
+        sub(gd_sids, "Dwarka-Kakrola", "Dhansa Bus Stand"),
         pos,
     )
 

@@ -163,6 +163,7 @@
     <string name="chip_bus_route">Bus %1$s</string>
     <string name="tab_timeline">Timeline</string>
     <string name="btn_map_view">Map view</string>
+    <string name="btn_3d_navigation">3D Navigation</string>
     <string name="btn_track_view">Track view</string>
     <string name="btn_buy_ticket">Buy Ticket</string>
     <string name="btn_add_alert">Add Alert</string>
@@ -362,6 +363,8 @@
     <string name="nearby_map_title">Buses Near You</string>
     <string name="nearby_center_gps">Your GPS Location</string>
     <string name="nearby_center_default">Connaught Place</string>
+    <string name="nearby_center_cell">Estimated (Cell)</string>
+    <string name="nearby_center_last_gps">Last Location</string>
     <string name="nearby_buses_count">%1$d live buses within %2$s</string>
     <string name="nearby_filter_all">All</string>
     <string name="nearby_filter_ac">AC</string>

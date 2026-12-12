@@ -798,19 +798,47 @@ private fun MetroDelhiMapOverlayView(
     val mapView = rememberManagedMapView(styleUrl = styleUrl)
 
     fun fitCamera(map: MapLibreMap, animate: Boolean) {
-        val pts = latestRoute.legs.flatMap { lg ->
+        val stopPts = latestRoute.legs.flatMap { lg ->
             lg.stops.filter { it.lat != 0.0 && it.lon != 0.0 }
                 .map { clampLatLngToDelhiNcr(it.lat, it.lon) }
         }
-        if (pts.isEmpty()) return
-        val padPx = with(density) { 64.dp.roundToPx() }
-        val update = if (pts.size >= 2) {
-            val bounds = LatLngBounds.Builder().includes(pts).build()
-            CameraUpdateFactory.newLatLngBounds(bounds, padPx, padPx, padPx, padPx)
-        } else {
-            CameraUpdateFactory.newLatLngZoom(pts.first(), 13.5)
+        val polyPts = latestRoute.legs.flatMap { lg ->
+            lg.polyline.mapNotNull { p ->
+                if (p.size >= 2 && (p[0] != 0.0 || p[1] != 0.0)) {
+                    clampLatLngToDelhiNcr(p[0], p[1])
+                } else {
+                    null
+                }
+            }
         }
-        if (animate) map.animateCamera(update, 420) else map.moveCamera(update)
+        val fallbackPts = listOfNotNull(
+            if (latestFrom.lat != 0.0 || latestFrom.lon != 0.0) clampLatLngToDelhiNcr(latestFrom.lat, latestFrom.lon) else null,
+            if (latestTo.lat != 0.0 || latestTo.lon != 0.0) clampLatLngToDelhiNcr(latestTo.lat, latestTo.lon) else null,
+        )
+        val pts = (stopPts + polyPts).ifEmpty { fallbackPts }
+        if (pts.isEmpty()) return
+
+        fun applyUpdate() {
+            val padPx = with(density) { 56.dp.roundToPx() }
+            val update = if (pts.size >= 2) {
+                val bounds = LatLngBounds.Builder().includes(pts).build()
+                CameraUpdateFactory.newLatLngBounds(bounds, padPx, padPx, padPx, padPx)
+            } else {
+                CameraUpdateFactory.newLatLngZoom(pts.first(), 13.5)
+            }
+            if (animate) map.animateCamera(update, 420) else map.moveCamera(update)
+            lastFittedRouteId = latestRoute.routeId
+        }
+
+        if (mapView.width > 0 && mapView.height > 0) {
+            applyUpdate()
+        } else {
+            mapView.post {
+                if (mapView.width > 0 && mapView.height > 0) {
+                    applyUpdate()
+                }
+            }
+        }
     }
 
     fun syncStyle(style: Style) {
@@ -921,7 +949,6 @@ private fun MetroDelhiMapOverlayView(
         }
         if (map != null && lastFittedRouteId != route.routeId) {
             fitCamera(map, animate = lastFittedRouteId != null)
-            lastFittedRouteId = route.routeId
         }
     }
 
@@ -939,7 +966,6 @@ private fun MetroDelhiMapOverlayView(
                             syncStyle(loadedStyle)
                             if (lastFittedRouteId != latestRoute.routeId) {
                                 fitCamera(map, animate = false)
-                                lastFittedRouteId = latestRoute.routeId
                             }
                         }
                     }

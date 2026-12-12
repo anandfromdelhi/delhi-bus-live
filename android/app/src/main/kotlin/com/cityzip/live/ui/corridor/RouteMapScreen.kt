@@ -83,6 +83,8 @@ private const val RM_METRO_ST_SRC = "rm-metro-st-src"
 private const val RM_METRO_ST_LAYER = "rm-metro-st-layer"
 private const val RM_ROUTE_SRC = "rm-route-line-src"
 private const val RM_ROUTE_LAYER = "rm-route-line-layer"
+private const val RM_ROUTE_GLOW_SRC = "rm-route-glow-src"
+private const val RM_ROUTE_GLOW_LAYER = "rm-route-glow-layer"
 private const val RM_TERMINAL_SRC = "rm-terminal-src"
 private const val RM_TERMINAL_RING_LAYER = "rm-terminal-ring-layer"
 private const val RM_TERMINAL_DOT_LAYER = "rm-terminal-dot-layer"
@@ -165,13 +167,24 @@ fun RouteMapScreen(
     val polylineSegments = remember(details?.polyline) {
         buildRouteMapPolylineSegments(details?.polyline.orEmpty())
     }
-    val busMarkers = remember(details?.routeNumber, details?.activeVehicles, selectedVehicle?.vehicleId) {
+    val busMarkers = remember(
+        details?.routeNumber,
+        details?.activeVehicles,
+        state.focusedRouteMapVehicleId,
+        selectedVehicle?.vehicleId,
+    ) {
         if (details == null) {
             emptyList()
         } else {
+            val focusedId = state.focusedRouteMapVehicleId
+            val vehiclesToShow = if (focusedId != null) {
+                details.activeVehicles.filter { it.vehicleId == focusedId }
+            } else {
+                details.activeVehicles
+            }
             collectRouteMapBusMarkers(
                 routeNumber = details.routeNumber,
-                activeVehicles = details.activeVehicles,
+                activeVehicles = vehiclesToShow,
                 selectedVehicleId = selectedVehicle?.vehicleId,
             )
         }
@@ -300,6 +313,21 @@ fun RouteMapScreen(
             )
         }
 
+        // 1b. Subtle directional white glow layer along route
+        if (style.getSourceAs<GeoJsonSource>(RM_ROUTE_GLOW_SRC) == null) {
+            style.addSource(GeoJsonSource(RM_ROUTE_GLOW_SRC, FeatureCollection.fromFeatures(emptyList())))
+            style.addLayer(
+                LineLayer(RM_ROUTE_GLOW_LAYER, RM_ROUTE_GLOW_SRC).withProperties(
+                    PropertyFactory.lineColor("#FFFFFF"),
+                    PropertyFactory.lineWidth(6.5f),
+                    PropertyFactory.lineBlur(3.0f),
+                    PropertyFactory.lineOpacity(0.62f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                )
+            )
+        }
+
         // 2. Route start & end terminal dots
         val startPt = latestSegments.firstOrNull()?.firstOrNull()
         val endPt = latestSegments.lastOrNull()?.lastOrNull()
@@ -404,6 +432,67 @@ fun RouteMapScreen(
         if (map != null && routeId != null && routeId != lastFittedRouteId && (polylineSegments.isNotEmpty() || busMarkers.isNotEmpty())) {
             fitCamera(map, animate = lastFittedRouteId != null)
             lastFittedRouteId = routeId
+        }
+    }
+
+    // Subtle moving white glow along route direction (origin -> destination)
+    LaunchedEffect(polylineSegments, activeStyleRef) {
+        val style = activeStyleRef ?: return@LaunchedEffect
+        val flatPts = polylineSegments.flatten()
+        if (flatPts.size < 2) {
+            style.getSourceAs<GeoJsonSource>(RM_ROUTE_GLOW_SRC)
+                ?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            return@LaunchedEffect
+        }
+        val cumDist = DoubleArray(flatPts.size)
+        for (i in 1 until flatPts.size) {
+            val (lat0, lon0) = flatPts[i - 1]
+            val (lat1, lon1) = flatPts[i]
+            val dx = (lon1 - lon0) * 97_800.0
+            val dy = (lat1 - lat0) * 111_132.0
+            cumDist[i] = cumDist[i - 1] + kotlin.math.hypot(dx, dy)
+        }
+        val totalLen = cumDist.last()
+        if (totalLen <= 10.0) return@LaunchedEffect
+
+        val windowLen = (totalLen * 0.08).coerceIn(120.0, 900.0)
+        var progress = 0.0
+        while (true) {
+            val head = progress * (totalLen + windowLen)
+            val tail = (head - windowLen).coerceAtLeast(0.0)
+            val clampedHead = head.coerceAtMost(totalLen)
+            val slicePts = mutableListOf<Point>()
+            if (clampedHead > tail + 1.0) {
+                for (i in 0 until flatPts.size - 1) {
+                    val d0 = cumDist[i]
+                    val d1 = cumDist[i + 1]
+                    if (d1 < tail || d0 > clampedHead) continue
+                    val span = (d1 - d0).coerceAtLeast(1e-6)
+                    val p0 = flatPts[i]
+                    val p1 = flatPts[i + 1]
+                    if (slicePts.isEmpty()) {
+                        val tStart = ((tail - d0) / span).coerceIn(0.0, 1.0)
+                        val sLat = p0.first + tStart * (p1.first - p0.first)
+                        val sLon = p0.second + tStart * (p1.second - p0.second)
+                        slicePts.add(Point.fromLngLat(sLon, sLat))
+                    }
+                    val tEnd = ((clampedHead - d0) / span).coerceIn(0.0, 1.0)
+                    val eLat = p0.first + tEnd * (p1.first - p0.first)
+                    val eLon = p0.second + tEnd * (p1.second - p0.second)
+                    slicePts.add(Point.fromLngLat(eLon, eLat))
+                }
+            }
+            val fc = if (slicePts.size >= 2) {
+                FeatureCollection.fromFeatures(listOf(Feature.fromGeometry(LineString.fromLngLats(slicePts))))
+            } else {
+                FeatureCollection.fromFeatures(emptyList())
+            }
+            if (style.isFullyLoaded) {
+                style.getSourceAs<GeoJsonSource>(RM_ROUTE_GLOW_SRC)?.setGeoJson(fc)
+            }
+            progress += 0.011
+            if (progress > 1.0) progress = 0.0
+            kotlinx.coroutines.delay(33L)
         }
     }
 

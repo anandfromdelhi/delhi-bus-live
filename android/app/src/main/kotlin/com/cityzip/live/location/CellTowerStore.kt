@@ -230,6 +230,30 @@ class CellTowerStore(
     }
 
     /**
+     * Estimates raw (lat, lon) from currently observed cell towers using stored centroids.
+     */
+    @Synchronized
+    fun estimateLatLon(observedCells: List<ObservedCell>): Pair<Double, Double>? {
+        if (observedCells.isEmpty() || recordsByKey.isEmpty()) return null
+        var weightedLat = 0.0
+        var weightedLon = 0.0
+        var totalWeight = 0.0
+        for (cell in observedCells) {
+            val rec = recordsByKey[cell.key] ?: continue
+            if (rec.meanLat == 0.0 && rec.meanLon == 0.0) continue
+            val signalFactor = ((cell.dbm + 120).coerceIn(10, 75)) / 75.0
+            val regBoost = if (cell.isRegistered) 2.2 else 1.0
+            val precisionWeight = (500.0 / rec.spreadRadiusM.coerceAtLeast(150.0)).coerceIn(0.25, 2.0)
+            val w = signalFactor * regBoost * precisionWeight
+            weightedLat += rec.meanLat * w
+            weightedLon += rec.meanLon * w
+            totalWeight += w
+        }
+        if (totalWeight <= 0.0) return null
+        return (weightedLat / totalWeight) to (weightedLon / totalWeight)
+    }
+
+    /**
      * Merges crowdsourced towers downloaded for the active route.
      * Downloaded entries keep pendingUpload = false so they are not echoed back to the server.
      */

@@ -416,6 +416,7 @@ fun CorridorRoute(
         onSelectRouteSearchItem = { item -> viewModel.openRouteDetails(item.routeId) },
         onFlipRouteDirection = viewModel::flipRouteDetailsDirection,
         onOpenRouteMap = viewModel::openRouteMap,
+        onOpenApproachingBusMap = viewModel::openApproachingBusMap,
         onRefreshRouteMap = viewModel::refreshRouteMapNow,
         onBackFromRouteDetails = viewModel::backFromRouteDetails,
         onBackFromRouteMap = viewModel::backFromRouteMap,
@@ -482,6 +483,7 @@ fun CorridorScreen(
     onBusClick: (ApproachingBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
     onToggleBusAlarm: (ApproachingBusDto) -> Unit,
+    onOpenApproachingBusMap: (ApproachingBusDto) -> Unit = {},
     onClearWatchedAlarm: () -> Unit,
     onStartJourney: (List<String>, StopDto?) -> Unit,
     onSelectJourneyRouteOption: (JourneyRouteOptionDto) -> Unit,
@@ -601,7 +603,6 @@ fun CorridorScreen(
                 onRequestGps = onRequestNearbyGps,
                 onSelectRadius = onSelectNearbyRadius,
                 onSelectFilter = onSelectNearbyFilter,
-                onToggleMetroOverlay = onToggleMetroOverlay,
                 onBusClicked = onNearbyBusClick,
                 onDismissBusDetails = onDismissNearbyBusDetails,
             )
@@ -787,6 +788,7 @@ fun CorridorScreen(
                 watchedAlarm = state.watchedAlarm,
                 useExpectedBusLocation = state.useExpectedBusLocation,
                 onToggleAlarm = { onToggleBusAlarm(state.selectedBus) },
+                onOpenMapView = { onOpenApproachingBusMap(state.selectedBus) },
             )
         }
     }
@@ -3075,6 +3077,7 @@ internal fun BusDetailsSheetContent(
     watchedAlarm: WatchedBusAlarm?,
     useExpectedBusLocation: Boolean,
     onToggleAlarm: () -> Unit,
+    onOpenMapView: (() -> Unit)? = null,
     showAlarmButton: Boolean = true,
     showEtaToStop: Boolean = true,
 ) {
@@ -3321,6 +3324,41 @@ internal fun BusDetailsSheetContent(
                         label = stringResource(R.string.label_last_stop),
                         value = lastStopFull,
                     )
+
+                    if (onOpenMapView != null) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenMapView()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Map,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.btn_map_view),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
 
                     if (showAlarmButton) {
                         Surface(
