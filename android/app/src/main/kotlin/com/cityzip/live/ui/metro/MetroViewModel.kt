@@ -56,7 +56,7 @@ data class MetroUiState(
     val journeyViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
 )
 
-private const val SCHEMATIC_CACHE_FILE = "metro_schematic_cache_v2.json"
+private const val SCHEMATIC_CACHE_FILE = "metro_schematic_cache_v3.json"
 private const val SCHEMATIC_ASSET_FILE = "metro_schematic_fallback.json"
 
 class MetroViewModel(application: Application) : AndroidViewModel(application) {
@@ -120,17 +120,26 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun loadLocalSchematic(): MetroSchematicResponse? = withContext(Dispatchers.IO) {
         val ctx = getApplication<Application>()
-        val cachedFile = File(ctx.filesDir, SCHEMATIC_CACHE_FILE)
-        if (cachedFile.isFile) {
-            runCatching {
-                json.decodeFromString<MetroSchematicResponse>(cachedFile.readText())
-            }.getOrNull()?.takeIf { it.stations.isNotEmpty() }?.let { return@withContext it }
-        }
-        runCatching {
+        val assetSchematic = runCatching {
             ctx.assets.open(SCHEMATIC_ASSET_FILE).bufferedReader().use { reader ->
                 json.decodeFromString<MetroSchematicResponse>(reader.readText())
             }
         }.getOrNull()?.takeIf { it.stations.isNotEmpty() }
+
+        val cachedFile = File(ctx.filesDir, SCHEMATIC_CACHE_FILE)
+        val cachedSchematic = if (cachedFile.isFile) {
+            runCatching {
+                json.decodeFromString<MetroSchematicResponse>(cachedFile.readText())
+            }.getOrNull()?.takeIf { it.stations.isNotEmpty() }
+        } else {
+            null
+        }
+
+        when {
+            cachedSchematic != null && assetSchematic != null ->
+                if (cachedSchematic.stations.size > assetSchematic.stations.size) cachedSchematic else assetSchematic
+            else -> cachedSchematic ?: assetSchematic
+        }
     }
 
     private suspend fun saveSchematicToCache(data: MetroSchematicResponse) = withContext(Dispatchers.IO) {
