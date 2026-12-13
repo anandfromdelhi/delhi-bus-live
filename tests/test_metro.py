@@ -25,8 +25,9 @@ def test_metro_index_loads_stations_gates_and_routes() -> None:
         pathways_dir=s.metro_pathways_dir,
     )
     assert metro is not None
-    assert len(metro.stations) == 262
+    assert len(metro.stations) == 274
     assert len(metro.line_shapes) >= 10
+    assert "527" in metro.stations and metro.stations["527"].name == "Yamuna Vihar"
 
     # Rajiv Chowk is an interchange with exit gates matched
     rc = metro.stations["50"]
@@ -158,7 +159,7 @@ def test_metro_endpoints_return_network_nearby_and_search() -> None:
         assert net.status_code == 200
         body = net.json()
         assert len(body["lines"]) >= 10
-        assert len(body["stations"]) == 262
+        assert len(body["stations"]) == 274
 
         near = client.get("/api/metro/stations/nearby?lat=28.6329&lon=77.2196&radius_m=600")
         assert near.status_code == 200
@@ -174,8 +175,11 @@ def test_metro_endpoints_return_network_nearby_and_search() -> None:
         schem = client.get("/api/metro/schematic")
         assert schem.status_code == 200
         s_body = schem.json()
-        assert len(s_body["stations"]) == 262
-        assert len(s_body["lines"]) >= 12
+        assert len(s_body["stations"]) == 274
+        assert len(s_body["lines"]) >= 14
+        assert any(st["name"] == "Yamuna Vihar" for st in s_body["stations"])
+        assert any(st["name"] == "Krishna Park Extension" for st in s_body["stations"])
+        assert any(st["name"] == "Deepali Chowk" for st in s_body["stations"])
         assert all(0.0 <= st["x"] <= 1000.0 and 0.0 <= st["y"] <= 1000.0 for st in s_body["stations"])
 
         # Every station must lie directly on every line polyline containing it (no floating stops)

@@ -29,7 +29,10 @@ _PRIMARY_CHAIN_KEYS: tuple[str, ...] = (
     "G_DD",   # Gray: Dwarka -> Dhansa Bus Stand
     "V_KR",   # Violet: Kashmere Gate -> Raja Nahar Singh
     "P_MS",   # Pink: Majlis Park -> Shiv Vihar (Ring circle + spurs)
+    "P_MM",   # Pink Ring Completion: Majlis Park -> Yamuna Vihar -> Maujpur - Babarpur
     "M_JB",   # Magenta: Janak Puri West -> Botanical Garden (Concentric outer arc)
+    "M_JK",   # Magenta West Extension: Krishna Park Extension -> Janak Puri West
+    "M_DM",   # Magenta North Phase 4: Deepali Chowk -> Majlis Park
     "O_DN",   # Airport Express: Dwarka Sec 21 -> New Delhi
     "A_NN",   # Aqua North: Noida Sec 51 -> Noida Sec 142
     "A_ND",   # Aqua South: Noida Sec 142 -> Depot Station
@@ -276,10 +279,19 @@ def _extract_line_chains(gtfs_dir: Path) -> list[dict[str, Any]]:
         merged_aqua = a_nn + (a_nd[1:] if a_nd and a_nd[0] == a_nn[-1] else a_nd)
         chains.append({"chain_id": "AQUA_MAIN", "line_key": "AQUA", "station_ids": merged_aqua})
 
-    for short in ("R_RS", "Y_HS", "B_DN", "G_IB", "G_DD", "V_KR", "P_MS", "M_JB", "O_DN", "R_SP"):
+    for short in ("R_RS", "Y_HS", "B_DN", "G_IB", "G_DD", "V_KR", "P_MS", "P_MM", "M_DM", "O_DN", "R_SP"):
         if short in by_short:
             lk, sids = by_short[short]
             chains.append({"chain_id": short, "line_key": lk, "station_ids": sids})
+
+    # Merge Magenta West extension (M_JK: Krishna Park Extension -> Janak Puri West) into M_JB
+    if "M_JB" in by_short:
+        lk, jb_sids = by_short["M_JB"]
+        if "M_JK" in by_short:
+            jk_sids = by_short["M_JK"][1]
+            if jk_sids and jb_sids and jk_sids[-1] == jb_sids[0]:
+                jb_sids = jk_sids[:-1] + jb_sids
+        chains.append({"chain_id": "M_JB", "line_key": lk, "station_ids": jb_sids})
 
     # Blue branch tail: from Yamuna Bank -> Vaishali
     if "B_DV" in by_short and "B_DN" in by_short:
@@ -362,6 +374,7 @@ def _build_geometric_network(
     pt_karkarduma = _circle_pt(center, _R_PINK, -15.0)
     pt_south_campus = _circle_pt(center, _R_PINK, 135.0)
 
+    pt_krishna_park = _circle_pt(center, _R_MAG, 172.0)
     pt_janakpuri_west = _solve_ray_circle(pt_rajouri, (-inv_sqrt2, inv_sqrt2), center, _R_MAG)
     pt_hauz_khas = (_CX, _CY + _R_MAG)
     pt_kalkaji = _solve_ray_circle(pt_central_sec, (inv_sqrt2, inv_sqrt2), center, _R_MAG)
@@ -546,15 +559,31 @@ def _build_geometric_network(
     _append_pts(p_pts, _place_on_polyline([pt_welcome, pt_shiv_vihar], sub(p_sids, "Welcome", "Shiv Vihar"), pos))
     line_pts["P_MS"] = p_pts
 
-    # 9. MAGENTA LINE (Concentric outer semi-circle R = 300: Janak Puri West -> Hauz Khas -> Kalkaji Mandir -> Botanical Garden)
+    # 8b. PINK LINE RING COMPLETION (Majlis Park -> Burari -> ... -> Yamuna Vihar -> Maujpur - Babarpur)
+    if "P_MM" in chain_map:
+        p_mm_sids = chain_map["P_MM"]
+        pt_maujpur = pos[name_to_sid["Maujpur - Babarpur"]]
+        pt_pink_ring_bend = (pt_welcome[0] - (pt_maujpur[1] - pt_majlis_park[1]), pt_majlis_park[1])
+        line_pts["P_MM"] = _place_on_polyline(
+            [pt_majlis_park, pt_pink_ring_bend, pt_maujpur],
+            p_mm_sids,
+            pos,
+            fillet_indices={1},
+            fillet_radius=24.0,
+        )
+
+    # 9. MAGENTA LINE (Concentric outer semi-circle R = 300: Krishna Park Ext -> Janak Puri West -> Hauz Khas -> Kalkaji Mandir -> Botanical Garden)
     m_sids = chain_map["M_JB"]
     m_pts: list[tuple[float, float]] = []
     mag_stops = [
+        ("Krishna Park Extension", pt_krishna_park),
         ("Janak Puri West", pt_janakpuri_west),
         ("Hauz Khas", pt_hauz_khas),
         ("Kalkaji Mandir", pt_kalkaji),
         ("Botanical Garden", pt_botanical),
     ]
+    if name_to_sid.get("Krishna Park Extension") not in m_sids:
+        mag_stops = mag_stops[1:]
     for k in range(len(mag_stops) - 1):
         s_name, s_pt = mag_stops[k]
         e_name, e_pt = mag_stops[k + 1]
@@ -562,6 +591,18 @@ def _build_geometric_network(
         a1 = _unwrap_deg(a0, _circle_deg(center, e_pt), ccw=True)
         _append_pts(m_pts, _place_on_arc(center, _R_MAG, a0, a1, sub(m_sids, s_name, e_name), pos))
     line_pts["M_JB"] = m_pts
+
+    # 9b. MAGENTA LINE NORTH PHASE 4 (Deepali Chowk -> Madhuban Chowk -> Haiderpur Badli Mor -> Majlis Park)
+    if "M_DM" in chain_map:
+        m_dm_sids = chain_map["M_DM"]
+        pt_madhuban = pos[name_to_sid["Madhuban Chowk"]]
+        pt_haiderpur_bm = pos[name_to_sid["Haiderpur Badli Mor"]]
+        pt_deepali = (pt_madhuban[0] - 32.0, pt_madhuban[1] + 32.0)
+        m_dm_pts: list[tuple[float, float]] = []
+        _append_pts(m_dm_pts, _place_on_polyline([pt_deepali, pt_madhuban], sub(m_dm_sids, "Deepali Chowk", "Madhuban Chowk"), pos))
+        _append_pts(m_dm_pts, _place_on_polyline([pt_madhuban, pt_haiderpur_bm], sub(m_dm_sids, "Madhuban Chowk", "Haiderpur Badli Mor"), pos))
+        _append_pts(m_dm_pts, _place_on_polyline([pt_haiderpur_bm, pt_majlis_park], sub(m_dm_sids, "Haiderpur Badli Mor", "Majlis Park"), pos))
+        line_pts["M_DM"] = m_dm_pts
 
     # 10. AIRPORT EXPRESS (Dwarka Sec 21 -> rounded 0°/45° -> Dhaula Kuan -> rounded 45° NE -> New Delhi)
     o_sids = chain_map["O_DN"]

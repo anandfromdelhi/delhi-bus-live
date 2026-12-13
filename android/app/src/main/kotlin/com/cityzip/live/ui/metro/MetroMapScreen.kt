@@ -1,5 +1,8 @@
 package com.cityzip.live.ui.metro
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -89,6 +92,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal fun parseMetroColor(hex: String, fallback: Color = Color(0xFF0284C7)): Color {
@@ -418,10 +422,24 @@ fun MetroSchematicCanvas(
     val textMeasurer = rememberTextMeasurer()
     val scope = rememberCoroutineScope()
 
+    val minZoom = 0.95f
+    val maxZoom = 6.8f
+    val noMoreZoomText = stringResource(R.string.metro_no_more_zoom)
+    val minZoomText = stringResource(R.string.metro_min_zoom_reached)
+
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var scale by remember { mutableFloatStateOf(1.15f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var hasInitializedCamera by remember { mutableStateOf(false) }
+    var zoomLimitMessage by remember { mutableStateOf<String?>(null) }
+    var zoomLimitNoticeSeq by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(zoomLimitNoticeSeq) {
+        if (zoomLimitNoticeSeq > 0) {
+            delay(1500L)
+            zoomLimitMessage = null
+        }
+    }
 
     val canvasW = schematic.canvasWidth.toFloat().coerceAtLeast(100f)
     val canvasH = schematic.canvasHeight.toFloat().coerceAtLeast(100f)
@@ -432,7 +450,7 @@ fun MetroSchematicCanvas(
     }
 
     fun clampTransform(rawScale: Float, rawPan: Offset, vp: IntSize): Pair<Float, Offset> {
-        val clampedScale = rawScale.coerceIn(0.95f, 6.8f)
+        val clampedScale = rawScale.coerceIn(minZoom, maxZoom)
         if (vp.width <= 0 || vp.height <= 0) return clampedScale to rawPan
         val bs = baseScaleFor(vp)
         val eff = bs * clampedScale
@@ -764,11 +782,19 @@ fun MetroSchematicCanvas(
                         if (viewportSize.width <= 0 || viewportSize.height <= 0) return@detectTransformGestures
                         val oldScale = scale
                         val newScaleCandidate = oldScale * zoom
-                        val factor = if (oldScale > 0f) newScaleCandidate / oldScale else 1f
+                        val clampedScale = newScaleCandidate.coerceIn(minZoom, maxZoom)
+                        if (oldScale >= maxZoom - 0.01f && zoom > 1.02f) {
+                            zoomLimitMessage = noMoreZoomText
+                            zoomLimitNoticeSeq++
+                        } else if (oldScale <= minZoom + 0.01f && zoom < 0.98f) {
+                            zoomLimitMessage = minZoomText
+                            zoomLimitNoticeSeq++
+                        }
+                        val factor = if (oldScale > 0f) clampedScale / oldScale else 1f
                         val vpCenter = Offset(viewportSize.width * 0.5f, viewportSize.height * 0.5f)
                         val relCentroid = centroid - vpCenter
                         val newPanCandidate = relCentroid - (relCentroid - panOffset) * factor + pan
-                        val (cs, cp) = clampTransform(newScaleCandidate, newPanCandidate, viewportSize)
+                        val (cs, cp) = clampTransform(clampedScale, newPanCandidate, viewportSize)
                         scale = cs
                         panOffset = cp
                     }
@@ -1005,7 +1031,14 @@ fun MetroSchematicCanvas(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 IconButton(
                     onClick = {
-                        val (cs, cp) = clampTransform(scale * 1.35f, panOffset * 1.35f, viewportSize)
+                        if (scale >= maxZoom - 0.01f) {
+                            zoomLimitMessage = noMoreZoomText
+                            zoomLimitNoticeSeq++
+                            return@IconButton
+                        }
+                        val targetScale = (scale * 1.35f).coerceIn(minZoom, maxZoom)
+                        val factor = if (scale > 0f) targetScale / scale else 1f
+                        val (cs, cp) = clampTransform(targetScale, panOffset * factor, viewportSize)
                         scale = cs
                         panOffset = cp
                     },
@@ -1015,7 +1048,14 @@ fun MetroSchematicCanvas(
                 }
                 IconButton(
                     onClick = {
-                        val (cs, cp) = clampTransform(scale / 1.35f, panOffset / 1.35f, viewportSize)
+                        if (scale <= minZoom + 0.01f) {
+                            zoomLimitMessage = minZoomText
+                            zoomLimitNoticeSeq++
+                            return@IconButton
+                        }
+                        val targetScale = (scale / 1.35f).coerceIn(minZoom, maxZoom)
+                        val factor = if (scale > 0f) targetScale / scale else 1f
+                        val (cs, cp) = clampTransform(targetScale, panOffset * factor, viewportSize)
                         scale = cs
                         panOffset = cp
                     },
@@ -1046,6 +1086,29 @@ fun MetroSchematicCanvas(
                 ) {
                     Icon(Icons.Filled.MyLocation, contentDescription = stringResource(R.string.metro_reset_view))
                 }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = zoomLimitMessage != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 24.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+                shadowElevation = 4.dp,
+            ) {
+                Text(
+                    text = zoomLimitMessage.orEmpty(),
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
             }
         }
     }

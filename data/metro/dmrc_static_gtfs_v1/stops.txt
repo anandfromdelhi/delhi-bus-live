@@ -261,3 +261,15 @@ stop_id,stop_code,stop_name,stop_desc,stop_lat,stop_lon
 518,,Delta 1,,28.478374,77.525581
 519,,GNIDA Office,,28.484531,77.536621
 520,,Depot Station,,28.488651,77.544075
+521,,Burari,,28.72986,77.19689
+522,,Jharoda Majra,,28.72477,77.21109
+523,,Jagatpur - Wazirabad,,28.72118,77.22089
+524,,Nanaksar - Sonia Vihar,,28.7115,77.2445
+525,,Khajuri Khas,,28.70515,77.25446
+526,,Bhajanpura,,28.70363,77.2615
+527,,Yamuna Vihar,,28.70233,77.27479
+528,,Krishna Park Extension,,28.6384,77.0829
+529,,Deepali Chowk,,28.698,77.1179
+530,,Uttari Pitampura - Prashant Vihar,,28.71268,77.13846
+531,,Haiderpur Village,,28.7249,77.1425
+532,,Bhalaswa,,28.7368,77.1653

@@ -56,7 +56,7 @@ data class MetroUiState(
     val journeyViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
 )
 
-private const val SCHEMATIC_CACHE_FILE = "metro_schematic_cache_v1.json"
+private const val SCHEMATIC_CACHE_FILE = "metro_schematic_cache_v2.json"
 private const val SCHEMATIC_ASSET_FILE = "metro_schematic_fallback.json"
 
 class MetroViewModel(application: Application) : AndroidViewModel(application) {

@@ -414,6 +414,8 @@
     <string name="metro_plan_journey_fab">यात्रा प्लान करें</string>
     <string name="metro_zoom_in">ज़ूम इन</string>
     <string name="metro_zoom_out">ज़ूम आउट</string>
+    <string name="metro_no_more_zoom">और ज़ूम नहीं</string>
+    <string name="metro_min_zoom_reached">न्यूनतम ज़ूम</string>
     <string name="metro_reset_view">मैप रीसेट करें</string>
     <string name="metro_tap_hint">समय और एग्ज़िट गेट देखने के लिए किसी भी स्टेशन पर टैप करें</string>
     <string name="metro_station_interchange">इंटरचेंज</string>
