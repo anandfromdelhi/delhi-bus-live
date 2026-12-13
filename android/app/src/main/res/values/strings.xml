@@ -457,8 +457,18 @@
     <string name="scan_grant_camera">Allow Camera</string>
     <string name="scan_detected_matches">Tap a match to select:</string>
     <string name="scan_scanning_hint">Align text inside the frame…</string>
+    <string name="scan_hold_steady_candidate">Hold steady… reading %1$s</string>
+    <string name="scan_processing_capture">Scanning captured image…</string>
+    <string name="scan_best_match">Best match</string>
+    <string name="scan_tap_for_route_info">Tap to view route info</string>
+    <string name="scan_tap_for_station">Tap to select station</string>
+    <string name="scan_other_matches">Other possible matches:</string>
+    <string name="scan_no_route_found">No route number detected in frame</string>
+    <string name="scan_no_station_found">No station name detected in frame</string>
+    <string name="scan_retake">Scan Again</string>
     <string name="cd_scan_bus_board">Scan bus board</string>
     <string name="cd_scan_metro_sign">Scan metro station sign</string>
+    <string name="cd_capture_scan">Capture and scan</string>
     <string name="cd_toggle_flash">Toggle flashlight</string>
     <string name="cd_close">Close</string>
 </resources>

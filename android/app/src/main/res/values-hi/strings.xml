@@ -457,8 +457,18 @@
     <string name="scan_grant_camera">कैमरा अनुमति दें</string>
     <string name="scan_detected_matches">चुनने के लिए परिणाम पर टैप करें:</string>
     <string name="scan_scanning_hint">टेक्स्ट को फ्रेम के अंदर रखें…</string>
+    <string name="scan_hold_steady_candidate">स्थिर रखें… %1$s पढ़ा जा रहा है</string>
+    <string name="scan_processing_capture">कैप्चर की गई छवि स्कैन हो रही है…</string>
+    <string name="scan_best_match">सर्वोत्तम मिलान</string>
+    <string name="scan_tap_for_route_info">रूट जानकारी देखने के लिए टैप करें</string>
+    <string name="scan_tap_for_station">स्टेशन चुनने के लिए टैप करें</string>
+    <string name="scan_other_matches">अन्य संभावित मिलान:</string>
+    <string name="scan_no_route_found">फ़्रेम में कोई रूट नंबर नहीं मिला</string>
+    <string name="scan_no_station_found">फ़्रेम में कोई स्टेशन नाम नहीं मिला</string>
+    <string name="scan_retake">फिर से स्कैन करें</string>
     <string name="cd_scan_bus_board">बस बोर्ड स्कैन करें</string>
     <string name="cd_scan_metro_sign">मेट्रो स्टेशन साइन स्कैन करें</string>
+    <string name="cd_capture_scan">फ़ोटो खींचें और स्कैन करें</string>
     <string name="cd_toggle_flash">फ्लैशलाइट चालू/बंद करें</string>
     <string name="cd_close">बंद करें</string>
 </resources>
