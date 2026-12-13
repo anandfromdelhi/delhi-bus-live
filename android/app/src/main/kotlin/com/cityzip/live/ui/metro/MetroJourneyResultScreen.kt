@@ -29,10 +29,16 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.DoorFront
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -41,6 +47,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -66,19 +73,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.cityzip.live.R
+import com.cityzip.live.location.JourneyEstimateSnapshot
+import com.cityzip.live.model.JourneyPositionSource
+import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.MetroJourneyLegDto
 import com.cityzip.live.model.MetroJourneyResponse
 import com.cityzip.live.model.MetroJourneyRouteOptionDto
 import com.cityzip.live.model.MetroJourneyViewMode
 import com.cityzip.live.model.MetroSchematicResponse
 import com.cityzip.live.model.MetroStationDetailsResponse
+import com.cityzip.live.model.TransitMode
+import com.cityzip.live.notifications.ActiveJourneySession
 import com.cityzip.live.ui.corridor.OPENFREEMAP_DARK_STYLE
 import com.cityzip.live.ui.corridor.OPENFREEMAP_LIBERTY_STYLE
 import com.cityzip.live.ui.corridor.clampLatLngToDelhiNcr
 import com.cityzip.live.ui.corridor.configureDelhiNcrMap
 import com.cityzip.live.ui.corridor.createMapPointerPillBitmap
 import com.cityzip.live.ui.corridor.rememberManagedMapView
+import com.cityzip.live.ui.journey.ArrivalConfirmBanner
+import com.cityzip.live.ui.journey.FloatingBubbleToggleChip
+import com.cityzip.live.ui.journey.computeForwardBearingDeg
+import com.cityzip.live.ui.journey.resolveJourneyBusPosition
+import com.cityzip.live.ui.journey.splitJourneyPolyline
+import com.cityzip.live.ui.theme.Celadon
+import com.cityzip.live.ui.theme.DeepGreenAccent
+import com.cityzip.live.ui.theme.DeepInk
 import com.cityzip.live.ui.theme.LocalIsDarkTheme
+import kotlin.math.ceil
+import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -102,13 +124,45 @@ fun MetroJourneyResultScreen(
     schematic: MetroSchematicResponse?,
     selectedRouteIndex: Int,
     viewMode: MetroJourneyViewMode,
+    activeSession: ActiveJourneySession? = null,
+    defaultDelhiMap3dNav: Boolean = false,
+    micListenerEnabled: Boolean = true,
     onSelectRouteOption: (Int) -> Unit,
     onSelectViewMode: (MetroJourneyViewMode) -> Unit,
     onStationTap: (String) -> Unit,
+    onStartNavigation: (MetroJourneyRouteOptionDto) -> Unit = {},
+    onEndNavigation: () -> Unit = {},
+    onToggleMicListener: (Boolean) -> Unit = {},
+    onToggleFloatingBubblePref: (Boolean) -> Unit = {},
+    onConfirmArrival: () -> Unit = {},
+    onDismissArrivalPrompt: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val routes = response.routes
     val activeRoute = routes.getOrElse(selectedRouteIndex) { routes.firstOrNull() }
+    val metroSession = activeSession?.takeIf { it.transitMode == TransitMode.METRO }
+    val isLiveNav = metroSession != null
+    var is3dNavigation by remember(defaultDelhiMap3dNav) { mutableStateOf(defaultDelhiMap3dNav) }
+
+    val passedStationIds = remember(metroSession?.estimate?.currentStopIndex, metroSession?.route) {
+        val sess = metroSession ?: return@remember emptySet()
+        sess.route.stops
+            .take(sess.estimate.currentStopIndex.coerceIn(0, sess.route.stops.size))
+            .map { it.stopId.removePrefix("metro:") }
+            .toSet()
+    }
+    val currentStationId = remember(metroSession?.estimate?.currentStopIndex, metroSession?.route) {
+        val sess = metroSession ?: return@remember null
+        sess.route.stops.getOrNull(sess.estimate.currentStopIndex)?.stopId?.removePrefix("metro:")
+    }
+    val liveSchematicPos = remember(metroSession?.estimate?.estimatedDistM, metroSession?.estimate?.currentStopIndex, metroSession?.route) {
+        val sess = metroSession ?: return@remember null
+        interpolateMetroSchematicPosition(
+            unifiedStops = sess.route.stops,
+            estimatedDistM = sess.estimate.estimatedDistM,
+            currentStopIndex = sess.estimate.currentStopIndex,
+        )
+    }
 
     Scaffold(
         modifier = Modifier
@@ -149,10 +203,160 @@ fun MetroJourneyResultScreen(
                             )
                         }
                     }
+                    if (isLiveNav) {
+                        OutlinedButton(
+                            onClick = onEndNavigation,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.metro_end_navigation),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                 }
 
-                // Alternative Route Options Selector (Fastest / Fewest Interchanges / Alternative)
-                if (routes.size > 1) {
+                // Live Metro Navigation Status Banner
+                if (metroSession != null) {
+                    val est = metroSession.estimate
+                    val nextStopName = metroSession.route.stops.getOrNull(est.nextStopIndex)?.name
+                        ?: response.toStation.name
+                    val minsLeft = ceil(est.etaToDestSec / 60.0)
+                        .toInt()
+                        .coerceAtLeast(if (est.stopsLeftToDestination == 0) 0 else 1)
+                    val lockLabelRes = when (est.source) {
+                        JourneyPositionSource.GPS -> R.string.metro_tracking_gps
+                        JourneyPositionSource.CELL_TOWER -> R.string.metro_tracking_cell_fallback
+                        JourneyPositionSource.AUDIO_ANNOUNCEMENT -> R.string.metro_tracking_audio
+                        JourneyPositionSource.DEAD_RECKONING,
+                        JourneyPositionSource.UNAVAILABLE -> R.string.metro_tracking_dr
+                    }
+                    Surface(
+                        color = Celadon.copy(alpha = 0.42f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.metro_next_station_fmt,
+                                        nextStopName,
+                                        est.stopsLeftToDestination,
+                                        minsLeft,
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = DeepInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                FloatingBubbleToggleChip(
+                                    onPreferenceChanged = onToggleFloatingBubblePref,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    onClick = { onToggleMicListener(!micListenerEnabled) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (micListenerEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (micListenerEnabled) Icons.Filled.Mic else Icons.Filled.MicOff,
+                                            contentDescription = null,
+                                            tint = if (micListenerEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (micListenerEnabled) R.string.metro_mic_listening_on
+                                                else R.string.metro_mic_listening_off
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (micListenerEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(lockLabelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DeepGreenAccent,
+                                )
+                                est.activeDoorSide?.let { side ->
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (side.equals("RIGHT", ignoreCase = true)) R.string.metro_doors_right
+                                                else R.string.metro_doors_left
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                if (est.isDelayed || response.activeDelays.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.WarningAmber,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.metro_delay_detected),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (metroSession?.arrivalPromptPending == true) {
+                    ArrivalConfirmBanner(
+                        destinationName = metroSession.destinationName,
+                        onConfirmArrival = onConfirmArrival,
+                        onKeepTracking = onDismissArrivalPrompt,
+                    )
+                }
+
+                // Alternative Route Options Selector (when not live navigating)
+                if (!isLiveNav && routes.size > 1) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -240,6 +444,36 @@ fun MetroJourneyResultScreen(
                 }
             }
         },
+        bottomBar = {
+            if (!isLiveNav && activeRoute != null) {
+                Surface(
+                    tonalElevation = 4.dp,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Button(
+                        onClick = { onStartNavigation(activeRoute) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DeepGreenAccent,
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .height(48.dp),
+                    ) {
+                        Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.metro_start_navigation),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                }
+            }
+        },
     ) { innerPadding ->
         if (activeRoute == null) {
             Box(
@@ -264,6 +498,8 @@ fun MetroJourneyResultScreen(
                         route = activeRoute,
                         fromStation = response.fromStation,
                         toStation = response.toStation,
+                        currentStationId = currentStationId,
+                        passedStationIds = passedStationIds,
                         onStationTap = onStationTap,
                     )
                 }
@@ -272,6 +508,8 @@ fun MetroJourneyResultScreen(
                         MetroSchematicCanvas(
                             schematic = schematic,
                             highlightedRoute = activeRoute,
+                            liveTrainSchematicPos = liveSchematicPos,
+                            passedStationIds = passedStationIds,
                             onStationTap = onStationTap,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -282,12 +520,53 @@ fun MetroJourneyResultScreen(
                     }
                 }
                 MetroJourneyViewMode.DELHI_MAP -> {
-                    MetroDelhiMapOverlayView(
-                        route = activeRoute,
-                        fromStation = response.fromStation,
-                        toStation = response.toStation,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        MetroDelhiMapOverlayView(
+                            route = activeRoute,
+                            fromStation = response.fromStation,
+                            toStation = response.toStation,
+                            unifiedRoute = metroSession?.route,
+                            estimate = metroSession?.estimate,
+                            is3dNavigation = is3dNavigation,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Surface(
+                            onClick = { is3dNavigation = !is3dNavigation },
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (is3dNavigation) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (is3dNavigation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 16.dp, bottom = 16.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Navigation,
+                                    contentDescription = null,
+                                    tint = if (is3dNavigation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.btn_3d_navigation),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (is3dNavigation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -303,6 +582,8 @@ private fun MetroVerticalTrackView(
     route: MetroJourneyRouteOptionDto,
     fromStation: MetroStationDetailsResponse,
     toStation: MetroStationDetailsResponse,
+    currentStationId: String? = null,
+    passedStationIds: Set<String> = emptySet(),
     onStationTap: (String) -> Unit,
 ) {
     LazyColumn(
@@ -414,6 +695,8 @@ private fun MetroVerticalTrackView(
                         leg = leg,
                         isFirstLeg = legIndex == 0,
                         isLastLeg = legIndex == route.legs.lastIndex,
+                        currentStationId = currentStationId,
+                        passedStationIds = passedStationIds,
                         onStationTap = onStationTap,
                     )
                 }
@@ -604,6 +887,8 @@ private fun MetroLegTrackCard(
     leg: MetroJourneyLegDto,
     isFirstLeg: Boolean,
     isLastLeg: Boolean,
+    currentStationId: String? = null,
+    passedStationIds: Set<String> = emptySet(),
     onStationTap: (String) -> Unit,
 ) {
     val lineColor = parseMetroColor(leg.colorHex)
@@ -664,6 +949,8 @@ private fun MetroLegTrackCard(
                     val isStart = idx == 0
                     val isEnd = idx == leg.stops.lastIndex
                     val isEndpoint = isStart || isEnd
+                    val isCurrent = stop.stopId == currentStationId
+                    val isPassed = !isCurrent && stop.stopId in passedStationIds
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -683,16 +970,26 @@ private fun MetroLegTrackCard(
                                     modifier = Modifier
                                         .width(5.dp)
                                         .weight(1f)
-                                        .background(if (isStart) Color.Transparent else lineColor),
+                                        .background(if (isStart) Color.Transparent else if (isPassed) Color.Gray.copy(alpha = 0.45f) else lineColor),
                                 )
                                 Box(
                                     modifier = Modifier
                                         .width(5.dp)
                                         .weight(1f)
-                                        .background(if (isEnd) Color.Transparent else lineColor),
+                                        .background(if (isEnd) Color.Transparent else if (isPassed) Color.Gray.copy(alpha = 0.45f) else lineColor),
                                 )
                             }
-                            if (isEndpoint || stop.isInterchange) {
+                            if (isCurrent) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(Celadon)
+                                        .padding(3.dp)
+                                        .clip(CircleShape)
+                                        .background(DeepGreenAccent),
+                                )
+                            } else if (isEndpoint || stop.isInterchange) {
                                 Box(
                                     modifier = Modifier
                                         .size(if (isEndpoint) 16.dp else 13.dp)
@@ -702,6 +999,7 @@ private fun MetroLegTrackCard(
                                         .clip(CircleShape)
                                         .background(
                                             when {
+                                                isPassed -> Color.Gray.copy(alpha = 0.6f)
                                                 isFirstLeg && isStart -> Color(0xFF16A34A)
                                                 isLastLeg && isEnd -> Color(0xFFDC2626)
                                                 else -> lineColor
@@ -713,7 +1011,7 @@ private fun MetroLegTrackCard(
                                     modifier = Modifier
                                         .size(9.dp)
                                         .clip(CircleShape)
-                                        .background(lineColor),
+                                        .background(if (isPassed) Color.Gray.copy(alpha = 0.5f) else lineColor),
                                 )
                             }
                         }
@@ -723,16 +1021,50 @@ private fun MetroLegTrackCard(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(vertical = if (isEndpoint) 9.dp else 6.dp),
+                                .padding(vertical = if (isEndpoint || isCurrent) 9.dp else 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stop.name,
-                                    style = if (isEndpoint) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-                                    fontWeight = if (isEndpoint || stop.isInterchange) FontWeight.ExtraBold else FontWeight.Medium,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = stop.name,
+                                        style = if (isEndpoint || isCurrent) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (isEndpoint || stop.isInterchange || isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (isPassed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (isCurrent) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Celadon,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.badge_current),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = DeepInk,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    stop.doorSide?.let { ds ->
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                        ) {
+                                            Text(
+                                                text = if (ds.equals("RIGHT", ignoreCase = true)) "R" else "L",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
                                 if (isFirstLeg && isStart) {
                                     Text(
                                         text = "Board here",
@@ -769,10 +1101,15 @@ private fun MetroLegTrackCard(
     }
 }
 
+private const val MJ_PASSED_SRC = "cz-mj-passed-src"
+private const val MJ_PASSED_LAYER = "cz-mj-passed-layer"
 private const val MJ_LINE_SRC = "cz-mj-line-src"
 private const val MJ_LINE_LAYER = "cz-mj-line-layer"
 private const val MJ_STOP_SRC = "cz-mj-stop-src"
 private const val MJ_STOP_LAYER = "cz-mj-stop-layer"
+private const val MJ_LIVE_SRC = "cz-mj-live-src"
+private const val MJ_LIVE_RING_LAYER = "cz-mj-live-ring-layer"
+private const val MJ_LIVE_DOT_LAYER = "cz-mj-live-dot-layer"
 private const val MJ_PIN_SRC = "cz-mj-pin-src"
 private const val MJ_PIN_LAYER = "cz-mj-pin-layer"
 
@@ -781,6 +1118,9 @@ private fun MetroDelhiMapOverlayView(
     route: MetroJourneyRouteOptionDto,
     fromStation: MetroStationDetailsResponse,
     toStation: MetroStationDetailsResponse,
+    unifiedRoute: JourneyRouteOptionDto? = null,
+    estimate: JourneyEstimateSnapshot? = null,
+    is3dNavigation: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -789,6 +1129,20 @@ private fun MetroDelhiMapOverlayView(
     val latestRoute by rememberUpdatedState(route)
     val latestFrom by rememberUpdatedState(fromStation)
     val latestTo by rememberUpdatedState(toStation)
+    val latestUnified by rememberUpdatedState(unifiedRoute)
+    val latestEstimate by rememberUpdatedState(estimate)
+    val latestIs3d by rememberUpdatedState(is3dNavigation)
+
+    val livePos = remember(unifiedRoute, estimate) {
+        val uRoute = unifiedRoute ?: return@remember null
+        resolveJourneyBusPosition(uRoute, estimate)
+    }
+    val splitLines = remember(unifiedRoute, estimate?.estimatedDistM, estimate?.currentStopIndex) {
+        val uRoute = unifiedRoute ?: return@remember null
+        splitJourneyPolyline(uRoute, estimate?.estimatedDistM ?: 0.0, estimate?.currentStopIndex ?: 0)
+    }
+    val latestLivePos by rememberUpdatedState(livePos)
+    val latestSplit by rememberUpdatedState(splitLines)
 
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
@@ -796,6 +1150,40 @@ private fun MetroDelhiMapOverlayView(
 
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
     val mapView = rememberManagedMapView(styleUrl = styleUrl)
+
+    fun apply3dNavCamera(map: MapLibreMap, animate: Boolean) {
+        val pos = latestLivePos ?: (latestFrom.lat to latestFrom.lon)
+        val uRoute = latestUnified
+        val bearing = if (uRoute != null) {
+            computeForwardBearingDeg(
+                route = uRoute,
+                estimatedDistM = latestEstimate?.estimatedDistM ?: 0.0,
+                currentStopIndex = latestEstimate?.currentStopIndex ?: 0,
+            )
+        } else {
+            0.0
+        }
+        val topPad = (mapView.height * 0.42).coerceAtLeast(180.0)
+        val camPos = CameraPosition.Builder()
+            .target(clampLatLngToDelhiNcr(pos.first, pos.second))
+            .zoom(16.4)
+            .tilt(52.0)
+            .bearing(bearing)
+            .padding(0.0, topPad, 0.0, 0.0)
+            .build()
+        val update = CameraUpdateFactory.newCameraPosition(camPos)
+        if (animate) map.animateCamera(update, 550) else map.moveCamera(update)
+    }
+
+    fun reset2dCamera(map: MapLibreMap) {
+        val cur = map.cameraPosition
+        val resetPos = CameraPosition.Builder(cur)
+            .tilt(0.0)
+            .bearing(0.0)
+            .padding(0.0, 0.0, 0.0, 0.0)
+            .build()
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(resetPos), 350)
+    }
 
     fun fitCamera(map: MapLibreMap, animate: Boolean) {
         val stopPts = latestRoute.legs.flatMap { lg ->
@@ -844,6 +1232,30 @@ private fun MetroDelhiMapOverlayView(
     fun syncStyle(style: Style) {
         if (!style.isFullyLoaded) return
 
+        // Passed polyline segment (dimmed) when live Metro navigation is active
+        val passedCoords = latestSplit?.passed.orEmpty()
+        val passedFc = if (passedCoords.size >= 2) {
+            val pts = passedCoords.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
+            FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(pts)))
+        } else {
+            FeatureCollection.fromFeatures(emptyList())
+        }
+        val exPassedSrc = style.getSourceAs<GeoJsonSource>(MJ_PASSED_SRC)
+        if (exPassedSrc != null) {
+            exPassedSrc.setGeoJson(passedFc)
+        } else {
+            style.addSource(GeoJsonSource(MJ_PASSED_SRC, passedFc))
+            style.addLayer(
+                LineLayer(MJ_PASSED_LAYER, MJ_PASSED_SRC).withProperties(
+                    PropertyFactory.lineColor("#94A3B8"),
+                    PropertyFactory.lineWidth(5.0f),
+                    PropertyFactory.lineOpacity(0.55f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                ),
+            )
+        }
+
         val lineFeatures = latestRoute.legs.mapNotNull { lg ->
             val pts = lg.polyline.mapNotNull { p ->
                 if (p.size >= 2) Point.fromLngLat(p[1], p[0]) else null
@@ -863,6 +1275,7 @@ private fun MetroDelhiMapOverlayView(
                 LineLayer(MJ_LINE_LAYER, MJ_LINE_SRC).withProperties(
                     PropertyFactory.lineColor(Expression.get("color")),
                     PropertyFactory.lineWidth(5.5f),
+                    PropertyFactory.lineOpacity(if (latestSplit != null) 0.85f else 1.0f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 ),
@@ -939,16 +1352,57 @@ private fun MetroDelhiMapOverlayView(
                 ),
             )
         }
+
+        // Live Metro train position marker
+        val liveFc = latestLivePos?.let { (lat, lon) ->
+            FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(lon, lat)))
+        } ?: FeatureCollection.fromFeatures(emptyList())
+        val exLiveSrc = style.getSourceAs<GeoJsonSource>(MJ_LIVE_SRC)
+        if (exLiveSrc != null) {
+            exLiveSrc.setGeoJson(liveFc)
+        } else {
+            style.addSource(GeoJsonSource(MJ_LIVE_SRC, liveFc))
+            style.addLayer(
+                CircleLayer(MJ_LIVE_RING_LAYER, MJ_LIVE_SRC).withProperties(
+                    PropertyFactory.circleRadius(13.0f),
+                    PropertyFactory.circleColor("#0EA5E9"),
+                    PropertyFactory.circleOpacity(0.28f),
+                ),
+            )
+            style.addLayer(
+                CircleLayer(MJ_LIVE_DOT_LAYER, MJ_LIVE_SRC).withProperties(
+                    PropertyFactory.circleRadius(7.5f),
+                    PropertyFactory.circleColor("#0284C7"),
+                    PropertyFactory.circleStrokeColor("#FFFFFF"),
+                    PropertyFactory.circleStrokeWidth(2.8f),
+                ),
+            )
+        }
     }
 
-    LaunchedEffect(route.routeId, styleUrl) {
+    LaunchedEffect(route.routeId, styleUrl, livePos, splitLines) {
         val style = activeStyleRef
         val map = mapLibreRef
         if (style != null && style.isFullyLoaded) {
             syncStyle(style)
         }
-        if (map != null && lastFittedRouteId != route.routeId) {
-            fitCamera(map, animate = lastFittedRouteId != null)
+        if (map != null) {
+            if (is3dNavigation) {
+                apply3dNavCamera(map, animate = true)
+            } else if (lastFittedRouteId != route.routeId) {
+                fitCamera(map, animate = lastFittedRouteId != null)
+            }
+        }
+    }
+
+    LaunchedEffect(is3dNavigation) {
+        val map = mapLibreRef ?: return@LaunchedEffect
+        map.uiSettings.isRotateGesturesEnabled = is3dNavigation
+        map.uiSettings.isTiltGesturesEnabled = is3dNavigation
+        if (is3dNavigation) {
+            apply3dNavCamera(map, animate = true)
+        } else {
+            reset2dCamera(map)
         }
     }
 
@@ -959,12 +1413,14 @@ private fun MetroDelhiMapOverlayView(
                     getMapAsync { map ->
                         mapLibreRef = map
                         configureDelhiNcrMap(map)
-                        map.uiSettings.isRotateGesturesEnabled = false
-                        map.uiSettings.isTiltGesturesEnabled = false
+                        map.uiSettings.isRotateGesturesEnabled = latestIs3d
+                        map.uiSettings.isTiltGesturesEnabled = latestIs3d
                         map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
                             activeStyleRef = loadedStyle
                             syncStyle(loadedStyle)
-                            if (lastFittedRouteId != latestRoute.routeId) {
+                            if (latestIs3d) {
+                                apply3dNavCamera(map, animate = false)
+                            } else if (lastFittedRouteId != latestRoute.routeId) {
                                 fitCamera(map, animate = false)
                             }
                         }
@@ -984,7 +1440,12 @@ private fun MetroDelhiMapOverlayView(
         )
 
         FloatingActionButton(
-            onClick = { mapLibreRef?.let { fitCamera(it, animate = true) } },
+            onClick = {
+                mapLibreRef?.let {
+                    if (is3dNavigation) apply3dNavCamera(it, animate = true)
+                    else fitCamera(it, animate = true)
+                }
+            },
             shape = CircleShape,
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.primary,

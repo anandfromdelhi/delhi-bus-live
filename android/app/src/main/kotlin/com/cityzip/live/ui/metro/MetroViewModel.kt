@@ -406,7 +406,11 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun submitJourneyPlan(serverUrl: String, onSuccess: () -> Unit) {
+    fun submitJourneyPlan(
+        serverUrl: String,
+        defaultViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
+        onSuccess: () -> Unit,
+    ) {
         val st = _uiState.value
         val from = st.selectedFromStation ?: filterStationsLocally(st.fromQuery, limit = 1).firstOrNull()
         val to = st.selectedToStation ?: filterStationsLocally(st.toQuery, limit = 1).firstOrNull()
@@ -429,7 +433,7 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
                 isPlanningJourney = true,
                 journeyError = null,
                 selectedRouteIndex = 0,
-                journeyViewMode = MetroJourneyViewMode.TRACK,
+                journeyViewMode = defaultViewMode,
             )
         }
 

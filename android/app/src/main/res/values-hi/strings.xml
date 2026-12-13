@@ -473,4 +473,90 @@
     <string name="cd_capture_scan">फ़ोटो खींचें और स्कैन करें</string>
     <string name="cd_toggle_flash">फ्लैशलाइट चालू/बंद करें</string>
     <string name="cd_close">बंद करें</string>
+
+    <!-- Phase 2: Route Navigation Tile, Settings & Live Metro Navigation -->
+    <string name="tile6_title">रूट नेविगेशन</string>
+    <string name="tile6_desc">मेट्रो या बस के लिए स्टेशन-दर-स्टेशन लाइव नेविगेशन।</string>
+    <string name="route_nav_chooser_title">रूट नेविगेशन चुनें</string>
+    <string name="route_nav_chooser_sub">लाइव स्टेशन-दर-स्टेशन नेविगेशन शुरू करने के लिए मेट्रो या बस चुनें।</string>
+    <string name="route_nav_metro_title">मेट्रो रूट नेविगेशन</string>
+    <string name="route_nav_metro_sub">स्टेशन ट्रैक, मेट्रो मैप, 3D दिल्ली मैप और टनल ट्रैकिंग</string>
+    <string name="route_nav_bus_title">बस रूट नेविगेशन</string>
+    <string name="route_nav_bus_sub">GPS और सेल-टावर बैकअप के साथ बस स्टॉप ट्रैकिंग</string>
+
+    <string name="metro_start_navigation">लाइव नेविगेशन शुरू करें</string>
+    <string name="metro_live_active">लाइव नेविगेशन चालू</string>
+    <string name="metro_end_navigation">समाप्त करें</string>
+    <string name="metro_next_station_fmt">अगला: %1$s • %2$d स्टेशन शेष • ~%3$d मिनट</string>
+    <string name="metro_doors_left">दरवाज़े: बाईं ओर</string>
+    <string name="metro_doors_right">दरवाज़े: दाईं ओर</string>
+    <string name="metro_delay_detected">संभावित देरी / ट्रेन रुकी हुई है</string>
+    <string name="metro_mic_listening_on">माइक चालू</string>
+    <string name="metro_mic_listening_off">माइक बंद</string>
+    <string name="metro_tracking_cell_fallback">सेल टावर लॉक (टनल)</string>
+    <string name="metro_tracking_gps">GPS लॉक</string>
+    <string name="metro_tracking_audio">घोषणा लॉक</string>
+    <string name="metro_tracking_dr">स्थिति अनुमानित</string>
+
+    <string name="settings_nav_overlays_title">नेविगेशन और ओवरले</string>
+    <string name="settings_floating_bubble_title">फ्लोटिंग ऑन-स्क्रीन अलर्ट बबल</string>
+    <string name="settings_floating_bubble_sub">अन्य ऐप्स के ऊपर फ्लोटिंग आइकन दिखाएँ जो हर स्टेशन/स्टॉप पर चमकता है।</string>
+    <string name="settings_floating_bubble_auto_title">यात्रा शुरू होते ही बबल दिखाएँ</string>
+    <string name="settings_floating_bubble_auto_sub">बस और मेट्रो यात्रा के लिए फ्लोटिंग अलर्ट आइकन अपने-आप चालू करें।</string>
+    <string name="settings_overlay_perm_granted">अन्य ऐप्स के ऊपर दिखाना: अनुमति प्राप्त</string>
+    <string name="settings_overlay_perm_missing">अन्य ऐप्स के ऊपर दिखाना: अनुमति देने के लिए टैप करें</string>
+    <string name="settings_metro_mic_title">मेट्रो घोषणा श्रोता (माइक)</string>
+    <string name="settings_metro_mic_sub">अगला स्टेशन, दरवाज़े की दिशा और देरी सुनने के लिए केवल RAM में प्रोसेस होता है।</string>
+    <string name="settings_mic_perm_granted">माइक्रोफ़ोन अनुमति: प्राप्त</string>
+    <string name="settings_mic_perm_missing">माइक्रोफ़ोन अनुमति: मेट्रो शुरू करते समय पूछेगा</string>
+    <string name="settings_metro_default_view_title">डिफ़ॉल्ट मेट्रो नेविगेशन दृश्य</string>
+    <string name="settings_metro_3d_title">दिल्ली मैप 3D नेविगेशन में खोलें</string>
+    <string name="settings_metro_3d_sub">बस या मेट्रो की दिशा में दिल्ली मैप को अपने-आप 3D में झुकाएँ।</string>
+    <string name="settings_pre_alert_lead_title">स्टेशन से पहले अलर्ट समय</string>
+    <string name="settings_pre_alert_lead_fmt">स्टेशन/स्टॉप से ~%1$d सेकंड पहले अलर्ट करें</string>
+
+    <!-- Phase 3: Dual Alerts & Floating Overlay Bubble -->
+    <string name="notif_interchange_title">अगले स्टेशन पर इंटरचेंज: %1$s</string>
+    <string name="notif_interchange_body">%1$s पर बदलें • %2$d स्टेशन शेष (~%3$d मिनट)</string>
+    <string name="notif_interchange_walk_body">%1$s के लिए पैदल ट्रांसफर • %2$d स्टेशन शेष (~%3$d मिनट)</string>
+    <string name="notif_doors_left_suffix">दरवाज़े बाईं ओर खुलेंगे</string>
+    <string name="notif_doors_right_suffix">दरवाज़े दाईं ओर खुलेंगे</string>
+    <string name="bubble_pill_stns_fmt">%1$d स्टेन • %2$dमि</string>
+    <string name="bubble_pill_stops_fmt">%1$d स्टॉप • %2$dमि</string>
+    <string name="bubble_pill_arriving">पहुँच रहे हैं • %1$s</string>
+    <string name="bubble_flash_next_station">आ रहा है: %1$s</string>
+    <string name="bubble_flash_interchange">%1$s पर इंटरचेंज</string>
+    <string name="bubble_flash_dest_soon">अगला गंतव्य: %1$s</string>
+    <string name="bubble_flash_left_sub">गंतव्य तक %1$d शेष</string>
+    <string name="bubble_flash_change_sub">%1$s पर बदलें • %2$d शेष</string>
+    <string name="bubble_toggle_label">बबल</string>
+    <string name="bubble_dismiss_hint">छिपाने के लिए यहाँ लाएँ</string>
+    <string name="dialog_overlay_perm_title">फ्लोटिंग अलर्ट बबल चालू करें</string>
+    <string name="dialog_overlay_perm_body">अन्य ऐप्स के ऊपर फ्लोटिंग बैज दिखाने के लिए "अन्य ऐप्स के ऊपर दिखाएँ" अनुमति दें ताकि हर स्टेशन/स्टॉप पर आपको अलर्ट मिल सके।</string>
+    <string name="btn_allow_overlay_settings">सेटिंग्स खोलें</string>
+
+    <!-- Phase 4: Arrival Confirmation Prompt & Unified End Screen -->
+    <string name="arrival_prompt_title">%1$s पहुँच गए?</string>
+    <string name="arrival_prompt_body">यात्रा समाप्त करने और आस-पास के इलाके, एग्ज़िट गेट व राइड विकल्प देखने के लिए पुष्टि करें।</string>
+    <string name="btn_confirm_arrival_end">पुष्टि करें व समाप्त करें</string>
+    <string name="btn_keep_tracking">ट्रैक जारी रखें</string>
+    <string name="notif_arrived_confirm_title">%1$s पर पहुँच गए</string>
+    <string name="notif_arrived_confirm_body">एग्ज़िट गेट, आस-पास के इलाके और राइड देखने के लिए यात्रा समाप्त करें दबाएँ।</string>
+    <string name="end_nearby_areas">आस-पास के इलाके</string>
+    <string name="end_exit_gates">एग्ज़िट गेट (पिकअप के लिए चुनें)</string>
+    <string name="end_pickup_gate_fmt">पिकअप चुना गया: %1$s</string>
+    <string name="end_open_maps">मैप</string>
+    <string name="end_connecting_metro">नज़दीकी मेट्रो</string>
+    <string name="end_nearby_feeders">लास्ट-माइल फ़ीडर व बस स्टॉप</string>
+    <string name="end_book_ride_title">आगे की राइड बुक करें</string>
+    <string name="btn_open_rapido">Rapido</string>
+    <string name="btn_open_uber">Uber</string>
+    <string name="btn_open_ola">Ola</string>
+    <string name="btn_back_to_home">होम पर जाएँ</string>
+
+    <!-- Phase 5: Metro Mic Announcement Engine Disclosure -->
+    <string name="mic_disclosure_title">मेट्रो घोषणा श्रोता (माइक्रोफ़ोन)</string>
+    <string name="mic_disclosure_body">टनल के अंदर बिना GPS के अगला स्टेशन, दरवाज़ा किस ओर खुलेगा (बायाँ/दायाँ) और देरी पहचानने के लिए CityZip केवल RAM में ऑफ़लाइन ऑडियो प्रोसेस करता है। ऑडियो कभी रिकॉर्ड या अपलोड नहीं होता।</string>
+    <string name="btn_enable_mic">माइक अनुमति दें</string>
+    <string name="btn_skip_mic">अभी नहीं</string>
 </resources>

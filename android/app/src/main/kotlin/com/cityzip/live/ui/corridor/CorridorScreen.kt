@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.DoorFront
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
@@ -138,6 +139,8 @@ import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.LastMileFeederDto
 import com.cityzip.live.model.LiveTrackViewMode
+import com.cityzip.live.model.MetroJourneyRouteOptionDto
+import com.cityzip.live.model.MetroJourneyViewMode
 import com.cityzip.live.model.MetroStationDto
 import com.cityzip.live.model.MetroSuggestionDto
 import com.cityzip.live.model.NearbyBusDto
@@ -189,10 +192,42 @@ fun CorridorRoute(
     var pendingNearbyGpsTap by remember { mutableStateOf(false) }
     var pendingMetroGpsTap by remember { mutableStateOf(false) }
     var pendingStartJourney by remember { mutableStateOf<Pair<List<String>, StopDto?>?>(null) }
+    var pendingStartMetroNav by remember { mutableStateOf<MetroJourneyRouteOptionDto?>(null) }
     var pendingDisclosureAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingMicDisclosureAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val prefs = remember(context) {
         context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    fun hasMicPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.updateMetroMicListenerEnabled(true)
+        }
+        val pendingMetro = pendingStartMetroNav
+        pendingStartMetroNav = null
+        val jRes = metroState.journeyResponse
+        if (pendingMetro != null && jRes != null) {
+            viewModel.startMetroJourney(pendingMetro, jRes.fromStation, jRes.toStation)
+        }
+    }
+
+    fun runWithMicDisclosure(onProceed: () -> Unit) {
+        val accepted = prefs.getBoolean("mic_disclosure_accepted_v1", false)
+        if (accepted || hasMicPermission()) {
+            onProceed()
+        } else {
+            pendingMicDisclosureAction = onProceed
+        }
     }
 
     fun runWithLocationDisclosure(action: () -> Unit) {
@@ -242,6 +277,18 @@ fun CorridorRoute(
                 pending.second,
                 returnStep = if (state.step == AppStep.JOURNEY_PLANNER) AppStep.JOURNEY_PLANNER else AppStep.MAIN_TRACK
             )
+        }
+        val pendingMetro = pendingStartMetroNav
+        val jRes = metroState.journeyResponse
+        if (pendingMetro != null && jRes != null) {
+            if (state.metroMicListenerEnabled && !hasMicPermission()) {
+                runWithMicDisclosure {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            } else {
+                pendingStartMetroNav = null
+                viewModel.startMetroJourney(pendingMetro, jRes.fromStation, jRes.toStation)
+            }
         }
     }
 
@@ -324,6 +371,22 @@ fun CorridorRoute(
         onSelectJourneyAlertMode = viewModel::updateJourneyAlertMode,
         onToggleExpectedBusLocation = viewModel::updateUseExpectedBusLocation,
         onSelectDefaultTrackViewMode = viewModel::updateDefaultTrackViewMode,
+        onToggleFloatingBubble = viewModel::updateFloatingBubbleEnabled,
+        onToggleAutoStartBubble = viewModel::updateAutoStartBubbleOnJourney,
+        onToggleMetroMicListener = { enabled ->
+            if (enabled && !hasMicPermission()) {
+                runWithMicDisclosure {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            } else {
+                viewModel.updateMetroMicListenerEnabled(enabled)
+            }
+        },
+        onSelectDefaultMetroViewMode = viewModel::updateDefaultMetroViewMode,
+        onToggleDefaultDelhiMap3dNav = viewModel::updateDefaultDelhiMap3dNav,
+        onUpdatePreArrivalLeadSec = viewModel::updatePreArrivalAlertLeadSec,
+        onConfirmArrival = viewModel::confirmJourneyArrival,
+        onDismissArrivalPrompt = viewModel::dismissArrivalPrompt,
         onSelectTrackViewMode = viewModel::setActiveTrackViewMode,
         onToggleMetroOverlay = viewModel::toggleMetroOverlayOnMap,
         onBusClick = viewModel::onBusClicked,
@@ -390,6 +453,45 @@ fun CorridorRoute(
         onOpenTile5 = {
             metroViewModel.ensureSchematicLoaded(state.serverUrl)
             viewModel.openTile5MetroMap()
+        },
+        onOpenTile6MetroNav = {
+            metroViewModel.ensureSchematicLoaded(state.serverUrl)
+            viewModel.openMetroJourneyPlannerStep()
+        },
+        onStartMetroNavigation = { metroRoute ->
+            val jRes = metroState.journeyResponse
+            if (jRes != null) {
+                val missingPermissions = buildList {
+                    if (!LocationHelper.hasLocationPermission(context)) {
+                        add(Manifest.permission.ACCESS_FINE_LOCATION)
+                        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        add(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                if (missingPermissions.isEmpty()) {
+                    if (state.metroMicListenerEnabled && !hasMicPermission()) {
+                        pendingStartMetroNav = metroRoute
+                        runWithMicDisclosure {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    } else {
+                        viewModel.startMetroJourney(metroRoute, jRes.fromStation, jRes.toStation)
+                    }
+                } else if (!LocationHelper.hasLocationPermission(context)) {
+                    runWithLocationDisclosure {
+                        pendingStartMetroNav = metroRoute
+                        journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
+                    }
+                } else {
+                    pendingStartMetroNav = metroRoute
+                    journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
+                }
+            }
         },
         metroState = metroState,
         metroViewModel = metroViewModel,
@@ -532,9 +634,73 @@ fun CorridorRoute(
                         pendingNearbyGpsTap = false
                         pendingMetroGpsTap = false
                         pendingStartJourney = null
+                        pendingStartMetroNav = null
                     },
                 ) {
                     Text(stringResource(R.string.btn_not_now))
+                }
+            },
+        )
+    }
+
+    val micDisclosureAction = pendingMicDisclosureAction
+    if (micDisclosureAction != null) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingMicDisclosureAction = null
+                val pendingMetro = pendingStartMetroNav
+                pendingStartMetroNav = null
+                val jRes = metroState.journeyResponse
+                if (pendingMetro != null && jRes != null) {
+                    viewModel.startMetroJourney(pendingMetro, jRes.fromStation, jRes.toStation)
+                }
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Mic,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.mic_disclosure_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.mic_disclosure_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        prefs.edit().putBoolean("mic_disclosure_accepted_v1", true).apply()
+                        pendingMicDisclosureAction = null
+                        micDisclosureAction()
+                    },
+                ) {
+                    Text(stringResource(R.string.btn_enable_mic))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingMicDisclosureAction = null
+                        viewModel.updateMetroMicListenerEnabled(false)
+                        val pendingMetro = pendingStartMetroNav
+                        pendingStartMetroNav = null
+                        val jRes = metroState.journeyResponse
+                        if (pendingMetro != null && jRes != null) {
+                            viewModel.startMetroJourney(pendingMetro, jRes.fromStation, jRes.toStation)
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.btn_skip_mic))
                 }
             },
         )
@@ -570,6 +736,14 @@ fun CorridorScreen(
     onSelectJourneyAlertMode: (JourneyAlertMode) -> Unit,
     onToggleExpectedBusLocation: (Boolean) -> Unit,
     onSelectDefaultTrackViewMode: (LiveTrackViewMode) -> Unit,
+    onToggleFloatingBubble: (Boolean) -> Unit = {},
+    onToggleAutoStartBubble: (Boolean) -> Unit = {},
+    onToggleMetroMicListener: (Boolean) -> Unit = {},
+    onSelectDefaultMetroViewMode: (MetroJourneyViewMode) -> Unit = {},
+    onToggleDefaultDelhiMap3dNav: (Boolean) -> Unit = {},
+    onUpdatePreArrivalLeadSec: (Int) -> Unit = {},
+    onConfirmArrival: () -> Unit = {},
+    onDismissArrivalPrompt: () -> Unit = {},
     onSelectTrackViewMode: (LiveTrackViewMode) -> Unit,
     onToggleMetroOverlay: () -> Unit = {},
     onBusClick: (ApproachingBusDto) -> Unit,
@@ -596,6 +770,8 @@ fun CorridorScreen(
     onOpenTile3: () -> Unit = {},
     onOpenTile4: () -> Unit = {},
     onOpenTile5: () -> Unit = {},
+    onOpenTile6MetroNav: () -> Unit = {},
+    onStartMetroNavigation: (MetroJourneyRouteOptionDto) -> Unit = {},
     metroState: MetroUiState = MetroUiState(),
     metroViewModel: MetroViewModel? = null,
     onMetroStationTap: (String) -> Unit = {},
@@ -630,11 +806,23 @@ fun CorridorScreen(
                 journeyAlertMode = state.journeyAlertMode,
                 useExpectedBusLocation = state.useExpectedBusLocation,
                 defaultTrackViewMode = state.defaultTrackViewMode,
+                floatingBubbleEnabled = state.floatingBubbleEnabled,
+                autoStartBubbleOnJourney = state.autoStartBubbleOnJourney,
+                metroMicListenerEnabled = state.metroMicListenerEnabled,
+                defaultMetroViewMode = state.defaultMetroViewMode,
+                defaultDelhiMap3dNav = state.defaultDelhiMap3dNav,
+                preArrivalAlertLeadSec = state.preArrivalAlertLeadSec,
                 onSelectThemeMode = onSelectThemeMode,
                 onSelectAppLanguage = onSelectAppLanguage,
                 onSelectJourneyAlertMode = onSelectJourneyAlertMode,
                 onToggleExpectedBusLocation = onToggleExpectedBusLocation,
                 onSelectDefaultTrackViewMode = onSelectDefaultTrackViewMode,
+                onToggleFloatingBubble = onToggleFloatingBubble,
+                onToggleAutoStartBubble = onToggleAutoStartBubble,
+                onToggleMetroMicListener = onToggleMetroMicListener,
+                onSelectDefaultMetroViewMode = onSelectDefaultMetroViewMode,
+                onToggleDefaultDelhiMap3dNav = onToggleDefaultDelhiMap3dNav,
+                onUpdatePreArrivalLeadSec = onUpdatePreArrivalLeadSec,
                 onOpenAbout = onOpenAbout,
                 onBack = onCloseSettings,
             )
@@ -662,6 +850,8 @@ fun CorridorScreen(
                 onTile3RouteSearch = onOpenTile3,
                 onTile4JourneyPlanner = onOpenTile4,
                 onTile5MetroMap = onOpenTile5,
+                onTile6MetroRouteNav = onOpenTile6MetroNav,
+                onTile6BusRouteNav = onOpenTile4,
                 onLaunchTripPair = onLaunchTripPair,
                 onResumeJourney = onResumeJourney,
                 onOpenSettings = onOpenSettings,
@@ -764,6 +954,7 @@ fun CorridorScreen(
                 session = state.activeJourneySession,
                 destPreAlertEnabled = state.destPreAlertEnabled,
                 defaultTrackViewMode = state.defaultTrackViewMode,
+                defaultDelhiMap3dNav = state.defaultDelhiMap3dNav,
                 isChangeStopSheetOpen = state.isChangeJourneyStopSheetOpen,
                 changeStopQuery = state.journeyChangeStopQuery,
                 changeStopSearchResults = state.journeyChangeStopSearchResults,
@@ -780,6 +971,9 @@ fun CorridorScreen(
                 onDismissChangeLastStop = onDismissChangeJourneyLastStop,
                 onChangeStopQueryChanged = onJourneyChangeStopQueryChanged,
                 onSelectNewLastStop = onChangeJourneyLastStop,
+                onToggleFloatingBubblePref = onToggleFloatingBubble,
+                onConfirmArrival = onConfirmArrival,
+                onDismissArrivalPrompt = onDismissArrivalPrompt,
                 onBackToTracker = onBackFromJourney,
                 onEndJourney = onEndJourney,
             )
@@ -789,8 +983,15 @@ fun CorridorScreen(
             if (summary != null) {
                 JourneyEndScreen(
                     summary = summary,
+                    busEndContext = state.busEndContext,
+                    isLoadingEndContext = state.isLoadingBusEndContext,
                     onBackToTracker = onCloseJourneySummary,
-                    onPlanReturnJourney = onPlanReturnJourney,
+                    onPlanReturnJourney = {
+                        if (summary.transitMode == com.cityzip.live.model.TransitMode.METRO) {
+                            metroViewModel?.swapPlannerStations()
+                        }
+                        onPlanReturnJourney()
+                    },
                 )
             } else {
                 onCloseJourneySummary()
@@ -836,7 +1037,10 @@ fun CorridorScreen(
                 onSwapStations = { metroViewModel?.swapPlannerStations() },
                 onFetchNearestGps = onMetroRequestNearestGps,
                 onSubmit = {
-                    metroViewModel?.submitJourneyPlan(state.serverUrl) {
+                    metroViewModel?.submitJourneyPlan(
+                        serverUrl = state.serverUrl,
+                        defaultViewMode = state.defaultMetroViewMode,
+                    ) {
                         onMetroOpenJourneyResult()
                     }
                 },
@@ -851,9 +1055,18 @@ fun CorridorScreen(
                     schematic = metroState.schematic,
                     selectedRouteIndex = metroState.selectedRouteIndex,
                     viewMode = metroState.journeyViewMode,
+                    activeSession = state.activeJourneySession,
+                    defaultDelhiMap3dNav = state.defaultDelhiMap3dNav,
+                    micListenerEnabled = state.metroMicListenerEnabled,
                     onSelectRouteOption = { metroViewModel?.selectRouteOption(it) },
                     onSelectViewMode = { metroViewModel?.setJourneyViewMode(it) },
                     onStationTap = onMetroStationTap,
+                    onStartNavigation = onStartMetroNavigation,
+                    onEndNavigation = onEndJourney,
+                    onToggleMicListener = onToggleMetroMicListener,
+                    onToggleFloatingBubblePref = onToggleFloatingBubble,
+                    onConfirmArrival = onConfirmArrival,
+                    onDismissArrivalPrompt = onDismissArrivalPrompt,
                     onBack = onMetroOpenJourneyPlanner,
                 )
             } else {

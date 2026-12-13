@@ -476,4 +476,90 @@
     <string name="cd_capture_scan">Capture and scan</string>
     <string name="cd_toggle_flash">Toggle flashlight</string>
     <string name="cd_close">Close</string>
+
+    <!-- Phase 2: Route Navigation Tile, Settings & Live Metro Navigation -->
+    <string name="tile6_title">Route Navigation</string>
+    <string name="tile6_desc">Turn-by-turn station &amp; stop navigation for Metro or Bus.</string>
+    <string name="route_nav_chooser_title">Choose Route Navigation Mode</string>
+    <string name="route_nav_chooser_sub">Pick Metro or Bus to start live station-by-station navigation.</string>
+    <string name="route_nav_metro_title">Metro Route Navigation</string>
+    <string name="route_nav_metro_sub">Station track, simplified metro map, 3D Delhi map &amp; tunnel tracking</string>
+    <string name="route_nav_bus_title">Bus Route Navigation</string>
+    <string name="route_nav_bus_sub">Stop-by-stop bus tracking with GPS + cell-tower fallback</string>
+
+    <string name="metro_start_navigation">Start Live Navigation</string>
+    <string name="metro_live_active">Live Navigation Active</string>
+    <string name="metro_end_navigation">End</string>
+    <string name="metro_next_station_fmt">Next: %1$s • %2$d stns left • ~%3$d min</string>
+    <string name="metro_doors_left">Doors: Left</string>
+    <string name="metro_doors_right">Doors: Right</string>
+    <string name="metro_delay_detected">Possible delay / train stationary</string>
+    <string name="metro_mic_listening_on">Mic On</string>
+    <string name="metro_mic_listening_off">Mic Off</string>
+    <string name="metro_tracking_cell_fallback">Cell Tower Lock (Tunnel)</string>
+    <string name="metro_tracking_gps">GPS Lock</string>
+    <string name="metro_tracking_audio">Announcement Lock</string>
+    <string name="metro_tracking_dr">Estimating Position</string>
+
+    <string name="settings_nav_overlays_title">Navigation &amp; Overlays</string>
+    <string name="settings_floating_bubble_title">Floating On-Screen Alert Bubble</string>
+    <string name="settings_floating_bubble_sub">Show a compact floating badge over other apps that flashes at each station or stop.</string>
+    <string name="settings_floating_bubble_auto_title">Auto-show bubble when journey starts</string>
+    <string name="settings_floating_bubble_auto_sub">Launch the floating alert icon automatically for Bus and Metro rides.</string>
+    <string name="settings_overlay_perm_granted">Display over other apps: Allowed</string>
+    <string name="settings_overlay_perm_missing">Display over other apps: Tap to allow</string>
+    <string name="settings_metro_mic_title">Metro Announcement Listener (Mic)</string>
+    <string name="settings_metro_mic_sub">Listen strictly in RAM for DMRC announcements (next station, door side, delays). Never recorded or uploaded.</string>
+    <string name="settings_mic_perm_granted">Microphone permission: Allowed</string>
+    <string name="settings_mic_perm_missing">Microphone permission: Will prompt on Metro start</string>
+    <string name="settings_metro_default_view_title">Default Metro Navigation View</string>
+    <string name="settings_metro_3d_title">Start Delhi Map in 3D Navigation</string>
+    <string name="settings_metro_3d_sub">Automatically tilt &amp; orient the Delhi Map along your Bus or Metro direction.</string>
+    <string name="settings_pre_alert_lead_title">Pre-Arrival Alert Timing</string>
+    <string name="settings_pre_alert_lead_fmt">Alert ~%1$d sec before reaching station/stop</string>
+
+    <!-- Phase 3: Dual Alerts & Floating Overlay Bubble -->
+    <string name="notif_interchange_title">Interchange at next station: %1$s</string>
+    <string name="notif_interchange_body">Change to %1$s • %2$d stations left (~%3$d min)</string>
+    <string name="notif_interchange_walk_body">Walk transfer to %1$s • %2$d stations left (~%3$d min)</string>
+    <string name="notif_doors_left_suffix">Doors open Left</string>
+    <string name="notif_doors_right_suffix">Doors open Right</string>
+    <string name="bubble_pill_stns_fmt">%1$d stns • %2$dm</string>
+    <string name="bubble_pill_stops_fmt">%1$d stops • %2$dm</string>
+    <string name="bubble_pill_arriving">Arriving • %1$s</string>
+    <string name="bubble_flash_next_station">Approaching %1$s</string>
+    <string name="bubble_flash_interchange">Interchange at %1$s</string>
+    <string name="bubble_flash_dest_soon">Destination next: %1$s</string>
+    <string name="bubble_flash_left_sub">%1$d left till destination</string>
+    <string name="bubble_flash_change_sub">Change to %1$s • %2$d left</string>
+    <string name="bubble_toggle_label">Bubble</string>
+    <string name="bubble_dismiss_hint">Drag here to hide bubble</string>
+    <string name="dialog_overlay_perm_title">Enable Floating Alert Bubble</string>
+    <string name="dialog_overlay_perm_body">Allow "Display over other apps" so CityZip can show a compact floating badge that flashes at each station or stop while you use other apps.</string>
+    <string name="btn_allow_overlay_settings">Allow in Settings</string>
+
+    <!-- Phase 4: Arrival Confirmation Prompt & Unified End Screen -->
+    <string name="arrival_prompt_title">Reached %1$s?</string>
+    <string name="arrival_prompt_body">Confirm arrival to finish navigation and view nearby areas, exit gates &amp; last-mile rides.</string>
+    <string name="btn_confirm_arrival_end">Confirm &amp; End</string>
+    <string name="btn_keep_tracking">Keep Tracking</string>
+    <string name="notif_arrived_confirm_title">Arrived at %1$s</string>
+    <string name="notif_arrived_confirm_body">Tap Confirm End when you step off to view exit gates, nearby areas &amp; rides.</string>
+    <string name="end_nearby_areas">Nearby Areas</string>
+    <string name="end_exit_gates">Exit Gates (tap to set pickup)</string>
+    <string name="end_pickup_gate_fmt">Pickup set: %1$s</string>
+    <string name="end_open_maps">Maps</string>
+    <string name="end_connecting_metro">Nearest Metro</string>
+    <string name="end_nearby_feeders">Last-Mile Feeders &amp; Bus Stops</string>
+    <string name="end_book_ride_title">Book Last-Mile Ride</string>
+    <string name="btn_open_rapido">Rapido</string>
+    <string name="btn_open_uber">Uber</string>
+    <string name="btn_open_ola">Ola</string>
+    <string name="btn_back_to_home">Back to Home</string>
+
+    <!-- Phase 5: Metro Mic Announcement Engine Disclosure -->
+    <string name="mic_disclosure_title">Metro Announcement Listening</string>
+    <string name="mic_disclosure_body">CityZip can listen strictly in RAM (never recorded or uploaded) using an on-device speech model to detect upcoming Metro stations, door-opening side (left/right), and delays—even inside tunnels without GPS.</string>
+    <string name="btn_enable_mic">Allow Mic</string>
+    <string name="btn_skip_mic">Not Now</string>
 </resources>

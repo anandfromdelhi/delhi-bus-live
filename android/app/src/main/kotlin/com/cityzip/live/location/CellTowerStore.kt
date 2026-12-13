@@ -24,6 +24,7 @@ data class CellTowerRecord(
     val lastSeenMs: Long = 0L,
     val stopIds: List<String> = emptyList(),
     val pendingUpload: Boolean = false,
+    val source: String = "gps",
 )
 
 @Serializable
@@ -96,6 +97,7 @@ class CellTowerStore(
         observedCells: List<ObservedCell>,
         nowMs: Long = System.currentTimeMillis(),
         force: Boolean = false,
+        source: String = "gps",
     ): Int {
         if (observedCells.isEmpty() || (lat == 0.0 && lon == 0.0)) return 0
         if (!force && lastSampledAtMs > 0L) {
@@ -111,6 +113,8 @@ class CellTowerStore(
         lastSampledLon = lon
 
         var updatedCount = 0
+        val cleanSource = if (source == "audio_announcement" || source == "manual") source else "gps"
+        val defaultSpread = if (cleanSource == "audio_announcement") 220.0 else 180.0
         for (cell in observedCells.take(MAX_CELLS_PER_SAMPLE)) {
             if (cell.key.isBlank()) continue
             val existing = recordsByKey[cell.key]
@@ -119,38 +123,51 @@ class CellTowerStore(
                     key = cell.key,
                     meanLat = lat,
                     meanLon = lon,
-                    spreadRadiusM = 180.0,
+                    spreadRadiusM = defaultSpread,
                     sampleCount = 1,
                     lastSeenMs = nowMs,
                     stopIds = nearbyStopIds.distinct().take(MAX_STOP_ANCHORS_PER_TOWER),
                     pendingUpload = true,
+                    source = cleanSource,
                 )
             } else {
-                // Bounded running average (window caps at 30 so recent observations stay responsive)
-                val effN = min(existing.sampleCount, 30).toDouble()
-                val newLat = (existing.meanLat * effN + lat) / (effN + 1.0)
-                val newLon = (existing.meanLon * effN + lon) / (effN + 1.0)
-                val obsDistFromCentroid = JourneyPositionEstimator.approxDistM(
-                    existing.meanLat,
-                    existing.meanLon,
-                    lat,
-                    lon,
-                )
-                val newSpread = ((existing.spreadRadiusM * effN + max(120.0, obsDistFromCentroid)) / (effN + 1.0))
-                    .coerceIn(120.0, MAX_TOWER_SPREAD_M)
                 val mergedStops = (existing.stopIds + nearbyStopIds)
                     .distinct()
                     .take(MAX_STOP_ANCHORS_PER_TOWER)
+                if (cleanSource == "audio_announcement" && existing.source == "gps" && existing.sampleCount >= 3) {
+                    recordsByKey[cell.key] = existing.copy(
+                        sampleCount = (existing.sampleCount + 1).coerceAtMost(100_000),
+                        lastSeenMs = nowMs,
+                        stopIds = mergedStops,
+                        pendingUpload = true,
+                    )
+                } else {
+                    // Bounded running average (window caps at 30 so recent observations stay responsive)
+                    val effN = min(existing.sampleCount, 30).toDouble()
+                    val newLat = (existing.meanLat * effN + lat) / (effN + 1.0)
+                    val newLon = (existing.meanLon * effN + lon) / (effN + 1.0)
+                    val obsDistFromCentroid = JourneyPositionEstimator.approxDistM(
+                        existing.meanLat,
+                        existing.meanLon,
+                        lat,
+                        lon,
+                    )
+                    val maxSpread = if (cleanSource == "audio_announcement") 400.0 else MAX_TOWER_SPREAD_M
+                    val newSpread = ((existing.spreadRadiusM * effN + max(120.0, obsDistFromCentroid)) / (effN + 1.0))
+                        .coerceIn(120.0, maxSpread)
+                    val nextSource = if (existing.source == "gps" || cleanSource == "gps") "gps" else cleanSource
 
-                recordsByKey[cell.key] = existing.copy(
-                    meanLat = newLat,
-                    meanLon = newLon,
-                    spreadRadiusM = newSpread,
-                    sampleCount = (existing.sampleCount + 1).coerceAtMost(100_000),
-                    lastSeenMs = nowMs,
-                    stopIds = mergedStops,
-                    pendingUpload = true,
-                )
+                    recordsByKey[cell.key] = existing.copy(
+                        meanLat = newLat,
+                        meanLon = newLon,
+                        spreadRadiusM = newSpread,
+                        sampleCount = (existing.sampleCount + 1).coerceAtMost(100_000),
+                        lastSeenMs = nowMs,
+                        stopIds = mergedStops,
+                        pendingUpload = true,
+                        source = nextSource,
+                    )
+                }
             }
             updatedCount += 1
         }

@@ -12,6 +12,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <queries>
+        <package android:name="com.rapido.passenger" />
+        <package android:name="com.ubercab" />
+        <package android:name="com.olacabs.customer" />
+    </queries>
 
     <application
         android:name=".CityZipApplication"
@@ -35,12 +44,16 @@
         <service
             android:name=".notifications.JourneyTrackingService"
             android:exported="false"
-            android:foregroundServiceType="location|dataSync" />
+            android:foregroundServiceType="location|dataSync|microphone" />
 
         <service
             android:name=".notifications.BusArrivalWatchService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".notifications.FloatingJourneyBubbleService"
+            android:exported="false" />
     </application>
 
 </manifest>

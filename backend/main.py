@@ -38,7 +38,8 @@ from backend.corridors import (
     build_route_search_response,
 )
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
-from backend.metro_index import MetroIndex, load_or_build_metro_index
+from backend.metro_index import MetroIndex, _clean_area_label, load_or_build_metro_index
+from backend.metro_observations import MetroObservationPayload, MetroObservationRepository
 from backend.realtime import RealtimeTracker
 from backend.shared_mobility import SharedMobilityIndex, load_or_build_shared_mobility_index
 from backend.telemetry import (
@@ -61,6 +62,7 @@ class AppState:
     shared_mobility_index: SharedMobilityIndex | None = None
     tracker: RealtimeTracker | None = None
     cell_repo: CellTowerRepository | None = None
+    metro_obs_repo: MetroObservationRepository | None = None
     telemetry_repo: TelemetryRepository | None = None
     admin_dashboard_key: str = ""
     login_limiter: LoginRateLimiter = LoginRateLimiter()
@@ -90,6 +92,15 @@ def _ensure_cell_repo_ready() -> CellTowerRepository:
     return state.cell_repo
 
 
+def _ensure_metro_obs_repo_ready() -> MetroObservationRepository:
+    if state.metro_obs_repo is None:
+        settings = load_settings()
+        state.metro_obs_repo = MetroObservationRepository(
+            settings.database_url, settings.metro_obs_db_path
+        )
+    return state.metro_obs_repo
+
+
 async def _initialize_app() -> None:
     """Load GTFS static index and start OTD poller without blocking ASGI startup."""
     try:
@@ -110,6 +121,9 @@ async def _initialize_app() -> None:
         await tracker.start()
         cell_repo = await asyncio.to_thread(
             CellTowerRepository, settings.database_url, settings.cell_db_path
+        )
+        metro_obs_repo = await asyncio.to_thread(
+            MetroObservationRepository, settings.database_url, settings.metro_obs_db_path
         )
         metro_index = None
         try:
@@ -147,6 +161,7 @@ async def _initialize_app() -> None:
         state.shared_mobility_index = shared_mobility_index
         state.tracker = tracker
         state.cell_repo = cell_repo
+        state.metro_obs_repo = metro_obs_repo
         state.init_error = None
     except asyncio.CancelledError:
         raise
@@ -176,6 +191,7 @@ async def lifespan(app: FastAPI):
     state.index = None
     state.tracker = None
     state.cell_repo = None
+    state.metro_obs_repo = None
     state.telemetry_repo = await asyncio.to_thread(
         TelemetryRepository, settings.database_url, settings.telemetry_db_path
     )
@@ -197,6 +213,8 @@ async def lifespan(app: FastAPI):
             await state.tracker.stop()
         if state.cell_repo is not None:
             state.cell_repo.close()
+        if state.metro_obs_repo is not None:
+            state.metro_obs_repo.close()
         if state.telemetry_repo is not None:
             state.telemetry_repo.close()
 
@@ -483,14 +501,150 @@ async def plan_metro_journey(
         raise HTTPException(status_code=503, detail="Metro index unavailable")
     if from_station_id == to_station_id:
         raise HTTPException(status_code=400, detail="Origin and destination stations must differ")
-    result = await asyncio.to_thread(
-        state.metro_index.plan_metro_journeys,
-        from_station_id,
-        to_station_id,
-    )
+
+    def _build() -> dict[str, Any] | None:
+        door_lookup = state.metro_obs_repo.get_door_side_lookup() if state.metro_obs_repo else None
+        recent_delays = state.metro_obs_repo.get_recent_delays() if state.metro_obs_repo else None
+        return state.metro_index.plan_metro_journeys(
+            from_station_id,
+            to_station_id,
+            bus_index=state.index,
+            shared_mobility_index=state.shared_mobility_index,
+            door_side_lookup=door_lookup,
+            recent_delays=recent_delays,
+        )
+
+    result = await asyncio.to_thread(_build)
     if result is None:
         raise HTTPException(status_code=404, detail="No Metro route found between these stations")
-    return JSONResponse(result, headers={"Cache-Control": "public, max-age=3600"})
+    return JSONResponse(result, headers={"Cache-Control": "public, max-age=120"})
+
+
+class MetroObservationIn(BaseModel):
+    station_id: str = Field(..., min_length=1, max_length=64)
+    line_key: str = Field(default="", max_length=32)
+    direction_headsign: str = Field(default="", max_length=120)
+    door_side: str = Field(default="", max_length=16)
+    delay_note: str = Field(default="", max_length=200)
+    source: str = Field(default="audio_announcement", max_length=32)
+    observed_at_ms: int = 0
+
+
+class MetroObservationUploadRequest(BaseModel):
+    observations: list[MetroObservationIn] = Field(default_factory=list, max_length=100)
+
+
+@app.post("/api/metro/observations/upload")
+async def upload_metro_observations(body: MetroObservationUploadRequest) -> dict:
+    await _require_ready()
+    if state.metro_index is None:
+        raise HTTPException(status_code=503, detail="Metro index unavailable")
+    obs_repo = _ensure_metro_obs_repo_ready()
+    payloads = [
+        MetroObservationPayload(
+            station_id=o.station_id,
+            line_key=o.line_key,
+            direction_headsign=o.direction_headsign,
+            door_side=o.door_side,
+            delay_note=o.delay_note,
+            source=o.source,
+            observed_at_ms=o.observed_at_ms,
+        )
+        for o in body.observations
+    ]
+    accepted, rejected = await asyncio.to_thread(
+        obs_repo.record_observations,
+        payloads,
+        set(state.metro_index.stations.keys()),
+    )
+    return {
+        "accepted": accepted,
+        "rejected": rejected,
+        "backend": obs_repo.backend_name,
+    }
+
+
+@app.get("/api/metro/delays")
+async def get_metro_delays(
+    max_age_sec: int = Query(1800, ge=60, le=7200),
+    limit: int = Query(40, ge=1, le=200),
+) -> dict:
+    await _require_ready()
+    if state.metro_obs_repo is None:
+        return {"delays": []}
+    delays = await asyncio.to_thread(
+        state.metro_obs_repo.get_recent_delays, max_age_sec=max_age_sec, limit=limit
+    )
+    return {"delays": delays}
+
+
+@app.get("/api/stops/end-context")
+async def get_stop_end_context(
+    stop_id: str | None = Query(None, description="Bus GTFS stop_id"),
+    lat: float | None = Query(None, ge=-90.0, le=90.0),
+    lon: float | None = Query(None, ge=-180.0, le=180.0),
+) -> dict:
+    index, _ = await _require_ready()
+    target_name = ""
+    target_lat = lat
+    target_lon = lon
+    if stop_id:
+        st = index.stops.get(stop_id)
+        if st is None:
+            raise HTTPException(status_code=404, detail="Stop not found")
+        target_name = st.name
+        target_lat = st.lat
+        target_lon = st.lon
+    elif target_lat is None or target_lon is None:
+        raise HTTPException(status_code=400, detail="Provide stop_id or lat and lon")
+
+    def _compute() -> dict[str, Any]:
+        nearby_bus = index.nearby_stops(target_lat, target_lon, radius_m=500.0, limit=8)
+        nearby_areas: list[str] = []
+        seen: set[str] = set()
+        nearby_bus_stops: list[str] = []
+        if target_name:
+            clean_self = _clean_area_label(target_name)
+            if clean_self:
+                seen.add(clean_self.lower())
+        for bs, _ in nearby_bus:
+            clean = _clean_area_label(bs.name)
+            if clean and clean not in nearby_bus_stops:
+                nearby_bus_stops.append(clean)
+            if clean and clean.lower() not in seen and len(nearby_areas) < 8:
+                seen.add(clean.lower())
+                nearby_areas.append(clean)
+
+        nearby_metro: list[dict[str, Any]] = []
+        if state.metro_index is not None:
+            nearby_metro = state.metro_index.nearby_stations(
+                target_lat, target_lon, radius_m=1800.0, limit=3
+            )
+            for ms in nearby_metro:
+                for area in ms.get("nearby_areas", []):
+                    clean_a = _clean_area_label(str(area))
+                    if clean_a and clean_a.lower() not in seen and len(nearby_areas) < 10:
+                        seen.add(clean_a.lower())
+                        nearby_areas.append(clean_a)
+
+        nearby_feeders: list[dict[str, Any]] = []
+        if state.shared_mobility_index is not None:
+            nearby_feeders = state.shared_mobility_index.nearby_feeders(
+                target_lat, target_lon, radius_m=600.0, limit=5
+            )
+
+        return {
+            "stop_id": stop_id or "",
+            "name": target_name,
+            "lat": round(float(target_lat), 6),
+            "lon": round(float(target_lon), 6),
+            "nearby_areas": nearby_areas,
+            "nearby_bus_stops": nearby_bus_stops[:6],
+            "nearby_metro": nearby_metro,
+            "nearby_feeders": nearby_feeders,
+        }
+
+    return await asyncio.to_thread(_compute)
 
 
 @app.get("/api/feeders/nearby")
@@ -568,6 +722,7 @@ class CellTowerRecordIn(BaseModel):
     sample_count: int = 1
     last_seen_ms: int = 0
     stop_ids: list[str] = Field(default_factory=list)
+    source: str = Field(default="gps", max_length=32)
 
 
 class CellTowerUploadRequest(BaseModel):
@@ -579,6 +734,9 @@ async def upload_cell_towers(body: CellTowerUploadRequest) -> dict:
     index, _ = await _require_ready()
     if state.cell_repo is None:
         raise HTTPException(status_code=503, detail="Cell tower store unavailable.")
+    valid_stop_ids = set(index.stops.keys())
+    if state.metro_index is not None:
+        valid_stop_ids |= {f"metro:{sid}" for sid in state.metro_index.stations.keys()}
     payloads = [
         CellTowerPayload(
             key=r.key,
@@ -588,13 +746,14 @@ async def upload_cell_towers(body: CellTowerUploadRequest) -> dict:
             sample_count=r.sample_count,
             last_seen_ms=r.last_seen_ms,
             stop_ids=r.stop_ids,
+            source=r.source,
         )
         for r in body.records
     ]
     accepted, rejected = await asyncio.to_thread(
         state.cell_repo.merge_observations,
         payloads,
-        set(index.stops.keys()),
+        valid_stop_ids,
     )
     return {
         "accepted": accepted,
@@ -818,6 +977,7 @@ async def admin_cell_towers(
     raw = await asyncio.to_thread(cell_repo.get_dashboard_summary, limit)
 
     stops_lookup = state.index.stops if state.index is not None else {}
+    metro_lookup = state.metro_index.stations if state.metro_index is not None else {}
     rat_counts: Counter[str] = Counter()
     operator_counts: Counter[str] = Counter()
     enriched: list[dict[str, Any]] = []
@@ -836,6 +996,18 @@ async def admin_cell_towers(
 
         stop_details: list[dict[str, Any]] = []
         for sid in tower.get("stop_ids", []):
+            if sid.startswith("metro:"):
+                ms = metro_lookup.get(sid[6:])
+                if ms is not None:
+                    stop_details.append(
+                        {
+                            "stop_id": sid,
+                            "name": f"{ms.name} (Metro)",
+                            "lat": round(float(ms.lat), 6),
+                            "lon": round(float(ms.lon), 6),
+                        }
+                    )
+                    continue
             stop = stops_lookup.get(sid)
             if stop is not None:
                 stop_details.append(

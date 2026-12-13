@@ -2,6 +2,7 @@
 .venv/
 .env
 key/
+Server-keys
 __pycache__/
 *.pyc
 *.pkl
@@ -11,6 +12,7 @@ data/*.db*
 
 # Android / Gradle
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
 android/.idea/

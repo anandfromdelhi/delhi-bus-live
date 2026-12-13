@@ -3,6 +3,7 @@ package com.cityzip.live.notifications
 import com.cityzip.live.location.JourneyEstimateSnapshot
 import com.cityzip.live.model.JourneyPositionSource
 import com.cityzip.live.model.JourneyStopDto
+import com.cityzip.live.model.TransitMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -129,5 +130,63 @@ class JourneyAlertEvaluatorTest {
 
         val repeatEvents = eval.evaluate(snap.copy(estimatedDistM = 1000.0), stops, customAlertStopIndices = setOf(2))
         assertTrue(repeatEvents.none { it is JourneyAlertEvent.CustomStopApproaching })
+    }
+
+    @Test
+    fun metroMode_emitsPreArrivalAndInterchangeWithDoorSide() {
+        val metroStops = listOf(
+            JourneyStopDto("metro:1", "Civil Lines", 28.67, 77.22, 1, 0.0, lineKey = "YELLOW", lineName = "Yellow Line"),
+            JourneyStopDto("metro:2", "Kashmere Gate", 28.66, 77.22, 2, 1200.0, lineKey = "RED", lineName = "Red Line", isInterchange = true, doorSide = "RIGHT"),
+            JourneyStopDto("metro:3", "Tis Hazari", 28.66, 77.21, 3, 2400.0, lineKey = "RED", lineName = "Red Line", doorSide = "LEFT"),
+            JourneyStopDto("metro:4", "Pul Bangash", 28.66, 77.20, 4, 3600.0, lineKey = "RED", lineName = "Red Line"),
+            JourneyStopDto("metro:5", "Pratap Nagar", 28.66, 77.19, 5, 4800.0, lineKey = "RED", lineName = "Red Line"),
+        )
+        val eval = JourneyAlertEvaluator()
+
+        // Far from interchange (> 400m & > 35s) -> no alert yet
+        val farSnap = JourneyEstimateSnapshot(
+            currentStopIndex = 0,
+            nextStopIndex = 1,
+            stopsLeftToDestination = 4,
+            etaToNextStopSec = 70,
+            etaToDestSec = 420,
+            distToNextStopM = 850.0,
+            distToDestM = 4450.0,
+            source = JourneyPositionSource.GPS,
+        )
+        assertTrue(eval.evaluate(farSnap, metroStops, transitMode = TransitMode.METRO, preArrivalLeadSec = 35).isEmpty())
+
+        // Entering 35s / 400m pre-arrival window for interchange Kashmere Gate -> emits InterchangeApproaching
+        val approachInterchange = farSnap.copy(
+            etaToNextStopSec = 28,
+            distToNextStopM = 320.0,
+            activeDoorSide = "RIGHT",
+        )
+        val interchangeEvents = eval.evaluate(approachInterchange, metroStops, transitMode = TransitMode.METRO, preArrivalLeadSec = 35)
+        assertEquals(1, interchangeEvents.size)
+        val ic = interchangeEvents.first() as JourneyAlertEvent.InterchangeApproaching
+        assertEquals("Kashmere Gate", ic.stationName)
+        assertEquals("Red Line", ic.nextLineName)
+        assertEquals("RIGHT", ic.doorSide)
+
+        // Repeat tick at same interchange does not duplicate
+        assertTrue(eval.evaluate(approachInterchange.copy(etaToNextStopSec = 10), metroStops, transitMode = TransitMode.METRO, preArrivalLeadSec = 35).isEmpty())
+
+        // Approaching next regular station Tis Hazari (via audio) -> emits StopApproachingTwoMin with LEFT door side
+        val approachTis = JourneyEstimateSnapshot(
+            currentStopIndex = 1,
+            nextStopIndex = 2,
+            stopsLeftToDestination = 3,
+            etaToNextStopSec = 25,
+            etaToDestSec = 260,
+            distToNextStopM = 280.0,
+            distToDestM = 2680.0,
+            source = JourneyPositionSource.AUDIO_ANNOUNCEMENT,
+            activeDoorSide = "LEFT",
+        )
+        val tisEvents = eval.evaluate(approachTis, metroStops, transitMode = TransitMode.METRO, preArrivalLeadSec = 35)
+        assertEquals(1, tisEvents.size)
+        val threeBefore = tisEvents.first() as JourneyAlertEvent.ThreeStopsBeforeDestination
+        assertEquals("Tis Hazari", threeBefore.thirdLastStopName)
     }
 }

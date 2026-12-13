@@ -29,6 +29,7 @@ class Settings:
     default_speed_mps: float
     database_url: str = ""
     cell_db_path: Path = BASE_DIR / "data" / "cell_towers.db"
+    metro_obs_db_path: Path = BASE_DIR / "data" / "metro_observations.db"
     telemetry_db_path: Path = BASE_DIR / "data" / "telemetry.db"
     metro_gtfs_dir: Path = BASE_DIR / "data" / "metro" / "dmrc_static_gtfs_v1"
     metro_gates_xlsx_path: Path = BASE_DIR / "data" / "metro" / "dmrc_station_and_gate_locations.xlsx"
@@ -44,6 +45,7 @@ def load_settings() -> Settings:
     """Build Settings from environment variables with sensible defaults."""
     local_pb_raw = os.getenv("LOCAL_PB_PATH", "").strip()
     cell_db_raw = os.getenv("CELL_DB_PATH", "").strip()
+    metro_obs_db_raw = os.getenv("METRO_OBS_DB_PATH", "").strip()
     telemetry_db_raw = os.getenv("TELEMETRY_DB_PATH", "").strip()
     metro_gtfs_raw = os.getenv("METRO_GTFS_DIR", "").strip()
     metro_gates_raw = os.getenv("METRO_GATES_XLSX_PATH", "").strip()
@@ -63,6 +65,11 @@ def load_settings() -> Settings:
         default_speed_mps=float(os.getenv("DEFAULT_SPEED_MPS", "5.0")),
         database_url=os.getenv("DATABASE_URL", "").strip(),
         cell_db_path=Path(cell_db_raw) if cell_db_raw else (BASE_DIR / "data" / "cell_towers.db"),
+        metro_obs_db_path=(
+            Path(metro_obs_db_raw)
+            if metro_obs_db_raw
+            else (BASE_DIR / "data" / "metro_observations.db")
+        ),
         telemetry_db_path=(
             Path(telemetry_db_raw) if telemetry_db_raw else (BASE_DIR / "data" / "telemetry.db")
         ),

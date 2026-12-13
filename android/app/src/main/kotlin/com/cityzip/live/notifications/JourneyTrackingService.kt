@@ -10,6 +10,10 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import com.cityzip.live.R
+import com.cityzip.live.audio.MetroAudioEvent
+import com.cityzip.live.audio.MetroAudioListenerEngine
+import com.cityzip.live.localizedFor
 import com.cityzip.live.location.CellStoreStats
 import com.cityzip.live.location.CellTowerRecord
 import com.cityzip.live.location.CellTowerScanner
@@ -17,10 +21,15 @@ import com.cityzip.live.location.CellTowerStore
 import com.cityzip.live.location.JourneyEstimateSnapshot
 import com.cityzip.live.location.JourneyPositionEstimator
 import com.cityzip.live.location.LocationHelper
+import com.cityzip.live.model.CellTowerSyncDto
 import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneyStopDto
 import com.cityzip.live.model.JourneySummaryData
+import com.cityzip.live.model.MetroJourneyRouteOptionDto
+import com.cityzip.live.model.MetroObservationSyncDto
+import com.cityzip.live.model.MetroStationDetailsResponse
+import com.cityzip.live.model.TransitMode
 import com.cityzip.live.network.CityZipApiClient
 import com.cityzip.live.telemetry.TelemetryManager
 import com.cityzip.live.ui.corridor.DEFAULT_SERVER_URL
@@ -45,6 +54,10 @@ data class ActiveJourneySession(
     val destinationName: String,
     val serverUrl: String = DEFAULT_SERVER_URL,
     val startedAtMs: Long,
+    val transitMode: TransitMode = TransitMode.BUS,
+    val metroRoute: MetroJourneyRouteOptionDto? = null,
+    val metroFromStation: MetroStationDetailsResponse? = null,
+    val metroToStation: MetroStationDetailsResponse? = null,
     val routeRevision: Int = 0,
     val preserveProgressOnUpdate: Boolean = false,
     val estimate: JourneyEstimateSnapshot = JourneyEstimateSnapshot(),
@@ -55,6 +68,8 @@ data class ActiveJourneySession(
     val routeServerTowerCount: Int = 0,
     val destPreAlertEnabled: Boolean = false,
     val customAlertStopIndices: Set<Int> = emptySet(),
+    val arrivalPromptPending: Boolean = false,
+    val arrivalPromptDismissed: Boolean = false,
 )
 
 /**
@@ -73,6 +88,10 @@ object JourneySessionBridge {
         destinationName: String,
         serverUrl: String = DEFAULT_SERVER_URL,
         destPreAlertEnabled: Boolean = false,
+        transitMode: TransitMode = TransitMode.BUS,
+        metroRoute: MetroJourneyRouteOptionDto? = null,
+        metroFromStation: MetroStationDetailsResponse? = null,
+        metroToStation: MetroStationDetailsResponse? = null,
     ) {
         _completedSummary.value = null
         _activeSession.value = ActiveJourneySession(
@@ -81,6 +100,10 @@ object JourneySessionBridge {
             destinationName = destinationName,
             serverUrl = serverUrl,
             startedAtMs = System.currentTimeMillis(),
+            transitMode = transitMode,
+            metroRoute = metroRoute,
+            metroFromStation = metroFromStation,
+            metroToStation = metroToStation,
             destPreAlertEnabled = destPreAlertEnabled,
             estimate = JourneyEstimateSnapshot(
                 totalDistM = route.totalDistanceM,
@@ -146,6 +169,12 @@ object JourneySessionBridge {
         )
     }
 
+    fun dismissArrivalPrompt() {
+        updateSession {
+            it.copy(arrivalPromptPending = false, arrivalPromptDismissed = true)
+        }
+    }
+
     internal fun finishWithSummary(summary: JourneySummaryData) {
         _completedSummary.value = summary
         _activeSession.value = null
@@ -163,6 +192,8 @@ class JourneyTrackingService : Service() {
     private val estimator = JourneyPositionEstimator()
     private val alertEvaluator = JourneyAlertEvaluator()
     private lateinit var cellStore: CellTowerStore
+    private lateinit var audioEngine: MetroAudioListenerEngine
+    private val pendingMetroObs = mutableListOf<MetroObservationSyncDto>()
 
     private var gpsJob: Job? = null
     private var tickerJob: Job? = null
@@ -171,17 +202,34 @@ class JourneyTrackingService : Service() {
     private var activeRouteKey: String? = null
     private var towersMappedThisTrip = 0
     private var lastGpsTagMs = 0L
+    private var bubbleFlashSeq = 0L
+    private var lastFlashHeadline = ""
+    private var lastFlashSubline = ""
+    private var lastFlashInterchange = false
+    private var arrivalPromptNotified = false
+    private var lastFreshGpsLat: Double? = null
+    private var lastFreshGpsLon: Double? = null
+    private var lastFreshGpsMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
         cellStore = CellTowerStore(JourneySessionBridge.cellStoreFile(applicationContext))
         cellStore.load()
+        audioEngine = MetroAudioListenerEngine(applicationContext)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_END_JOURNEY) {
             stopJourneyAndPublishSummary(arrived = false)
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_CONFIRM_ARRIVAL) {
+            stopJourneyAndPublishSummary(arrived = true)
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_TOGGLE_METRO_MIC) {
+            syncMetroAudioListenerState()
+            return START_STICKY
         }
 
         val session = JourneySessionBridge.activeSession.value
@@ -202,7 +250,7 @@ class JourneyTrackingService : Service() {
             isPositionLost = false,
         )
 
-        if (!startForegroundSafely(initialNotif)) {
+        if (!startForegroundSafely(initialNotif, session.transitMode)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -210,24 +258,43 @@ class JourneyTrackingService : Service() {
         val routeKey = "${session.route.routeId}:${session.routeRevision}"
         if (activeRouteKey != routeKey) {
             activeRouteKey = routeKey
-            startTrackingLoops(session.route, preserveProgress = session.preserveProgressOnUpdate)
+            startTrackingLoops(
+                route = session.route,
+                transitMode = session.transitMode,
+                preserveProgress = session.preserveProgressOnUpdate,
+            )
+            if (shouldAutoStartFloatingBubble()) {
+                FloatingJourneyBubbleService.startIfAllowed(applicationContext)
+            }
         }
+        syncMetroAudioListenerState()
         return START_STICKY
     }
 
     /**
-     * Starts foreground mode with `location` when location permission is granted,
-     * falling back to `dataSync` when denied or restricted on Android 14+.
+     * Starts foreground mode with `location` (and `microphone` when Metro mic listening is
+     * enabled and permitted), falling back cleanly on Android 14+.
      */
-    private fun startForegroundSafely(notification: Notification): Boolean {
+    private fun startForegroundSafely(
+        notification: Notification,
+        transitMode: TransitMode,
+    ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             startForeground(JourneyNotifier.ONGOING_NOTIFICATION_ID, notification)
             return true
         }
-        val preferredType = if (LocationHelper.hasLocationPermission(this)) {
+        var preferredType = if (LocationHelper.hasLocationPermission(this)) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         } else {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        }
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            transitMode == TransitMode.METRO &&
+            isMetroMicEnabled() &&
+            audioEngine.hasRecordPermission()
+        ) {
+            preferredType = preferredType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
         return try {
             ServiceCompat.startForeground(
@@ -240,26 +307,41 @@ class JourneyTrackingService : Service() {
         } catch (sec: SecurityException) {
             TelemetryManager.recordNonFatal(
                 errorType = "JourneyFgsSecurityFallback",
-                errorMessage = sec.message ?: "Location FGS security exception; falling back to dataSync",
+                errorMessage = sec.message ?: "Location/Mic FGS security exception; falling back to dataSync",
                 throwable = sec,
                 screen = "JOURNEY_TRACK",
             )
             try {
+                val safeFallbackType = if (LocationHelper.hasLocationPermission(this)) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                }
                 ServiceCompat.startForeground(
                     this,
                     JourneyNotifier.ONGOING_NOTIFICATION_ID,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                    safeFallbackType,
                 )
                 true
             } catch (fallbackEx: Exception) {
-                TelemetryManager.recordNonFatal(
-                    errorType = "JourneyFgsFallbackFailed",
-                    errorMessage = fallbackEx.message ?: "Failed to start JourneyTrackingService foreground fallback",
-                    throwable = fallbackEx,
-                    screen = "JOURNEY_TRACK",
-                )
-                false
+                try {
+                    ServiceCompat.startForeground(
+                        this,
+                        JourneyNotifier.ONGOING_NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                    )
+                    true
+                } catch (innerEx: Exception) {
+                    TelemetryManager.recordNonFatal(
+                        errorType = "JourneyFgsFallbackFailed",
+                        errorMessage = innerEx.message ?: "Failed to start JourneyTrackingService foreground fallback",
+                        throwable = innerEx,
+                        screen = "JOURNEY_TRACK",
+                    )
+                    false
+                }
             }
         } catch (ex: Exception) {
             TelemetryManager.recordNonFatal(
@@ -274,16 +356,21 @@ class JourneyTrackingService : Service() {
 
     private fun startTrackingLoops(
         route: JourneyRouteOptionDto,
+        transitMode: TransitMode = TransitMode.BUS,
         preserveProgress: Boolean = false,
     ) {
         gpsJob?.cancel()
         tickerJob?.cancel()
         routeCellDownloadJob?.cancel()
+        arrivalPromptNotified = false
+        lastFreshGpsLat = null
+        lastFreshGpsLon = null
+        lastFreshGpsMs = 0L
         acquireTrackingWakeLock()
         if (preserveProgress) {
             estimator.updateRoutePreservingProgress(route.stops, route.polyline)
         } else {
-            estimator.reset(route.stops, route.polyline)
+            estimator.reset(route.stops, route.polyline, transitMode = transitMode)
         }
         alertEvaluator.reset()
 
@@ -346,6 +433,11 @@ class JourneyTrackingService : Service() {
                 .catch { }
                 .collect { loc ->
                     val now = System.currentTimeMillis()
+                    if (loc.accuracy <= 65f) {
+                        lastFreshGpsLat = loc.latitude
+                        lastFreshGpsLon = loc.longitude
+                        lastFreshGpsMs = now
+                    }
                     val highConf = estimator.onGpsSample(
                         lat = loc.latitude,
                         lon = loc.longitude,
@@ -409,14 +501,43 @@ class JourneyTrackingService : Service() {
                     snapshot = snapshot,
                     stops = currentStops,
                     customAlertStopIndices = session.customAlertStopIndices,
+                    transitMode = session.transitMode,
+                    preArrivalLeadSec = currentPreArrivalLeadSec(),
                 )
                 val alertMode = currentAlertMode()
                 val destPreAlertEnabled = session.destPreAlertEnabled
                 var destBannerActive = session.isOneStopDestinationBannerActive
+                val lCtx = applicationContext.localizedFor()
                 for (alert in alerts) {
                     when (alert) {
                         is JourneyAlertEvent.CustomStopApproaching -> {
                             JourneyNotifier.showCustomStopApproachingAlert(applicationContext, alert)
+                            triggerBubbleFlash(
+                                headline = lCtx.getString(R.string.bubble_flash_next_station, alert.stopName),
+                                subline = lCtx.getString(
+                                    R.string.bubble_flash_left_sub,
+                                    snapshot.stopsLeftToDestination,
+                                ),
+                                isInterchange = false,
+                            )
+                        }
+                        is JourneyAlertEvent.InterchangeApproaching -> {
+                            val silent = alertMode == JourneyAlertMode.OFF ||
+                                alertMode == JourneyAlertMode.SILENT_EVERY_STOP
+                            JourneyNotifier.showInterchangeApproachingAlert(
+                                applicationContext,
+                                alert,
+                                silent = silent,
+                            )
+                            triggerBubbleFlash(
+                                headline = lCtx.getString(R.string.bubble_flash_interchange, alert.stationName),
+                                subline = lCtx.getString(
+                                    R.string.bubble_flash_change_sub,
+                                    alert.nextLineName,
+                                    alert.stopsLeftToDestination,
+                                ),
+                                isInterchange = true,
+                            )
                         }
                         is JourneyAlertEvent.StopApproachingTwoMin -> {
                             when (alertMode) {
@@ -427,9 +548,22 @@ class JourneyTrackingService : Service() {
                                     JourneyNotifier.showStopApproachingAlert(applicationContext, alert, silent = true)
                                 }
                                 JourneyAlertMode.ALERT_EVERY_STOP -> {
-                                    JourneyNotifier.showStopApproachingAlert(applicationContext, alert, silent = false)
+                                    val silentForMetro = session.transitMode == TransitMode.METRO
+                                    JourneyNotifier.showStopApproachingAlert(
+                                        applicationContext,
+                                        alert,
+                                        silent = silentForMetro,
+                                    )
                                 }
                             }
+                            triggerBubbleFlash(
+                                headline = lCtx.getString(R.string.bubble_flash_next_station, alert.nextStopName),
+                                subline = lCtx.getString(
+                                    R.string.bubble_flash_left_sub,
+                                    alert.stopsLeftToDestination,
+                                ),
+                                isInterchange = false,
+                            )
                         }
                         is JourneyAlertEvent.ThreeStopsBeforeDestination -> {
                             if (destPreAlertEnabled) {
@@ -445,9 +579,18 @@ class JourneyTrackingService : Service() {
                                     silent = true,
                                 )
                             }
+                            triggerBubbleFlash(
+                                headline = lCtx.getString(R.string.bubble_flash_next_station, alert.thirdLastStopName),
+                                subline = lCtx.getString(R.string.bubble_flash_left_sub, 3),
+                                isInterchange = false,
+                            )
                         }
                         is JourneyAlertEvent.TwoStopsBeforeDestination -> {
-                            if (destPreAlertEnabled) {
+                            val loudDest = destPreAlertEnabled ||
+                                alertMode == JourneyAlertMode.SILENT_STOPS_ALERT_DESTINATION ||
+                                alertMode == JourneyAlertMode.ALERT_EVERY_STOP ||
+                                alertMode == JourneyAlertMode.DESTINATION_ONLY
+                            if (loudDest && alertMode != JourneyAlertMode.OFF) {
                                 JourneyNotifier.showTwoStopsBeforeDestinationAlert(
                                     applicationContext,
                                     alert,
@@ -460,10 +603,19 @@ class JourneyTrackingService : Service() {
                                     silent = true,
                                 )
                             }
+                            triggerBubbleFlash(
+                                headline = lCtx.getString(R.string.bubble_flash_next_station, alert.nextStopName),
+                                subline = lCtx.getString(R.string.bubble_flash_left_sub, 2),
+                                isInterchange = false,
+                            )
                         }
                         is JourneyAlertEvent.OneStopBeforeDestination -> {
                             destBannerActive = true
-                            if (destPreAlertEnabled) {
+                            val loudDest = destPreAlertEnabled ||
+                                alertMode == JourneyAlertMode.SILENT_STOPS_ALERT_DESTINATION ||
+                                alertMode == JourneyAlertMode.ALERT_EVERY_STOP ||
+                                alertMode == JourneyAlertMode.DESTINATION_ONLY
+                            if (loudDest && alertMode != JourneyAlertMode.OFF) {
                                 JourneyNotifier.showDestinationImminentAlert(
                                     applicationContext,
                                     alert,
@@ -476,9 +628,51 @@ class JourneyTrackingService : Service() {
                                     silent = true,
                                 )
                             }
+                            triggerBubbleFlash(
+                                headline = lCtx.getString(R.string.bubble_flash_dest_soon, alert.destinationName),
+                                subline = lCtx.getString(R.string.bubble_flash_left_sub, 1),
+                                isInterchange = false,
+                            )
                         }
                     }
                 }
+
+                val curStopName = currentStops.getOrNull(snapshot.currentStopIndex)?.name ?: session.originName
+                val nextStopObj = currentStops.getOrNull(snapshot.nextStopIndex)
+                val nextStopName = nextStopObj?.name ?: session.destinationName
+                val minsLeft = ceil(snapshot.etaToDestSec / 60.0).toInt().coerceAtLeast(1)
+                val resolvedDoorSide = snapshot.activeDoorSide ?: nextStopObj?.doorSide
+
+                var promptPending = session.arrivalPromptPending
+                if (snapshot.hasArrivedAtDestination && !arrivalPromptNotified) {
+                    arrivalPromptNotified = true
+                    if (!session.arrivalPromptDismissed) {
+                        promptPending = true
+                    }
+                    JourneyNotifier.showArrivalConfirmNotification(applicationContext, session.destinationName)
+                    triggerBubbleFlash(
+                        headline = lCtx.getString(R.string.notif_arrived_confirm_title, session.destinationName),
+                        subline = lCtx.getString(R.string.btn_confirm_arrival_end),
+                        isInterchange = false,
+                    )
+                }
+
+                FloatingBubbleBridge.update(
+                    FloatingBubbleState(
+                        transitMode = session.transitMode,
+                        routeBadge = session.route.routeNumber,
+                        currentStopName = curStopName,
+                        nextStopName = nextStopName,
+                        stopsLeft = snapshot.stopsLeftToDestination,
+                        minutesLeft = minsLeft,
+                        doorSide = resolvedDoorSide,
+                        isDelayed = snapshot.isDelayed,
+                        flashSeq = bubbleFlashSeq,
+                        flashHeadline = lastFlashHeadline,
+                        flashSubline = lastFlashSubline,
+                        isInterchangeFlash = lastFlashInterchange,
+                    )
+                )
 
                 JourneySessionBridge.updateSession {
                     it.copy(
@@ -486,13 +680,11 @@ class JourneyTrackingService : Service() {
                         isOneStopDestinationBannerActive = destBannerActive,
                         towersMappedThisTrip = towersMappedThisTrip,
                         cellStoreStats = cellStore.stats(),
+                        arrivalPromptPending = promptPending,
                     )
                 }
 
                 if (tickCount % 3 == 0) {
-                    val curStopName = currentStops.getOrNull(snapshot.currentStopIndex)?.name ?: session.originName
-                    val nextStopName = currentStops.getOrNull(snapshot.nextStopIndex)?.name ?: session.destinationName
-                    val minsLeft = ceil(snapshot.etaToDestSec / 60.0).toInt().coerceAtLeast(1)
                     val notif = JourneyNotifier.buildOngoingNotification(
                         context = applicationContext,
                         routeNumber = session.route.routeNumber,
@@ -502,14 +694,33 @@ class JourneyTrackingService : Service() {
                         minutesLeft = minsLeft,
                         distanceLeftM = snapshot.distToDestM,
                         isPositionLost = snapshot.isPositionLost,
+                        doorSide = resolvedDoorSide,
                     )
                     NotificationManagerCompat.from(applicationContext)
                         .notify(JourneyNotifier.ONGOING_NOTIFICATION_ID, notif)
                 }
 
-                if (snapshot.hasArrivedAtDestination) {
-                    stopJourneyAndPublishSummary(arrived = true)
-                    break
+                // Auto-end only after arrival has been reached AND fresh GPS confirms user exited the stop/station area
+                if (snapshot.hasArrivedAtDestination && arrivalPromptNotified) {
+                    val destStop = currentStops.lastOrNull()
+                    val gLat = lastFreshGpsLat
+                    val gLon = lastFreshGpsLon
+                    val gpsExitDistM = if (
+                        destStop != null &&
+                        (destStop.lat != 0.0 || destStop.lon != 0.0) &&
+                        gLat != null &&
+                        gLon != null &&
+                        (now - lastFreshGpsMs) <= 10_000L
+                    ) {
+                        JourneyPositionEstimator.approxDistM(gLat, gLon, destStop.lat, destStop.lon)
+                    } else {
+                        0.0
+                    }
+                    val exitThresholdM = if (session.transitMode == TransitMode.METRO) 220.0 else 180.0
+                    if (gpsExitDistM > exitThresholdM) {
+                        stopJourneyAndPublishSummary(arrived = true)
+                        break
+                    }
                 }
 
                 tickCount += 1
@@ -518,10 +729,147 @@ class JourneyTrackingService : Service() {
         }
     }
 
+    private fun triggerBubbleFlash(
+        headline: String,
+        subline: String,
+        isInterchange: Boolean,
+    ) {
+        bubbleFlashSeq += 1L
+        lastFlashHeadline = headline
+        lastFlashSubline = subline
+        lastFlashInterchange = isInterchange
+    }
+
     private fun currentAlertMode(): JourneyAlertMode {
         val prefs = applicationContext.getSharedPreferences("delhi_bus_prefs", Context.MODE_PRIVATE)
         val level = prefs.getInt("journey_alert_mode_v1", JourneyAlertMode.ALERT_EVERY_STOP.level)
         return JourneyAlertMode.fromLevel(level)
+    }
+
+    private fun currentPreArrivalLeadSec(): Int {
+        val prefs = applicationContext.getSharedPreferences("delhi_bus_prefs", Context.MODE_PRIVATE)
+        return prefs.getInt("pre_arrival_lead_sec_v1", 35).coerceIn(15, 90)
+    }
+
+    private fun isMetroMicEnabled(): Boolean {
+        val prefs = applicationContext.getSharedPreferences("delhi_bus_prefs", Context.MODE_PRIVATE)
+        return prefs.getBoolean("metro_mic_listener_v1", true)
+    }
+
+    private fun syncMetroAudioListenerState() {
+        val session = JourneySessionBridge.activeSession.value
+        val shouldListen = session != null &&
+            session.transitMode == TransitMode.METRO &&
+            isMetroMicEnabled() &&
+            audioEngine.hasRecordPermission()
+
+        if (!shouldListen) {
+            audioEngine.stop()
+            return
+        }
+        if (audioEngine.isListening) return
+
+        audioEngine.start(
+            scope = serviceScope,
+            stopsProvider = { JourneySessionBridge.activeSession.value?.route?.stops.orEmpty() },
+            currentIndexProvider = { JourneySessionBridge.activeSession.value?.estimate?.currentStopIndex ?: 0 },
+            onAnnouncementDetected = { event ->
+                serviceScope.launch {
+                    handleMetroAudioEvent(event)
+                }
+            },
+        )
+    }
+
+    private suspend fun handleMetroAudioEvent(event: MetroAudioEvent) {
+        val session = JourneySessionBridge.activeSession.value ?: return
+        if (session.transitMode != TransitMode.METRO) return
+        val stops = session.route.stops
+        val targetIdx = event.matchedStopIndex ?: session.estimate.nextStopIndex.coerceIn(0, (stops.size - 1).coerceAtLeast(0))
+        val targetStop = stops.getOrNull(targetIdx)
+
+        estimator.onAudioAnnouncementEstimate(
+            stopIndex = targetIdx,
+            isApproaching = event.isApproaching,
+            doorSide = event.doorSide,
+            isDelay = event.isDelayCue,
+            delayReason = event.delayReason,
+        )
+
+        if (targetStop != null && (targetStop.lat != 0.0 || targetStop.lon != 0.0)) {
+            // Pair live cellular towers with the station identified from the announcement (works with zero GPS in tunnels)
+            val cells = CellTowerScanner.scanCells(applicationContext)
+            if (cells.isNotEmpty()) {
+                val updated = cellStore.recordObservation(
+                    lat = targetStop.lat,
+                    lon = targetStop.lon,
+                    nearbyStopIds = listOf(targetStop.stopId),
+                    observedCells = cells,
+                    force = true,
+                    source = "audio_announcement",
+                )
+                if (updated > 0) {
+                    towersMappedThisTrip += updated
+                }
+            }
+
+            if (!event.doorSide.isNullOrBlank() || event.isDelayCue) {
+                val obs = MetroObservationSyncDto(
+                    stationId = targetStop.stopId.removePrefix("metro:"),
+                    lineKey = targetStop.lineKey,
+                    directionHeadsign = targetStop.directionHeadsign,
+                    doorSide = event.doorSide.orEmpty(),
+                    delayNote = if (event.isDelayCue) event.delayReason else "",
+                    source = "audio_announcement",
+                    observedAtMs = System.currentTimeMillis(),
+                )
+                synchronized(pendingMetroObs) {
+                    pendingMetroObs.add(obs)
+                }
+                flushPendingMetroCrowdsourcing(session.serverUrl)
+            }
+        }
+    }
+
+    private fun flushPendingMetroCrowdsourcing(serverUrl: String) {
+        serviceScope.launch(Dispatchers.IO) {
+            val obsSnapshot = synchronized(pendingMetroObs) { pendingMetroObs.toList() }
+            if (obsSnapshot.isNotEmpty()) {
+                runCatching {
+                    CityZipApiClient().uploadMetroObservations(serverUrl, obsSnapshot)
+                    synchronized(pendingMetroObs) {
+                        pendingMetroObs.removeAll(obsSnapshot.toSet())
+                    }
+                }
+            }
+            val pendingCells = cellStore.recordsPendingUpload(limit = 50)
+                .filter { it.source == "audio_announcement" }
+            if (pendingCells.isNotEmpty()) {
+                val dtos = pendingCells.map {
+                    CellTowerSyncDto(
+                        key = it.key,
+                        meanLat = it.meanLat,
+                        meanLon = it.meanLon,
+                        spreadRadiusM = it.spreadRadiusM,
+                        sampleCount = it.sampleCount,
+                        lastSeenMs = it.lastSeenMs,
+                        stopIds = it.stopIds,
+                        source = it.source,
+                    )
+                }
+                runCatching {
+                    CityZipApiClient().uploadCellTowers(serverUrl, dtos)
+                    cellStore.markUploaded(pendingCells.map { it.key })
+                    cellStore.flushIfDirty()
+                }
+            }
+        }
+    }
+
+    private fun shouldAutoStartFloatingBubble(): Boolean {
+        val prefs = applicationContext.getSharedPreferences("delhi_bus_prefs", Context.MODE_PRIVATE)
+        return prefs.getBoolean("floating_bubble_enabled_v1", false) &&
+            prefs.getBoolean("auto_start_bubble_v1", true)
     }
 
     private fun nearestStopIds(lat: Double, lon: Double, stops: List<JourneyStopDto>): List<String> {
@@ -562,7 +910,12 @@ class JourneyTrackingService : Service() {
         gpsJob?.cancel()
         tickerJob?.cancel()
         routeCellDownloadJob?.cancel()
+        audioEngine.stop()
         releaseTrackingWakeLock()
+        val activeSess = JourneySessionBridge.activeSession.value
+        if (activeSess != null) {
+            flushPendingMetroCrowdsourcing(activeSess.serverUrl)
+        }
         cellStore.flushIfDirty()
         val stats = cellStore.stats()
         val session = JourneySessionBridge.activeSession.value
@@ -574,6 +927,7 @@ class JourneyTrackingService : Service() {
             } else {
                 (session.estimate.currentStopIndex + 1).coerceIn(1, totalStops.coerceAtLeast(1))
             }
+            val destStop = session.route.stops.lastOrNull()
             JourneySessionBridge.finishWithSummary(
                 JourneySummaryData(
                     routeNumber = session.route.routeNumber,
@@ -587,9 +941,18 @@ class JourneyTrackingService : Service() {
                     towersMappedThisTrip = towersMappedThisTrip,
                     totalStoredTowers = stats.towerCount,
                     cellStoreSizeBytes = stats.sizeBytes,
+                    transitMode = session.transitMode,
+                    destinationStopId = destStop?.stopId.orEmpty(),
+                    destinationLat = session.metroToStation?.lat ?: (destStop?.lat ?: 0.0),
+                    destinationLon = session.metroToStation?.lon ?: (destStop?.lon ?: 0.0),
+                    metroStationDetails = session.metroToStation,
+                    fareTokenInr = session.metroRoute?.fare?.standardTokenInr,
+                    fareSmartCardInr = session.metroRoute?.fare?.smartCardInr,
                 )
             )
         }
+        FloatingJourneyBubbleService.stop(applicationContext)
+        FloatingBubbleBridge.clear()
         JourneyNotifier.cancelAllJourneyNotifications(applicationContext)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -599,7 +962,10 @@ class JourneyTrackingService : Service() {
         gpsJob?.cancel()
         tickerJob?.cancel()
         routeCellDownloadJob?.cancel()
+        audioEngine.release()
         releaseTrackingWakeLock()
+        FloatingJourneyBubbleService.stop(applicationContext)
+        FloatingBubbleBridge.clear()
         cellStore.flushIfDirty()
         serviceScope.cancel()
         super.onDestroy()
@@ -609,5 +975,7 @@ class JourneyTrackingService : Service() {
 
     companion object {
         const val ACTION_END_JOURNEY = "com.cityzip.live.action.END_JOURNEY"
+        const val ACTION_CONFIRM_ARRIVAL = "com.cityzip.live.action.CONFIRM_ARRIVAL"
+        const val ACTION_TOGGLE_METRO_MIC = "com.cityzip.live.action.TOGGLE_METRO_MIC"
     }
 }

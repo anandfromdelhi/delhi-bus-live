@@ -3,6 +3,7 @@ package com.cityzip.live.location
 import com.cityzip.live.model.JourneyPolylinePointDto
 import com.cityzip.live.model.JourneyPositionSource
 import com.cityzip.live.model.JourneyStopDto
+import com.cityzip.live.model.TransitMode
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -25,6 +26,9 @@ data class JourneyEstimateSnapshot(
     val hasArrivedAtDestination: Boolean = false,
     val snappedLat: Double? = null,
     val snappedLon: Double? = null,
+    val isDelayed: Boolean = false,
+    val delayReason: String = "",
+    val activeDoorSide: String? = null,
 )
 
 /**
@@ -40,11 +44,15 @@ class JourneyPositionEstimator(
     private var stops: List<JourneyStopDto> = emptyList()
     private var polyline: List<JourneyPolylinePointDto> = emptyList()
     private var totalDistM: Double = 0.0
+    private var transitMode: TransitMode = TransitMode.BUS
 
     private var startedAtMs: Long = 0L
     private var lastTickMs: Long = 0L
     private var lastGpsFixMs: Long = 0L
     private var lastCellFixMs: Long = 0L
+    private var lastAudioFixMs: Long = 0L
+    private var lastDelaySignalMs: Long = 0L
+    private var delayReasonText: String = ""
     private var hasAnyFix: Boolean = false
 
     private var estimatedDistM: Double = 0.0
@@ -54,13 +62,16 @@ class JourneyPositionEstimator(
     private var snappedLat: Double? = null
     private var snappedLon: Double? = null
     private var backwardDriftCount: Int = 0
+    private val observedDoorSideByIndex = HashMap<Int, String>()
 
     fun reset(
         stops: List<JourneyStopDto>,
         polyline: List<JourneyPolylinePointDto>,
         nowMs: Long = System.currentTimeMillis(),
+        transitMode: TransitMode = TransitMode.BUS,
     ) {
         this.stops = stops
+        this.transitMode = transitMode
         this.polyline = if (polyline.size >= 2) {
             polyline
         } else {
@@ -76,14 +87,18 @@ class JourneyPositionEstimator(
         this.lastTickMs = nowMs
         this.lastGpsFixMs = 0L
         this.lastCellFixMs = 0L
+        this.lastAudioFixMs = 0L
+        this.lastDelaySignalMs = 0L
+        this.delayReasonText = ""
         this.hasAnyFix = false
         this.estimatedDistM = 0.0
-        this.estimatedSpeedMps = DEFAULT_BUS_SPEED_MPS
+        this.estimatedSpeedMps = if (transitMode == TransitMode.METRO) DEFAULT_METRO_SPEED_MPS else DEFAULT_BUS_SPEED_MPS
         this.lastRawGpsLat = null
         this.lastRawGpsLon = null
         this.snappedLat = stops.firstOrNull()?.lat?.takeIf { it != 0.0 }
         this.snappedLon = stops.firstOrNull()?.lon?.takeIf { it != 0.0 }
         this.backwardDriftCount = 0
+        this.observedDoorSideByIndex.clear()
     }
 
     /**
@@ -134,20 +149,24 @@ class JourneyPositionEstimator(
             return false
         }
 
+        val maxSpeedMps = if (transitMode == TransitMode.METRO) MAX_METRO_SPEED_MPS else MAX_BUS_SPEED_MPS
+        val maxPlausibleMps = if (transitMode == TransitMode.METRO) MAX_METRO_PLAUSIBLE_SPEED_MPS else MAX_PLAUSIBLE_SPEED_MPS
+        val maxOffRouteM = if (transitMode == TransitMode.METRO) MAX_METRO_OFF_ROUTE_M else MAX_OFF_ROUTE_M
+
         val prevLat = lastRawGpsLat
         val prevLon = lastRawGpsLon
         if (prevLat != null && prevLon != null && lastGpsFixMs > 0L) {
             val dtSec = (nowMs - lastGpsFixMs) / 1000.0
             if (dtSec in 0.4..15.0) {
                 val jumpM = approxDistM(prevLat, prevLon, lat, lon)
-                if (jumpM / dtSec > MAX_PLAUSIBLE_SPEED_MPS) {
+                if (jumpM / dtSec > maxPlausibleMps) {
                     return false
                 }
             }
         }
 
         val proj = projectToRoute(lat, lon)
-        if (proj != null && proj.perpDistM > MAX_OFF_ROUTE_M) {
+        if (proj != null && proj.perpDistM > maxOffRouteM) {
             return false
         }
 
@@ -156,8 +175,8 @@ class JourneyPositionEstimator(
         val targetDistM = (proj?.alongDistM ?: estimatedDistM).coerceIn(0.0, totalDistM)
 
         if (!hasAnyFix || lastGpsFixMs == 0L) {
-            estimatedDistM = targetDistM
-            if (reportedSpeedMps != null && reportedSpeedMps in 0.5f..MAX_BUS_SPEED_MPS.toFloat()) {
+            estimatedDistM = max(estimatedDistM, targetDistM)
+            if (reportedSpeedMps != null && reportedSpeedMps in 0.5f..maxSpeedMps.toFloat()) {
                 estimatedSpeedMps = reportedSpeedMps.toDouble()
             }
         } else {
@@ -183,22 +202,74 @@ class JourneyPositionEstimator(
             val prevEst = estimatedDistM
             estimatedDistM = (prevEst + alpha * (correctedTarget - prevEst)).coerceIn(0.0, totalDistM)
 
-            val impliedSpeed = ((correctedTarget - prevEst) / dtSec).coerceIn(0.0, MAX_BUS_SPEED_MPS)
+            val impliedSpeed = ((correctedTarget - prevEst) / dtSec).coerceIn(0.0, maxSpeedMps)
             val measuredSpeed = if (reportedSpeedMps != null && reportedSpeedMps >= 0f) {
-                reportedSpeedMps.toDouble().coerceIn(0.0, MAX_BUS_SPEED_MPS)
+                reportedSpeedMps.toDouble().coerceIn(0.0, maxSpeedMps)
             } else {
                 impliedSpeed
             }
             estimatedSpeedMps = (0.55 * estimatedSpeedMps + 0.45 * (0.6 * measuredSpeed + 0.4 * impliedSpeed))
-                .coerceIn(0.0, MAX_BUS_SPEED_MPS)
+                .coerceIn(0.0, maxSpeedMps)
         }
 
         snappedLat = proj?.snappedLat ?: lat
         snappedLon = proj?.snappedLon ?: lon
         lastGpsFixMs = nowMs
+        lastDelaySignalMs = 0L
+        delayReasonText = ""
         hasAnyFix = true
         lastTickMs = nowMs
         return accuracyM <= 60f && (proj == null || proj.perpDistM <= 150.0)
+    }
+
+    /**
+     * Ingests a Metro announcement detection (approaching/arrived station, door side, or delay).
+     */
+    fun onAudioAnnouncementEstimate(
+        stopIndex: Int,
+        isApproaching: Boolean,
+        doorSide: String? = null,
+        isDelay: Boolean = false,
+        delayReason: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (stops.isEmpty()) return
+        if (isDelay) {
+            lastDelaySignalMs = nowMs
+            delayReasonText = delayReason.ifBlank { "Announcement reported delay" }
+            lastAudioFixMs = nowMs
+            hasAnyFix = true
+            lastTickMs = nowMs
+            return
+        }
+
+        val clampedIdx = stopIndex.coerceIn(0, stops.lastIndex)
+        if (!doorSide.isNullOrBlank()) {
+            observedDoorSideByIndex[clampedIdx] = doorSide.uppercase()
+        }
+        val targetStopDist = stops[clampedIdx].distanceFromOriginM
+        val prevStopDist = stops.getOrNull((clampedIdx - 1).coerceAtLeast(0))?.distanceFromOriginM ?: 0.0
+        val desiredDist = if (isApproaching) {
+            max(prevStopDist, targetStopDist - AUDIO_APPROACH_OFFSET_M)
+        } else {
+            targetStopDist
+        }.coerceIn(0.0, totalDistM)
+
+        if (desiredDist >= estimatedDistM - BACKWARD_JITTER_TOLERANCE_M) {
+            estimatedDistM = max(estimatedDistM, desiredDist)
+        }
+        if (transitMode == TransitMode.METRO) {
+            estimatedSpeedMps = max(estimatedSpeedMps, DEFAULT_METRO_SPEED_MPS)
+        }
+        interpolateLatLonAtDist(estimatedDistM)?.let { (lat, lon) ->
+            snappedLat = lat
+            snappedLon = lon
+        }
+        lastDelaySignalMs = 0L
+        delayReasonText = ""
+        lastAudioFixMs = nowMs
+        hasAnyFix = true
+        lastTickMs = nowMs
     }
 
     /**
@@ -222,7 +293,7 @@ class JourneyPositionEstimator(
 
         if (!hasAnyFix) {
             estimatedDistM = clamped
-            estimatedSpeedMps = DEFAULT_BUS_SPEED_MPS
+            estimatedSpeedMps = if (transitMode == TransitMode.METRO) DEFAULT_METRO_SPEED_MPS else DEFAULT_BUS_SPEED_MPS
         } else {
             val delta = clamped - estimatedDistM
             // Respect forward progression; avoid big backward jumps from macro cells
@@ -238,6 +309,8 @@ class JourneyPositionEstimator(
             snappedLat = lat
             snappedLon = lon
         }
+        lastDelaySignalMs = 0L
+        delayReasonText = ""
         lastCellFixMs = nowMs
         hasAnyFix = true
         lastTickMs = nowMs
@@ -255,38 +328,63 @@ class JourneyPositionEstimator(
         val dtSec = ((nowMs - lastTickMs).coerceIn(0L, 5_000L)) / 1000.0
         lastTickMs = nowMs
 
-        val lastAnyFixMs = max(lastGpsFixMs, lastCellFixMs)
+        val lastAnyFixMs = max(lastGpsFixMs, max(lastCellFixMs, lastAudioFixMs))
         val timeSinceAnyFixMs = if (lastAnyFixMs > 0L) nowMs - lastAnyFixMs else Long.MAX_VALUE
         val timeSinceStartMs = (nowMs - startedAtMs).coerceAtLeast(0L)
 
         val gpsAgeMs = if (lastGpsFixMs > 0L) nowMs - lastGpsFixMs else Long.MAX_VALUE
         val cellAgeMs = if (lastCellFixMs > 0L) nowMs - lastCellFixMs else Long.MAX_VALUE
+        val audioAgeMs = if (lastAudioFixMs > 0L) nowMs - lastAudioFixMs else Long.MAX_VALUE
 
         val gpsFresh = gpsAgeMs <= 8_000L
-        val cellFresh = !gpsFresh && cellAgeMs <= 12_000L
+        val audioFresh = !gpsFresh && audioAgeMs <= 18_000L
+        val cellFresh = !gpsFresh && !audioFresh && cellAgeMs <= 12_000L
 
-        val isLost = when {
-            !isSystemLocationEnabled && !cellFresh -> {
-                if (!hasAnyFix) {
-                    (cellFetchCompleted && !hasRouteCellCoverage) || timeSinceStartMs >= graceLossTimeoutMs
-                } else {
-                    timeSinceAnyFixMs >= graceLossTimeoutMs
-                }
-            }
-            !hasAnyFix -> timeSinceStartMs >= graceLossTimeoutMs
-            else -> timeSinceAnyFixMs >= graceLossTimeoutMs
+        val effectiveLossGraceMs = if (transitMode == TransitMode.METRO && hasAnyFix) {
+            max(graceLossTimeoutMs, METRO_TUNNEL_GRACE_MS)
+        } else {
+            graceLossTimeoutMs
         }
 
-        if (!isLost && hasAnyFix && dtSec > 0.0 && estimatedDistM < totalDistM) {
+        val isLost = when {
+            !isSystemLocationEnabled && !cellFresh && !audioFresh -> {
+                if (!hasAnyFix) {
+                    (cellFetchCompleted && !hasRouteCellCoverage) || timeSinceStartMs >= effectiveLossGraceMs
+                } else {
+                    timeSinceAnyFixMs >= effectiveLossGraceMs
+                }
+            }
+            !hasAnyFix -> timeSinceStartMs >= effectiveLossGraceMs
+            else -> timeSinceAnyFixMs >= effectiveLossGraceMs
+        }
+
+        val explicitDelayActive = lastDelaySignalMs > 0L && (nowMs - lastDelaySignalMs) <= DELAY_SIGNAL_TTL_MS
+        val tunnelDwellDelay = transitMode == TransitMode.METRO &&
+            hasAnyFix &&
+            !gpsFresh &&
+            !cellFresh &&
+            timeSinceAnyFixMs >= TUNNEL_DELAY_THRESHOLD_MS
+        val isDelayed = explicitDelayActive || tunnelDwellDelay
+
+        val maxSpeedMps = if (transitMode == TransitMode.METRO) MAX_METRO_SPEED_MPS else MAX_BUS_SPEED_MPS
+        if (!isLost && !isDelayed && hasAnyFix && dtSec > 0.0 && estimatedDistM < totalDistM) {
             // Gentle speed decay when coasting without fresh updates
             val coastDecay = if (timeSinceAnyFixMs > 8_000L) {
                 exp(-0.18 * ((timeSinceAnyFixMs - 8_000L) / 1000.0))
             } else {
                 1.0
             }
-            val effectiveSpeed = (estimatedSpeedMps * coastDecay).coerceIn(0.0, MAX_BUS_SPEED_MPS)
+            val effectiveSpeed = (estimatedSpeedMps * coastDecay).coerceIn(0.0, maxSpeedMps)
             if (timeSinceAnyFixMs > 0L && !gpsFresh) {
-                estimatedDistM = (estimatedDistM + effectiveSpeed * dtSec).coerceIn(0.0, totalDistM)
+                var nextDist = (estimatedDistM + effectiveSpeed * dtSec).coerceIn(0.0, totalDistM)
+                if (transitMode == TransitMode.METRO && !cellFresh && !audioFresh) {
+                    // Tunnel Delay Guard: never dead-reckon past 85% into the next station without a signal/audio lock
+                    val capDist = metroDeadReckoningCapM()
+                    if (capDist != null) {
+                        nextDist = min(nextDist, max(estimatedDistM, capDist))
+                    }
+                }
+                estimatedDistM = nextDist
                 interpolateLatLonAtDist(estimatedDistM)?.let { (lat, lon) ->
                     snappedLat = lat
                     snappedLon = lon
@@ -297,16 +395,42 @@ class JourneyPositionEstimator(
         val source = when {
             isLost || !hasAnyFix -> JourneyPositionSource.UNAVAILABLE
             gpsFresh -> JourneyPositionSource.GPS
+            audioFresh -> JourneyPositionSource.AUDIO_ANNOUNCEMENT
             cellFresh -> JourneyPositionSource.CELL_TOWER
             else -> JourneyPositionSource.DEAD_RECKONING
         }
 
-        return buildSnapshot(source = source, isLost = isLost)
+        return buildSnapshot(
+            source = source,
+            isLost = isLost,
+            isDelayed = isDelayed,
+            delayReason = if (explicitDelayActive) delayReasonText else if (tunnelDwellDelay) "Extended tunnel dwell" else "",
+        )
+    }
+
+    private fun metroDeadReckoningCapM(): Double? {
+        if (stops.size < 2) return null
+        var curIdx = 0
+        for (i in stops.indices) {
+            if (stops[i].distanceFromOriginM <= estimatedDistM + STOP_PASSED_TOLERANCE_M) {
+                curIdx = i
+            } else {
+                break
+            }
+        }
+        val nextIdx = (curIdx + 1).coerceAtMost(stops.lastIndex)
+        if (nextIdx <= curIdx) return null
+        val startM = stops[curIdx].distanceFromOriginM
+        val endM = stops[nextIdx].distanceFromOriginM
+        val span = (endM - startM).coerceAtLeast(0.0)
+        return startM + span * 0.85
     }
 
     private fun buildSnapshot(
         source: JourneyPositionSource,
         isLost: Boolean,
+        isDelayed: Boolean = false,
+        delayReason: String = "",
     ): JourneyEstimateSnapshot {
         val lastIdx = stops.lastIndex
         var currentIdx = 0
@@ -327,6 +451,7 @@ class JourneyPositionEstimator(
         val etaSpeedMps = estimatedSpeedMps.coerceAtLeast(MIN_ETA_SPEED_MPS)
         val etaNextSec = if (arrived) 0 else (distToNextM / etaSpeedMps).toInt().coerceAtLeast(0)
         val etaDestSec = if (arrived) 0 else (distToDestM / etaSpeedMps).toInt().coerceAtLeast(0)
+        val doorSide = observedDoorSideByIndex[nextIdx] ?: stops.getOrNull(nextIdx)?.doorSide
 
         return JourneyEstimateSnapshot(
             estimatedDistM = estimatedDistM,
@@ -344,6 +469,9 @@ class JourneyPositionEstimator(
             hasArrivedAtDestination = arrived,
             snappedLat = snappedLat,
             snappedLon = snappedLon,
+            isDelayed = isDelayed,
+            delayReason = delayReason,
+            activeDoorSide = doorSide,
         )
     }
 
@@ -423,8 +551,16 @@ class JourneyPositionEstimator(
         private const val MAX_ACCEPTED_ACCURACY_M = 95f
         private const val MAX_OFF_ROUTE_M = 200.0
         private const val MAX_PLAUSIBLE_SPEED_MPS = 26.0
+        private const val MAX_METRO_PLAUSIBLE_SPEED_MPS = 36.0
         private const val MAX_BUS_SPEED_MPS = 18.0
+        private const val MAX_METRO_SPEED_MPS = 25.0
         private const val DEFAULT_BUS_SPEED_MPS = 5.5
+        private const val DEFAULT_METRO_SPEED_MPS = 11.0
+        private const val MAX_METRO_OFF_ROUTE_M = 300.0
+        private const val METRO_TUNNEL_GRACE_MS = 45_000L
+        private const val TUNNEL_DELAY_THRESHOLD_MS = 110_000L
+        private const val DELAY_SIGNAL_TTL_MS = 90_000L
+        private const val AUDIO_APPROACH_OFFSET_M = 220.0
         private const val MIN_ETA_SPEED_MPS = 3.2
         private const val BACKWARD_JITTER_TOLERANCE_M = 35.0
         private const val STOP_PASSED_TOLERANCE_M = 40.0

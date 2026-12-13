@@ -32,7 +32,10 @@ class CellTowerSyncWorker(
             return Result.success()
         }
 
-        val serverUrl = DEFAULT_SERVER_URL
+        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val serverUrl = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_SERVER_URL
 
         return try {
             val api = CityZipApiClient()
@@ -45,6 +48,7 @@ class CellTowerSyncWorker(
                     sampleCount = it.sampleCount,
                     lastSeenMs = it.lastSeenMs,
                     stopIds = it.stopIds,
+                    source = it.source,
                 )
             }
             api.uploadCellTowers(serverUrl, dtos)

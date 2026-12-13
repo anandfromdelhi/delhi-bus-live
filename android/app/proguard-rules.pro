@@ -9,3 +9,6 @@
 -keepclasseswithmembers class com.cityzip.live.model.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# Keep Sherpa-ONNX JNI classes intact under R8.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

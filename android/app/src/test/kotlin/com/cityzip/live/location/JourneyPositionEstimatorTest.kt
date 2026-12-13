@@ -3,6 +3,7 @@ package com.cityzip.live.location
 import com.cityzip.live.model.JourneyPolylinePointDto
 import com.cityzip.live.model.JourneyPositionSource
 import com.cityzip.live.model.JourneyStopDto
+import com.cityzip.live.model.TransitMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -131,5 +132,44 @@ class JourneyPositionEstimatorTest {
         assertEquals(2000.0, afterSnap.totalDistM, 0.1)
         assertTrue(afterSnap.estimatedDistM >= beforeSnap.estimatedDistM)
         assertEquals(beforeSnap.stopsLeftToDestination + 1, afterSnap.stopsLeftToDestination)
+    }
+
+    @Test
+    fun metroTunnelDelayGuardCapsDeadReckoningAndAudioSnapsStation() {
+        val stepLat = 1_000.0 / 111_132.92
+        val metroStops = listOf(
+            JourneyStopDto("metro:8", "Kashmere Gate", 28.6679, 77.2280, 1, 0.0),
+            JourneyStopDto("metro:9", "Chandni Chowk", 28.6679 + stepLat, 77.2280, 2, 1_000.0),
+            JourneyStopDto("metro:10", "Chawri Bazar", 28.6679 + 2 * stepLat, 77.2280, 3, 2_000.0),
+        )
+        val estimator = JourneyPositionEstimator(graceLossTimeoutMs = 20_000L)
+        estimator.reset(metroStops, samplePolyline(metroStops), nowMs = 0L, transitMode = TransitMode.METRO)
+
+        // Initial GPS lock at origin before entering tunnel
+        assertTrue(estimator.onGpsSample(metroStops[0].lat, metroStops[0].lon, 10f, 12.0f, nowMs = 1_000L))
+
+        // Dead reckon inside tunnel for 120s in 4s ticks -> capped below 850m (85% of first 1km span) & delayed
+        var snap = estimator.tick(nowMs = 1_000L)
+        var t = 5_000L
+        while (t <= 121_000L) {
+            snap = estimator.tick(nowMs = t, isSystemLocationEnabled = true)
+            t += 4_000L
+        }
+        assertTrue("Dead reckoning should cap before 860m, got ${snap.estimatedDistM}", snap.estimatedDistM <= 860.0)
+        assertTrue("Extended tunnel dwell should flag delay", snap.isDelayed)
+        assertEquals(0, snap.currentStopIndex)
+
+        // Audio announcement detects "Next station is Chandni Chowk, doors open on the right"
+        estimator.onAudioAnnouncementEstimate(
+            stopIndex = 1,
+            isApproaching = true,
+            doorSide = "RIGHT",
+            nowMs = 122_000L,
+        )
+        val audioSnap = estimator.tick(nowMs = 123_000L, isSystemLocationEnabled = true)
+        assertEquals(JourneyPositionSource.AUDIO_ANNOUNCEMENT, audioSnap.source)
+        assertEquals("RIGHT", audioSnap.activeDoorSide)
+        assertFalse(audioSnap.isDelayed)
+        assertTrue(audioSnap.estimatedDistM >= 750.0)
     }
 }

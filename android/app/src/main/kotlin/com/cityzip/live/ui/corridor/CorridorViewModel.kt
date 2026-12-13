@@ -27,13 +27,19 @@ import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneySummaryData
 import com.cityzip.live.model.LiveTrackViewMode
+import com.cityzip.live.model.MetroJourneyRouteOptionDto
+import com.cityzip.live.model.MetroJourneyViewMode
 import com.cityzip.live.model.MetroNetworkResponse
+import com.cityzip.live.model.MetroStationDetailsResponse
 import com.cityzip.live.model.NearbyBusDto
 import com.cityzip.live.model.RouteSearchItemDto
 import com.cityzip.live.model.RouteStopDetailDto
 import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.model.StopDto
+import com.cityzip.live.model.StopEndContextResponse
+import com.cityzip.live.model.TransitMode
 import com.cityzip.live.model.WatchedBusAlarm
+import com.cityzip.live.ui.metro.metroRouteToJourneyRouteOption
 import com.cityzip.live.network.CityZipApiClient
 import com.cityzip.live.notifications.ActiveJourneySession
 import com.cityzip.live.notifications.BusAlarmNotifier
@@ -134,6 +140,12 @@ data class CorridorUiState(
     val useExpectedBusLocation: Boolean = true,
     val defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
     val activeTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
+    val floatingBubbleEnabled: Boolean = false,
+    val autoStartBubbleOnJourney: Boolean = true,
+    val metroMicListenerEnabled: Boolean = true,
+    val defaultMetroViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
+    val defaultDelhiMap3dNav: Boolean = false,
+    val preArrivalAlertLeadSec: Int = 35,
     val showSettingsScreen: Boolean = false,
     val showAboutScreen: Boolean = false,
     // Bus Detail Drawer & Arrival Alarm
@@ -150,6 +162,8 @@ data class CorridorUiState(
     val activeJourneySession: ActiveJourneySession? = null,
     val destPreAlertEnabled: Boolean = false,
     val journeySummary: JourneySummaryData? = null,
+    val busEndContext: StopEndContextResponse? = null,
+    val isLoadingBusEndContext: Boolean = false,
     val isChangeJourneyStopSheetOpen: Boolean = false,
     val journeyChangeStopQuery: String = "",
     val journeyChangeStopSearchResults: List<StopDto> = emptyList(),
@@ -196,6 +210,12 @@ private const val KEY_JOURNEY_ALERT_MODE = "journey_alert_mode_v1"
 private const val KEY_DEST_PRE_ALERT_ENABLED = "journey_dest_pre_alert_v1"
 private const val KEY_USE_EXPECTED_BUS_LOCATION = "use_expected_bus_location_v1"
 private const val KEY_DEFAULT_TRACK_VIEW_MODE = "default_track_view_mode_v1"
+private const val KEY_FLOATING_BUBBLE_ENABLED = "floating_bubble_enabled_v1"
+private const val KEY_AUTO_START_BUBBLE = "auto_start_bubble_v1"
+private const val KEY_METRO_MIC_LISTENER = "metro_mic_listener_v1"
+private const val KEY_DEFAULT_METRO_VIEW_MODE = "default_metro_view_mode_v1"
+private const val KEY_DEFAULT_DELHI_MAP_3D = "default_delhi_map_3d_v1"
+private const val KEY_PRE_ARRIVAL_ALERT_LEAD_SEC = "pre_arrival_lead_sec_v1"
 const val DEFAULT_SERVER_URL = "https://130-210-17-147.sslip.io"
 private const val POLL_INTERVAL_MS = 8_000L
 
@@ -260,9 +280,13 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update {
                         it.copy(
                             journeySummary = summary,
+                            busEndContext = null,
                             step = AppStep.JOURNEY_END,
                             cellStoreStats = CellStoreStats(summary.totalStoredTowers, summary.cellStoreSizeBytes),
                         )
+                    }
+                    if (summary.transitMode == TransitMode.BUS) {
+                        fetchBusEndContext(summary)
                     }
                 }
             }
@@ -310,6 +334,11 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         return runCatching { LiveTrackViewMode.valueOf(raw) }.getOrDefault(LiveTrackViewMode.ROAD)
     }
 
+    private fun resolveDefaultMetroViewMode(): MetroJourneyViewMode {
+        val raw = prefs.getString(KEY_DEFAULT_METRO_VIEW_MODE, null) ?: return MetroJourneyViewMode.TRACK
+        return runCatching { MetroJourneyViewMode.valueOf(raw) }.getOrDefault(MetroJourneyViewMode.TRACK)
+    }
+
     private fun buildInitialUiState(serverUrl: String, hasPermission: Boolean): CorridorUiState {
         val defaultViewMode = resolveDefaultTrackViewMode()
         return CorridorUiState(
@@ -326,6 +355,12 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             useExpectedBusLocation = resolveUseExpectedBusLocation(),
             defaultTrackViewMode = defaultViewMode,
             activeTrackViewMode = defaultViewMode,
+            floatingBubbleEnabled = prefs.getBoolean(KEY_FLOATING_BUBBLE_ENABLED, false),
+            autoStartBubbleOnJourney = prefs.getBoolean(KEY_AUTO_START_BUBBLE, true),
+            metroMicListenerEnabled = prefs.getBoolean(KEY_METRO_MIC_LISTENER, true),
+            defaultMetroViewMode = resolveDefaultMetroViewMode(),
+            defaultDelhiMap3dNav = prefs.getBoolean(KEY_DEFAULT_DELHI_MAP_3D, false),
+            preArrivalAlertLeadSec = prefs.getInt(KEY_PRE_ARRIVAL_ALERT_LEAD_SEC, 35).coerceIn(15, 90),
         )
     }
 
@@ -987,6 +1022,45 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
         TelemetryManager.updateProfileState(viewMode = mode.name)
         TelemetryManager.trackEvent("view_mode_changed", mapOf("view_mode" to mode.name, "default" to "true"))
+    }
+
+    fun updateFloatingBubbleEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FLOATING_BUBBLE_ENABLED, enabled).apply()
+        _uiState.update { it.copy(floatingBubbleEnabled = enabled) }
+    }
+
+    fun updateAutoStartBubbleOnJourney(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_START_BUBBLE, enabled).apply()
+        _uiState.update { it.copy(autoStartBubbleOnJourney = enabled) }
+    }
+
+    fun updateMetroMicListenerEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_METRO_MIC_LISTENER, enabled).apply()
+        _uiState.update { it.copy(metroMicListenerEnabled = enabled) }
+        val active = JourneySessionBridge.activeSession.value
+        if (active?.transitMode == TransitMode.METRO) {
+            val ctx = getApplication<Application>()
+            val intent = Intent(ctx, JourneyTrackingService::class.java).apply {
+                action = JourneyTrackingService.ACTION_TOGGLE_METRO_MIC
+            }
+            runCatching { ctx.startService(intent) }
+        }
+    }
+
+    fun updateDefaultMetroViewMode(mode: MetroJourneyViewMode) {
+        prefs.edit().putString(KEY_DEFAULT_METRO_VIEW_MODE, mode.name).apply()
+        _uiState.update { it.copy(defaultMetroViewMode = mode) }
+    }
+
+    fun updateDefaultDelhiMap3dNav(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DEFAULT_DELHI_MAP_3D, enabled).apply()
+        _uiState.update { it.copy(defaultDelhiMap3dNav = enabled) }
+    }
+
+    fun updatePreArrivalAlertLeadSec(seconds: Int) {
+        val clamped = seconds.coerceIn(15, 90)
+        prefs.edit().putInt(KEY_PRE_ARRIVAL_ALERT_LEAD_SEC, clamped).apply()
+        _uiState.update { it.copy(preArrivalAlertLeadSec = clamped) }
     }
 
     fun setActiveTrackViewMode(mode: LiveTrackViewMode) {
@@ -1827,14 +1901,114 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resumeActiveJourney() {
+        val active = JourneySessionBridge.activeSession.value ?: return
+        pollingJob?.cancel()
+        val targetStep = if (active.transitMode == TransitMode.METRO) {
+            AppStep.METRO_JOURNEY_RESULT
+        } else {
+            AppStep.JOURNEY_TRACK
+        }
+        _uiState.update {
+            it.copy(
+                step = targetStep,
+                showSettingsScreen = false,
+                showAboutScreen = false,
+            )
+        }
+    }
+
+    fun startMetroJourney(
+        metroRoute: MetroJourneyRouteOptionDto,
+        fromStation: MetroStationDetailsResponse,
+        toStation: MetroStationDetailsResponse,
+    ) {
+        clearWatchedAlarm()
+        pollingJob?.cancel()
+        nearbyBusesJob?.cancel()
+        journeyLoadJob?.cancel()
+        JourneySessionBridge.clearCompletedSummary()
+
+        val unifiedRoute = metroRouteToJourneyRouteOption(metroRoute)
+        TelemetryManager.trackEvent(
+            "metro_journey_started",
+            mapOf(
+                "route" to unifiedRoute.routeNumber,
+                "from" to fromStation.name,
+                "to" to toStation.name,
+                "stops" to unifiedRoute.stops.size.toString(),
+            ),
+        )
+        TelemetryManager.flushAsync(_uiState.value.serverUrl)
+        val ctx = getApplication<Application>()
+        _uiState.update {
+            it.copy(
+                step = AppStep.METRO_JOURNEY_RESULT,
+                journeyReturnStep = AppStep.METRO_MAP,
+                destPreAlertEnabled = true,
+                journeySummary = null,
+            )
+        }
+        JourneySessionBridge.configureSession(
+            route = unifiedRoute,
+            originName = fromStation.name,
+            destinationName = toStation.name,
+            serverUrl = _uiState.value.serverUrl,
+            destPreAlertEnabled = true,
+            transitMode = TransitMode.METRO,
+            metroRoute = metroRoute,
+            metroFromStation = fromStation,
+            metroToStation = toStation,
+        )
+        val intent = Intent(ctx, JourneyTrackingService::class.java)
+        runCatching {
+            ContextCompat.startForegroundService(ctx, intent)
+        }.onFailure { ex ->
+            TelemetryManager.recordNonFatal(
+                errorType = "MetroJourneyFgsLaunchFailed",
+                errorMessage = ex.message ?: "Failed to launch Metro JourneyTrackingService",
+                throwable = ex,
+                screen = "METRO_JOURNEY_RESULT",
+            )
+        }
+    }
+
+    fun confirmJourneyArrival() {
+        val ctx = getApplication<Application>()
         if (JourneySessionBridge.activeSession.value != null) {
-            pollingJob?.cancel()
-            _uiState.update {
-                it.copy(
-                    step = AppStep.JOURNEY_TRACK,
-                    showSettingsScreen = false,
-                    showAboutScreen = false,
+            val intent = Intent(ctx, JourneyTrackingService::class.java).apply {
+                action = JourneyTrackingService.ACTION_CONFIRM_ARRIVAL
+            }
+            ctx.startService(intent)
+        }
+    }
+
+    fun dismissArrivalPrompt() {
+        JourneySessionBridge.dismissArrivalPrompt()
+    }
+
+    private fun fetchBusEndContext(summary: JourneySummaryData) {
+        val hasStop = summary.destinationStopId.isNotBlank() && !summary.destinationStopId.startsWith("q_")
+        val hasCoords = summary.destinationLat != 0.0 || summary.destinationLon != 0.0
+        if (!hasStop && !hasCoords) return
+        val serverUrl = _uiState.value.serverUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingBusEndContext = true) }
+            runCatching {
+                api.getStopEndContext(
+                    baseUrl = serverUrl,
+                    stopId = summary.destinationStopId.takeIf { hasStop },
+                    lat = summary.destinationLat.takeIf { hasCoords },
+                    lon = summary.destinationLon.takeIf { hasCoords },
                 )
+            }.onSuccess { ctxResp ->
+                _uiState.update {
+                    it.copy(
+                        busEndContext = ctxResp,
+                        isLoadingBusEndContext = false,
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingBusEndContext = false) }
             }
         }
     }
@@ -1862,15 +2036,17 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun closeJourneySummaryToTracker() {
+        val lastMode = _uiState.value.journeySummary?.transitMode ?: TransitMode.BUS
         JourneySessionBridge.clearCompletedSummary()
-        val targetStep = if (_uiState.value.journeyReturnStep == AppStep.JOURNEY_PLANNER) {
-            AppStep.HOME
-        } else {
-            AppStep.MAIN_TRACK
+        val targetStep = when {
+            lastMode == TransitMode.METRO -> AppStep.HOME
+            _uiState.value.journeyReturnStep == AppStep.JOURNEY_PLANNER -> AppStep.HOME
+            else -> AppStep.MAIN_TRACK
         }
         _uiState.update {
             it.copy(
                 journeySummary = null,
+                busEndContext = null,
                 step = targetStep,
             )
         }
@@ -1881,15 +2057,28 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun startReturnTripFromSummary() {
         val state = _uiState.value
+        val summary = state.journeySummary
+        if (summary?.transitMode == TransitMode.METRO) {
+            JourneySessionBridge.clearCompletedSummary()
+            _uiState.update {
+                it.copy(
+                    journeySummary = null,
+                    busEndContext = null,
+                    step = AppStep.METRO_JOURNEY_PLANNER,
+                )
+            }
+            return
+        }
         val oldOrigin = state.corridors?.origin ?: state.selectedOriginStop
         val oldDest = state.selectedDestStop
             ?: state.activeJourneySession?.route?.stops?.lastOrNull()?.let {
                 StopDto(stopId = it.stopId, name = it.name, lat = it.lat, lon = it.lon)
             }
-            ?: state.journeySummary?.let {
+            ?: summary?.let {
                 StopDto(stopId = "q_${it.destinationName.lowercase()}", name = it.destinationName, lat = 0.0, lon = 0.0)
             }
         JourneySessionBridge.clearCompletedSummary()
+        _uiState.update { it.copy(busEndContext = null) }
         if (oldOrigin != null && oldDest != null) {
             launchTripPair(
                 SavedTripPair(

@@ -1,7 +1,9 @@
 package com.cityzip.live.notifications
 
 import com.cityzip.live.location.JourneyEstimateSnapshot
+import com.cityzip.live.model.JourneyPositionSource
 import com.cityzip.live.model.JourneyStopDto
+import com.cityzip.live.model.TransitMode
 import kotlin.math.ceil
 
 sealed interface JourneyAlertEvent {
@@ -12,6 +14,18 @@ sealed interface JourneyAlertEvent {
         val stopsLeftToDestination: Int,
         val minutesLeftToDest: Int,
         val distanceLeftToDestM: Double,
+        val doorSide: String? = null,
+    ) : JourneyAlertEvent
+
+    data class InterchangeApproaching(
+        val stopIndex: Int,
+        val stationName: String,
+        val nextLineName: String,
+        val isWalkTransfer: Boolean,
+        val stopsLeftToDestination: Int,
+        val minutesLeftToDest: Int,
+        val distanceLeftM: Double,
+        val doorSide: String? = null,
     ) : JourneyAlertEvent
 
     data class ThreeStopsBeforeDestination(
@@ -32,6 +46,7 @@ sealed interface JourneyAlertEvent {
         val destinationName: String,
         val minutesLeft: Int,
         val distanceLeftM: Double,
+        val doorSide: String? = null,
     ) : JourneyAlertEvent
 
     data class CustomStopApproaching(
@@ -50,6 +65,7 @@ sealed interface JourneyAlertEvent {
  */
 class JourneyAlertEvaluator {
     private val alertedTwoMinStopIndices = mutableSetOf<Int>()
+    private val alertedInterchangeIndices = mutableSetOf<Int>()
     private val alertedCustomStopIndices = mutableSetOf<Int>()
     private var alertedThreeStopsBeforeDest = false
     private var alertedTwoStopsBeforeDest = false
@@ -57,6 +73,7 @@ class JourneyAlertEvaluator {
 
     fun reset() {
         alertedTwoMinStopIndices.clear()
+        alertedInterchangeIndices.clear()
         alertedCustomStopIndices.clear()
         alertedThreeStopsBeforeDest = false
         alertedTwoStopsBeforeDest = false
@@ -67,6 +84,8 @@ class JourneyAlertEvaluator {
         snapshot: JourneyEstimateSnapshot,
         stops: List<JourneyStopDto>,
         customAlertStopIndices: Set<Int> = emptySet(),
+        transitMode: TransitMode = TransitMode.BUS,
+        preArrivalLeadSec: Int = 35,
     ): List<JourneyAlertEvent> {
         if (stops.size < 2 || snapshot.isPositionLost || snapshot.hasArrivedAtDestination) {
             return emptyList()
@@ -76,8 +95,22 @@ class JourneyAlertEvaluator {
         val currentStop = stops.getOrNull(snapshot.currentStopIndex) ?: stops.first()
         val nextStop = stops.getOrNull(snapshot.nextStopIndex) ?: stops.last()
         val destStop = stops.last()
-        val justBeforeNextStop = snapshot.etaToNextStopSec <= PRE_DEST_STOP_ALERT_SEC ||
-            snapshot.distToNextStopM <= PRE_DEST_STOP_ALERT_DIST_M
+        val effectiveLeadSec = if (transitMode == TransitMode.METRO) {
+            preArrivalLeadSec.coerceIn(15, 90)
+        } else {
+            PRE_DEST_STOP_ALERT_SEC
+        }
+        val effectiveLeadDistM = if (transitMode == TransitMode.METRO) {
+            METRO_PRE_ALERT_DIST_M
+        } else {
+            PRE_DEST_STOP_ALERT_DIST_M
+        }
+        val justBeforeNextStop = snapshot.etaToNextStopSec <= effectiveLeadSec ||
+            snapshot.distToNextStopM <= effectiveLeadDistM ||
+            (transitMode == TransitMode.METRO &&
+                snapshot.source == JourneyPositionSource.AUDIO_ANNOUNCEMENT &&
+                snapshot.distToNextStopM <= 450.0)
+        val resolvedDoorSide = snapshot.activeDoorSide ?: nextStop.doorSide
 
         // Custom stop alerts selected by user on the journey screen
         val etaSpeed = snapshot.estimatedSpeedMps.coerceAtLeast(3.0)
@@ -106,6 +139,32 @@ class JourneyAlertEvaluator {
             }
         }
 
+        // Interchange Alert (Metro multi-leg transfer)
+        if (
+            transitMode == TransitMode.METRO &&
+            nextStop.isInterchange &&
+            snapshot.nextStopIndex < stops.lastIndex &&
+            snapshot.nextStopIndex !in alertedInterchangeIndices &&
+            justBeforeNextStop
+        ) {
+            alertedInterchangeIndices.add(snapshot.nextStopIndex)
+            alertedTwoMinStopIndices.add(snapshot.nextStopIndex)
+            val minsLeft = ceil(snapshot.etaToDestSec / 60.0).toInt().coerceAtLeast(1)
+            events.add(
+                JourneyAlertEvent.InterchangeApproaching(
+                    stopIndex = snapshot.nextStopIndex,
+                    stationName = nextStop.name,
+                    nextLineName = nextStop.lineName.ifBlank { "connecting line" },
+                    isWalkTransfer = nextStop.isWalkTransfer,
+                    stopsLeftToDestination = snapshot.stopsLeftToDestination,
+                    minutesLeftToDest = minsLeft,
+                    distanceLeftM = snapshot.distToDestM,
+                    doorSide = resolvedDoorSide,
+                )
+            )
+            return events
+        }
+
         // Rule 1: 1 stop before destination (next stop IS the destination)
         if (snapshot.stopsLeftToDestination == 1 && !alertedOneStopBeforeDest) {
             alertedOneStopBeforeDest = true
@@ -115,6 +174,7 @@ class JourneyAlertEvaluator {
                     destinationName = destStop.name,
                     minutesLeft = minsLeft,
                     distanceLeftM = snapshot.distToDestM,
+                    doorSide = resolvedDoorSide,
                 )
             )
             return events
@@ -150,10 +210,15 @@ class JourneyAlertEvaluator {
             return events
         }
 
-        // Rule 4: 2 minutes before reaching an earlier intermediate stop (> 3 stops remain)
+        // Rule 4: Approaching an earlier intermediate stop (> 3 stops remain)
+        val intermediateApproaching = if (transitMode == TransitMode.METRO) {
+            justBeforeNextStop
+        } else {
+            snapshot.etaToNextStopSec <= TWO_MINUTES_SEC
+        }
         if (
             snapshot.stopsLeftToDestination > 3 &&
-            snapshot.etaToNextStopSec <= TWO_MINUTES_SEC &&
+            intermediateApproaching &&
             snapshot.nextStopIndex !in alertedTwoMinStopIndices
         ) {
             alertedTwoMinStopIndices.add(snapshot.nextStopIndex)
@@ -166,6 +231,7 @@ class JourneyAlertEvaluator {
                     stopsLeftToDestination = snapshot.stopsLeftToDestination,
                     minutesLeftToDest = minsLeftDest,
                     distanceLeftToDestM = snapshot.distToDestM,
+                    doorSide = resolvedDoorSide,
                 )
             )
         }
@@ -177,5 +243,6 @@ class JourneyAlertEvaluator {
         private const val TWO_MINUTES_SEC = 120
         private const val PRE_DEST_STOP_ALERT_SEC = 120
         private const val PRE_DEST_STOP_ALERT_DIST_M = 500.0
+        private const val METRO_PRE_ALERT_DIST_M = 400.0
     }
 }

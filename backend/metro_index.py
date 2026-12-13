@@ -18,6 +18,7 @@ import zipfile
 from backend.geo import haversine_m
 from backend.gtfs_index import GtfsIndex, StopInfo
 from backend.metro_fares import calculate_metro_journey_fare
+from backend.metro_observations import normalize_headsign
 from backend.metro_schematic import build_schematic_layout
 
 logger = logging.getLogger(__name__)
@@ -693,6 +694,7 @@ class MetroIndex:
         steps: list[tuple[str, str, str, int]],
         route_id: str,
         tag: str,
+        door_side_lookup: dict[tuple[str, str, str], dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         legs: list[dict[str, Any]] = []
         elapsed_sec = 0
@@ -825,6 +827,15 @@ class MetroIndex:
         for lg in legs:
             lg["duration_minutes"] = max(1, round(lg.pop("duration_sec") / 60.0))
             lg["distance_km"] = round(float(lg["distance_km"]), 2)
+            if lg["kind"] == "METRO" and door_side_lookup:
+                lk = str(lg["line_key"]).upper()
+                norm_hs = normalize_headsign(lg.get("direction_headsign"))
+                for st_entry in lg["stops"]:
+                    sid = str(st_entry["stop_id"])
+                    hit = door_side_lookup.get((sid, lk, norm_hs)) or door_side_lookup.get((sid, lk, ""))
+                    if hit is not None:
+                        st_entry["door_side"] = hit["door_side"]
+                        st_entry["door_side_confidence"] = hit["door_side_confidence"]
 
         interchanges_count = max(0, len(metro_legs) - 1)
         fare = calculate_metro_journey_fare(legs)
@@ -843,6 +854,10 @@ class MetroIndex:
         self,
         from_station_id: str,
         to_station_id: str,
+        bus_index: GtfsIndex | None = None,
+        shared_mobility_index: Any = None,
+        door_side_lookup: dict[tuple[str, str, str], dict[str, Any]] | None = None,
+        recent_delays: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Return Fastest, Fewest Interchanges, and Alternative Metro routes with fares & gates."""
         if from_station_id not in self.stations or to_station_id not in self.stations:
@@ -863,7 +878,9 @@ class MetroIndex:
         fastest_steps = self._solve_dijkstra(from_station_id, to_station_id, _TRANSFER_PENALTY_SEC)
         if not fastest_steps:
             return None
-        fastest_opt = self._build_journey_option(fastest_steps, "fastest", "Fastest")
+        fastest_opt = self._build_journey_option(
+            fastest_steps, "fastest", "Fastest", door_side_lookup=door_side_lookup
+        )
         if fastest_opt is None:
             return None
         options.append(fastest_opt)
@@ -875,7 +892,10 @@ class MetroIndex:
         )
         if fewest_steps:
             fewest_opt = self._build_journey_option(
-                fewest_steps, "fewest_interchanges", "Fewest Interchanges"
+                fewest_steps,
+                "fewest_interchanges",
+                "Fewest Interchanges",
+                door_side_lookup=door_side_lookup,
             )
             if fewest_opt is not None:
                 sig = signature(fewest_opt)
@@ -914,7 +934,12 @@ class MetroIndex:
                 )
                 if not alt_steps:
                     continue
-                alt_opt = self._build_journey_option(alt_steps, "alternative", "Alternative")
+                alt_opt = self._build_journey_option(
+                    alt_steps,
+                    "alternative",
+                    "Alternative",
+                    door_side_lookup=door_side_lookup,
+                )
                 if alt_opt is None:
                     continue
                 sig = signature(alt_opt)
@@ -931,10 +956,29 @@ class MetroIndex:
 
         from_st = self.stations[from_station_id]
         to_st = self.stations[to_station_id]
+        route_lines = {
+            str(lg["line_key"]).upper()
+            for opt in options
+            for lg in opt.get("legs", [])
+            if lg.get("kind") == "METRO"
+        }
+        matching_delays = [
+            d for d in (recent_delays or [])
+            if str(d.get("line_key", "")).upper() in route_lines
+        ][:10]
         return {
-            "from_station": self.station_details_payload(from_st.stop_id),
-            "to_station": self.station_details_payload(to_st.stop_id),
+            "from_station": self.station_details_payload(
+                from_st.stop_id,
+                bus_index=bus_index,
+                shared_mobility_index=shared_mobility_index,
+            ),
+            "to_station": self.station_details_payload(
+                to_st.stop_id,
+                bus_index=bus_index,
+                shared_mobility_index=shared_mobility_index,
+            ),
             "routes": options,
+            "active_delays": matching_delays,
         }
 
     def find_bus_to_metro_suggestions(

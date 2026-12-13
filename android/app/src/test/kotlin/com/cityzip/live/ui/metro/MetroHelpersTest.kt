@@ -1,7 +1,10 @@
 package com.cityzip.live.ui.metro
 
 import androidx.compose.ui.graphics.Color
+import com.cityzip.live.model.MetroJourneyLegDto
 import com.cityzip.live.model.MetroJourneyResponse
+import com.cityzip.live.model.MetroJourneyRouteOptionDto
+import com.cityzip.live.model.MetroJourneyStopDto
 import com.cityzip.live.model.MetroLineDto
 import com.cityzip.live.model.MetroSchematicResponse
 import com.cityzip.live.model.MetroSchematicStationDto
@@ -102,5 +105,55 @@ class MetroHelpersTest {
         assertEquals("Kashmere Gate", parsed.fromStation.name)
         assertEquals("Palika Bazar", parsed.toStation.gates[0].landmark)
         assertEquals(21.0, parsed.routes[0].fare.standardTokenInr, 0.01)
+    }
+
+    @Test
+    fun metroRouteToJourneyRouteOption_flattensMultiLegWithPrefixedIdsAndInterpolatesSchematic() {
+        val route = MetroJourneyRouteOptionDto(
+            routeId = "fastest",
+            tag = "Fastest",
+            totalMinutes = 12,
+            stopsCount = 2,
+            interchangesCount = 1,
+            legs = listOf(
+                MetroJourneyLegDto(
+                    kind = "METRO",
+                    lineKey = "YELLOW",
+                    lineName = "Yellow Line",
+                    colorHex = "#EAB308",
+                    directionHeadsign = "Towards Gurugram",
+                    stops = listOf(
+                        MetroJourneyStopDto("8", "Kashmere Gate", 28.6679, 77.2280, x = 500.0, y = 200.0),
+                        MetroJourneyStopDto("50", "Rajiv Chowk", 28.6329, 77.2196, x = 500.0, y = 400.0, isInterchange = true, doorSide = "RIGHT"),
+                    ),
+                ),
+                MetroJourneyLegDto(
+                    kind = "METRO",
+                    lineKey = "BLUE",
+                    lineName = "Blue Line",
+                    colorHex = "#1E88E5",
+                    directionHeadsign = "Towards Dwarka",
+                    stops = listOf(
+                        MetroJourneyStopDto("50", "Rajiv Chowk", 28.6329, 77.2196, x = 500.0, y = 400.0, isInterchange = true),
+                        MetroJourneyStopDto("51", "RK Ashram", 28.6332, 77.2085, x = 420.0, y = 400.0),
+                    ),
+                ),
+            ),
+        )
+        val unified = metroRouteToJourneyRouteOption(route)
+        assertEquals(3, unified.stops.size)
+        assertEquals("metro:8", unified.stops[0].stopId)
+        assertEquals("metro:50", unified.stops[1].stopId)
+        assertEquals("metro:51", unified.stops[2].stopId)
+        assertTrue(unified.stops[1].isInterchange)
+        assertEquals("BLUE", unified.stops[1].lineKey)
+        assertEquals("RIGHT", unified.stops[1].doorSide)
+        assertTrue(unified.totalDistanceM > 3_000.0)
+
+        val midDist = unified.stops[1].distanceFromOriginM * 0.5
+        val pos = interpolateMetroSchematicPosition(unified.stops, midDist, currentStopIndex = 0)
+        assertTrue(pos != null)
+        assertEquals(500f, pos!!.first, 1.0f)
+        assertEquals(300f, pos.second, 5.0f)
     }
 }

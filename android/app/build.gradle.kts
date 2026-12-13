@@ -23,6 +23,9 @@ android {
     targetSdk = 36
     versionCode = 4
     versionName = "1.2.1"
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
   }
 
   signingConfigs {
@@ -63,6 +66,10 @@ android {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+  }
+
+  androidResources {
+    noCompress += listOf("onnx")
   }
 }
 
@@ -126,4 +133,7 @@ dependencies {
   implementation(libs.androidx.camera.view)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.text.recognition.devanagari)
+
+  // Bundled Offline Bilingual (EN + HI) ASR via Sherpa-ONNX
+  implementation(files("libs/sherpa-onnx-2.0.4.aar"))
 }

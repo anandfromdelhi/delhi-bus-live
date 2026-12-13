@@ -144,6 +144,10 @@ def parse_cell_key(cell_key: str) -> dict[str, str]:
     }
 
 
+_VALID_SOURCES = ("gps", "audio_announcement", "manual")
+_AUDIO_MAX_SPREAD_M = 400.0
+
+
 @dataclass(frozen=True)
 class CellTowerPayload:
     key: str
@@ -153,6 +157,12 @@ class CellTowerPayload:
     sample_count: int
     last_seen_ms: int
     stop_ids: list[str]
+    source: str = "gps"
+
+
+def _normalize_cell_source(raw: str | None) -> str:
+    cleaned = (raw or "").strip().lower()
+    return cleaned if cleaned in _VALID_SOURCES else "gps"
 
 
 def _is_valid_cell_record(rec: CellTowerPayload) -> bool:
@@ -202,18 +212,26 @@ class CellTowerRepository:
                             mean_lon DOUBLE PRECISION NOT NULL,
                             spread_radius_m DOUBLE PRECISION NOT NULL,
                             sample_count INTEGER NOT NULL,
-                            updated_at BIGINT NOT NULL
+                            updated_at BIGINT NOT NULL,
+                            source TEXT NOT NULL DEFAULT 'gps'
                         )
                         """
+                    )
+                    cur.execute(
+                        "ALTER TABLE cell_towers ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'gps'"
                     )
                     cur.execute(
                         """
                         CREATE TABLE IF NOT EXISTS cell_tower_stops (
                             cell_key TEXT NOT NULL REFERENCES cell_towers(cell_key) ON DELETE CASCADE,
                             stop_id TEXT NOT NULL,
+                            source TEXT NOT NULL DEFAULT 'gps',
                             PRIMARY KEY (cell_key, stop_id)
                         )
                         """
+                    )
+                    cur.execute(
+                        "ALTER TABLE cell_tower_stops ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'gps'"
                     )
                     cur.execute(
                         "CREATE INDEX IF NOT EXISTS idx_cell_tower_stops_stop_id ON cell_tower_stops(stop_id)"
@@ -238,7 +256,8 @@ class CellTowerRepository:
                 mean_lon REAL NOT NULL,
                 spread_radius_m REAL NOT NULL,
                 sample_count INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT 'gps'
             )
             """
         )
@@ -247,15 +266,27 @@ class CellTowerRepository:
             CREATE TABLE IF NOT EXISTS cell_tower_stops (
                 cell_key TEXT NOT NULL,
                 stop_id TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'gps',
                 PRIMARY KEY (cell_key, stop_id)
             )
             """
         )
+        self._ensure_sqlite_column("cell_towers", "source", "TEXT NOT NULL DEFAULT 'gps'")
+        self._ensure_sqlite_column("cell_tower_stops", "source", "TEXT NOT NULL DEFAULT 'gps'")
         self._sqlite_conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_cell_tower_stops_stop_id ON cell_tower_stops(stop_id)"
         )
         self._sqlite_conn.commit()
         logger.info("CellTowerRepository using local SQLite at %s", self._sqlite_path)
+
+    def _ensure_sqlite_column(self, table: str, column: str, ddl_type: str) -> None:
+        assert self._sqlite_conn is not None
+        cols = {
+            row[1]
+            for row in self._sqlite_conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in cols:
+            self._sqlite_conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
 
     def _ensure_pg_conn(self) -> None:
         if not self._is_postgres:
@@ -306,7 +337,9 @@ class CellTowerRepository:
                     if sid and (valid_stop_ids is None or sid in valid_stop_ids)
                 ][:_MAX_STOPS_PER_TOWER]
 
-                clamped_spread = max(_MIN_SPREAD_M, min(_MAX_SPREAD_M, rec.spread_radius_m))
+                rec_source = _normalize_cell_source(rec.source)
+                max_spread = _AUDIO_MAX_SPREAD_M if rec_source == "audio_announcement" else _MAX_SPREAD_M
+                clamped_spread = max(_MIN_SPREAD_M, min(max_spread, rec.spread_radius_m))
                 upload_weight = max(1, min(10, rec.sample_count))
 
                 existing = self._get_tower_locked(rec.key)
@@ -319,24 +352,51 @@ class CellTowerRepository:
                         sample_count=upload_weight,
                         updated_at=now_ms,
                         stop_ids=filtered_stops,
+                        source=rec_source,
+                        stop_link_source=rec_source,
                     )
                     accepted += 1
                     continue
 
-                ex_lat, ex_lon, ex_spread, ex_count, ex_stops = existing
+                ex_lat, ex_lon, ex_spread, ex_count, ex_stops, ex_source = existing
                 shift_m = approx_dist_m(ex_lat, ex_lon, rec.mean_lat, rec.mean_lon)
-                if ex_count >= 5 and shift_m > _MAX_OUTLIER_SHIFT_M:
+
+                # Isolate underground audio-tagged observations from corrupting established surface GPS centroids,
+                # while still linking the Metro stop_ids onto the observed cell tower.
+                if rec_source == "audio_announcement" and ex_source == "gps" and ex_count >= 3:
+                    merged_stops = list(dict.fromkeys(ex_stops + filtered_stops))[:_MAX_STOPS_PER_TOWER]
+                    self._upsert_tower_locked(
+                        cell_key=rec.key,
+                        mean_lat=ex_lat,
+                        mean_lon=ex_lon,
+                        spread_radius_m=ex_spread,
+                        sample_count=min(100_000, ex_count + upload_weight),
+                        updated_at=now_ms,
+                        stop_ids=merged_stops,
+                        source=ex_source,
+                        stop_link_source=rec_source,
+                        new_stop_ids=filtered_stops,
+                    )
+                    accepted += 1
+                    continue
+
+                if ex_count >= 5 and ex_source == rec_source and shift_m > _MAX_OUTLIER_SHIFT_M:
                     rejected += 1
                     continue
 
                 eff_n = float(min(ex_count, 100))
                 w = float(upload_weight)
-                new_lat = (ex_lat * eff_n + rec.mean_lat * w) / (eff_n + w)
-                new_lon = (ex_lon * eff_n + rec.mean_lon * w) / (eff_n + w)
-                new_spread = max(
-                    _MIN_SPREAD_M,
-                    min(_MAX_SPREAD_M, (ex_spread * eff_n + max(clamped_spread, shift_m) * w) / (eff_n + w)),
-                )
+                # Prefer surface GPS source over audio-only centroid once GPS samples arrive
+                next_source = "gps" if (ex_source == "gps" or rec_source == "gps") else rec_source
+                if rec_source == "gps" and ex_source == "audio_announcement":
+                    new_lat, new_lon, new_spread = rec.mean_lat, rec.mean_lon, clamped_spread
+                else:
+                    new_lat = (ex_lat * eff_n + rec.mean_lat * w) / (eff_n + w)
+                    new_lon = (ex_lon * eff_n + rec.mean_lon * w) / (eff_n + w)
+                    new_spread = max(
+                        _MIN_SPREAD_M,
+                        min(max_spread, (ex_spread * eff_n + max(clamped_spread, shift_m) * w) / (eff_n + w)),
+                    )
                 merged_stops = list(dict.fromkeys(ex_stops + filtered_stops))[:_MAX_STOPS_PER_TOWER]
 
                 self._upsert_tower_locked(
@@ -347,6 +407,9 @@ class CellTowerRepository:
                     sample_count=min(100_000, ex_count + upload_weight),
                     updated_at=now_ms,
                     stop_ids=merged_stops,
+                    source=next_source,
+                    stop_link_source=rec_source,
+                    new_stop_ids=filtered_stops,
                 )
                 accepted += 1
 
@@ -367,7 +430,7 @@ class CellTowerRepository:
                     with conn.cursor() as cur:
                         cur.execute(
                             """
-                            SELECT t.cell_key, t.mean_lat, t.mean_lon, t.spread_radius_m, t.sample_count, t.updated_at
+                            SELECT t.cell_key, t.mean_lat, t.mean_lon, t.spread_radius_m, t.sample_count, t.updated_at, t.source
                             FROM cell_towers t
                             WHERE t.cell_key IN (
                                 SELECT DISTINCT cell_key FROM cell_tower_stops WHERE stop_id = ANY(%s)
@@ -398,7 +461,7 @@ class CellTowerRepository:
                 placeholders = ",".join("?" for _ in clean_ids)
                 rows = self._sqlite_conn.execute(
                     f"""
-                    SELECT t.cell_key, t.mean_lat, t.mean_lon, t.spread_radius_m, t.sample_count, t.updated_at
+                    SELECT t.cell_key, t.mean_lat, t.mean_lon, t.spread_radius_m, t.sample_count, t.updated_at, t.source
                     FROM cell_towers t
                     WHERE t.cell_key IN (
                         SELECT DISTINCT cell_key FROM cell_tower_stops WHERE stop_id IN ({placeholders})
@@ -427,6 +490,7 @@ class CellTowerRepository:
                     "spread_radius_m": round(float(r[3]), 1),
                     "sample_count": int(r[4]),
                     "last_seen_ms": int(r[5]),
+                    "source": str(r[6] if len(r) > 6 and r[6] else "gps"),
                     "stop_ids": stop_map.get(r[0], []),
                 }
                 for r in rows
@@ -434,12 +498,12 @@ class CellTowerRepository:
 
     def _get_tower_locked(
         self, cell_key: str
-    ) -> tuple[float, float, float, int, list[str]] | None:
+    ) -> tuple[float, float, float, int, list[str], str] | None:
         if self._is_postgres:
-            def _fetch(conn: Any) -> tuple[float, float, float, int, list[str]] | None:
+            def _fetch(conn: Any) -> tuple[float, float, float, int, list[str], str] | None:
                 with conn.cursor() as cur:
                     cur.execute(
-                        "SELECT mean_lat, mean_lon, spread_radius_m, sample_count FROM cell_towers WHERE cell_key = %s",
+                        "SELECT mean_lat, mean_lon, spread_radius_m, sample_count, source FROM cell_towers WHERE cell_key = %s",
                         (cell_key,),
                     )
                     row = cur.fetchone()
@@ -447,13 +511,13 @@ class CellTowerRepository:
                         return None
                     cur.execute("SELECT stop_id FROM cell_tower_stops WHERE cell_key = %s", (cell_key,))
                     stops = [s[0] for s in cur.fetchall()]
-                    return float(row[0]), float(row[1]), float(row[2]), int(row[3]), stops
+                    return float(row[0]), float(row[1]), float(row[2]), int(row[3]), stops, str(row[4] or "gps")
 
             return self._run_pg(_fetch)
 
         assert self._sqlite_conn is not None
         row = self._sqlite_conn.execute(
-            "SELECT mean_lat, mean_lon, spread_radius_m, sample_count FROM cell_towers WHERE cell_key = ?",
+            "SELECT mean_lat, mean_lon, spread_radius_m, sample_count, source FROM cell_towers WHERE cell_key = ?",
             (cell_key,),
         ).fetchone()
         if row is None:
@@ -464,7 +528,7 @@ class CellTowerRepository:
                 "SELECT stop_id FROM cell_tower_stops WHERE cell_key = ?", (cell_key,)
             ).fetchall()
         ]
-        return float(row[0]), float(row[1]), float(row[2]), int(row[3]), stops
+        return float(row[0]), float(row[1]), float(row[2]), int(row[3]), stops, str(row[4] or "gps")
 
     def _upsert_tower_locked(
         self,
@@ -475,31 +539,37 @@ class CellTowerRepository:
         sample_count: int,
         updated_at: int,
         stop_ids: list[str],
+        source: str = "gps",
+        stop_link_source: str = "gps",
+        new_stop_ids: list[str] | None = None,
     ) -> None:
+        link_targets = stop_ids if new_stop_ids is None else new_stop_ids
         if self._is_postgres:
             def _upsert(conn: Any) -> None:
                 with conn.transaction(), conn.cursor() as cur:
                     cur.execute(
                         """
-                        INSERT INTO cell_towers (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at)
-                        VALUES (%s, %s, %s, %s, %s, %s)
+                        INSERT INTO cell_towers (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at, source)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
                         ON CONFLICT (cell_key) DO UPDATE SET
                             mean_lat = EXCLUDED.mean_lat,
                             mean_lon = EXCLUDED.mean_lon,
                             spread_radius_m = EXCLUDED.spread_radius_m,
                             sample_count = EXCLUDED.sample_count,
-                            updated_at = EXCLUDED.updated_at
+                            updated_at = EXCLUDED.updated_at,
+                            source = EXCLUDED.source
                         """,
-                        (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at),
+                        (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at, source),
                     )
-                    for sid in stop_ids:
+                    for sid in link_targets:
                         cur.execute(
                             """
-                            INSERT INTO cell_tower_stops (cell_key, stop_id)
-                            VALUES (%s, %s)
-                            ON CONFLICT (cell_key, stop_id) DO NOTHING
+                            INSERT INTO cell_tower_stops (cell_key, stop_id, source)
+                            VALUES (%s, %s, %s)
+                            ON CONFLICT (cell_key, stop_id) DO UPDATE SET
+                                source = CASE WHEN cell_tower_stops.source = 'gps' THEN 'gps' ELSE EXCLUDED.source END
                             """,
-                            (cell_key, sid),
+                            (cell_key, sid, stop_link_source),
                         )
 
             self._run_pg(_upsert)
@@ -508,21 +578,26 @@ class CellTowerRepository:
         assert self._sqlite_conn is not None
         self._sqlite_conn.execute(
             """
-            INSERT INTO cell_towers (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO cell_towers (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(cell_key) DO UPDATE SET
                 mean_lat = excluded.mean_lat,
                 mean_lon = excluded.mean_lon,
                 spread_radius_m = excluded.spread_radius_m,
                 sample_count = excluded.sample_count,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                source = excluded.source
             """,
-            (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at),
+            (cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at, source),
         )
-        for sid in stop_ids:
+        for sid in link_targets:
             self._sqlite_conn.execute(
-                "INSERT OR IGNORE INTO cell_tower_stops (cell_key, stop_id) VALUES (?, ?)",
-                (cell_key, sid),
+                """
+                INSERT INTO cell_tower_stops (cell_key, stop_id, source) VALUES (?, ?, ?)
+                ON CONFLICT(cell_key, stop_id) DO UPDATE SET
+                    source = CASE WHEN cell_tower_stops.source = 'gps' THEN 'gps' ELSE excluded.source END
+                """,
+                (cell_key, sid, stop_link_source),
             )
 
     def get_dashboard_summary(self, limit: int = 2000) -> dict[str, Any]:
@@ -549,7 +624,7 @@ class CellTowerRepository:
 
                         cur.execute(
                             """
-                            SELECT cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at
+                            SELECT cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at, source
                             FROM cell_towers
                             ORDER BY sample_count DESC, updated_at DESC
                             LIMIT %s
@@ -585,7 +660,7 @@ class CellTowerRepository:
 
                 rows = self._sqlite_conn.execute(
                     """
-                    SELECT cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at
+                    SELECT cell_key, mean_lat, mean_lon, spread_radius_m, sample_count, updated_at, source
                     FROM cell_towers
                     ORDER BY sample_count DESC, updated_at DESC
                     LIMIT ?
@@ -610,6 +685,7 @@ class CellTowerRepository:
                 "spread_radius_m": round(float(r[3]), 1),
                 "sample_count": int(r[4]),
                 "last_seen_ms": int(r[5]),
+                "source": str(r[6] if len(r) > 6 and r[6] else "gps"),
                 "stop_ids": stop_map.get(r[0], []),
             }
             for r in rows

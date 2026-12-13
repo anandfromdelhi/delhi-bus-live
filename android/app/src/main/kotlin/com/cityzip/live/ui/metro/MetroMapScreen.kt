@@ -414,6 +414,8 @@ fun MetroSchematicCanvas(
     selectedLineKey: String? = null,
     focusStationRequest: Pair<String, Long>? = null,
     highlightedRoute: MetroJourneyRouteOptionDto? = null,
+    liveTrainSchematicPos: Pair<Float, Float>? = null,
+    passedStationIds: Set<String> = emptySet(),
     onStationTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -930,27 +932,47 @@ fun MetroSchematicCanvas(
 
                 when {
                     st.stopId == routeStartId -> {
-                        drawCircle(color = Color(0xFF16A34A), radius = interchangeR * 1.35f, center = sp)
-                        drawCircle(color = Color.White, radius = interchangeR * 0.72f, center = sp)
+                        val a = if (st.stopId in passedStationIds) 0.45f else 1f
+                        drawCircle(color = Color(0xFF16A34A).copy(alpha = a), radius = interchangeR * 1.35f, center = sp)
+                        drawCircle(color = Color.White.copy(alpha = a), radius = interchangeR * 0.72f, center = sp)
                     }
                     st.stopId == routeEndId -> {
                         drawCircle(color = Color(0xFFDC2626), radius = interchangeR * 1.35f, center = sp)
                         drawCircle(color = Color.White, radius = interchangeR * 0.72f, center = sp)
                     }
                     st.isInterchange -> {
-                        drawCircle(color = interchangeFill.copy(alpha = dotAlpha), radius = interchangeR, center = sp)
+                        val a = if (st.stopId in passedStationIds) 0.42f else dotAlpha
+                        drawCircle(color = interchangeFill.copy(alpha = a), radius = interchangeR, center = sp)
                         drawCircle(
-                            color = interchangeBorder.copy(alpha = dotAlpha),
+                            color = interchangeBorder.copy(alpha = a),
                             radius = interchangeR,
                             center = sp,
                             style = Stroke(width = with(density) { 2.0.dp.toPx() }),
                         )
                     }
                     else -> {
-                        drawCircle(color = casingColor.copy(alpha = dotAlpha), radius = regularDotR + 1.5f, center = sp)
-                        drawCircle(color = primaryColor.copy(alpha = dotAlpha), radius = regularDotR, center = sp)
+                        val a = if (st.stopId in passedStationIds) 0.35f else dotAlpha
+                        drawCircle(color = casingColor.copy(alpha = a), radius = regularDotR + 1.5f, center = sp)
+                        drawCircle(color = primaryColor.copy(alpha = a), radius = regularDotR, center = sp)
                     }
                 }
+            }
+
+            // 2b. Draw live Metro train marker if active navigation is running
+            if (liveTrainSchematicPos != null) {
+                val liveSp = projectPoint(
+                    liveTrainSchematicPos.first,
+                    liveTrainSchematicPos.second,
+                    scale,
+                    panOffset,
+                    viewportSize,
+                )
+                val outerR = with(density) { 14.dp.toPx() }
+                val ringR = with(density) { 9.dp.toPx() }
+                val coreR = with(density) { 5.5.dp.toPx() }
+                drawCircle(color = Color(0xFF0EA5E9).copy(alpha = 0.25f), radius = outerR, center = liveSp)
+                drawCircle(color = Color.White, radius = ringR, center = liveSp)
+                drawCircle(color = Color(0xFF0284C7), radius = coreR, center = liveSp)
             }
 
             // 3. Draw smoothly-fading non-overlapping station names

@@ -268,3 +268,171 @@ def test_metro_fare_calculations() -> None:
     )
     assert f_aqua["standard_token_inr"] == 30
     assert f_aqua["sunday_holiday_inr"] == 20
+
+
+def test_phase1_metro_cell_towers_observations_and_bus_end_context(tmp_path: Path) -> None:
+    import asyncio
+    from backend.cell_towers import CellTowerPayload, CellTowerRepository
+    from backend.metro_observations import MetroObservationRepository
+
+    s = load_settings()
+    bus_idx = load_or_build_gtfs_index(s.gtfs_zip_path, s.gtfs_cache_path)
+    metro_idx = load_or_build_metro_index(
+        s.metro_gtfs_dir,
+        s.metro_gates_xlsx_path,
+        s.metro_cache_path,
+        pathways_dir=s.metro_pathways_dir,
+    )
+    sm = load_or_build_shared_mobility_index(
+        s.shared_mobility_gtfs_dir, s.shared_mobility_cache_path
+    )
+    assert metro_idx is not None
+
+    cell_repo = CellTowerRepository(database_url="", sqlite_path=tmp_path / "cells.db")
+    obs_repo = MetroObservationRepository(database_url="", sqlite_path=tmp_path / "obs.db")
+
+    # 1. Surface GPS centroid isolation: establish GPS tower, then add audio-tagged metro link
+    rc = metro_idx.stations["50"]  # Rajiv Chowk
+    accepted, rejected = cell_repo.merge_observations(
+        [
+            CellTowerPayload(
+                key="LTE:404-10-1234-99901",
+                mean_lat=28.6330,
+                mean_lon=77.2190,
+                spread_radius_m=220.0,
+                sample_count=5,
+                last_seen_ms=1_750_000_000_000,
+                stop_ids=[],
+                source="gps",
+            )
+        ],
+        valid_stop_ids=set(bus_idx.stops.keys()) | {f"metro:{sid}" for sid in metro_idx.stations},
+    )
+    assert (accepted, rejected) == (1, 0)
+
+    # Audio announcement anchors metro:50 without shifting established GPS coordinates
+    cell_repo.merge_observations(
+        [
+            CellTowerPayload(
+                key="LTE:404-10-1234-99901",
+                mean_lat=rc.lat + 0.004,
+                mean_lon=rc.lon + 0.004,
+                spread_radius_m=800.0,
+                sample_count=2,
+                last_seen_ms=1_750_000_060_000,
+                stop_ids=["metro:50"],
+                source="audio_announcement",
+            )
+        ],
+        valid_stop_ids=set(bus_idx.stops.keys()) | {f"metro:{sid}" for sid in metro_idx.stations},
+    )
+    linked = cell_repo.get_towers_for_stops(["metro:50"])
+    assert len(linked) == 1
+    assert linked[0]["mean_lat"] == 28.633
+    assert linked[0]["mean_lon"] == 77.219
+    assert "metro:50" in linked[0]["stop_ids"]
+
+    class _DummyTracker:
+        vehicles_by_route: dict = {}
+
+    prev_index = state.index
+    prev_metro = state.metro_index
+    prev_sm = state.shared_mobility_index
+    prev_tracker = state.tracker
+    prev_cell = state.cell_repo
+    prev_obs = state.metro_obs_repo
+    prev_ready = state.ready_event
+
+    ready = asyncio.Event()
+    ready.set()
+    state.index = bus_idx
+    state.metro_index = metro_idx
+    state.shared_mobility_index = sm
+    state.tracker = _DummyTracker()
+    state.cell_repo = cell_repo
+    state.metro_obs_repo = obs_repo
+    state.ready_event = ready
+
+    try:
+        client = TestClient(app)
+
+        # 2. Upload underground Metro cell observation via HTTP
+        up_resp = client.post(
+            "/api/cell-towers/upload",
+            json={
+                "records": [
+                    {
+                        "key": "NR:405-872-10-55511",
+                        "mean_lat": rc.lat,
+                        "mean_lon": rc.lon,
+                        "spread_radius_m": 900.0,
+                        "sample_count": 1,
+                        "last_seen_ms": 1_750_000_100_000,
+                        "stop_ids": ["metro:50", "invalid_stop_xyz"],
+                        "source": "audio_announcement",
+                    }
+                ]
+            },
+        )
+        assert up_resp.status_code == 200
+        assert up_resp.json()["accepted"] == 1
+        by_stop = client.get("/api/cell-towers/by-stops?stop_ids=metro:50").json()["records"]
+        nr_rec = next(r for r in by_stop if r["key"] == "NR:405-872-10-55511")
+        assert nr_rec["source"] == "audio_announcement"
+        assert nr_rec["spread_radius_m"] <= 400.0
+        assert nr_rec["stop_ids"] == ["metro:50"]
+
+        # 3. Upload Metro door-side & delay observations and verify journey enrichment
+        obs_resp = client.post(
+            "/api/metro/observations/upload",
+            json={
+                "observations": [
+                    {
+                        "station_id": "50",
+                        "line_key": "YELLOW",
+                        "direction_headsign": "Towards Millennium City Centre Gurugram",
+                        "door_side": "RIGHT",
+                        "delay_note": "Train held briefly due to signalling",
+                        "source": "audio_announcement",
+                    }
+                ]
+            },
+        )
+        assert obs_resp.status_code == 200
+        assert obs_resp.json()["accepted"] == 1
+
+        delays_resp = client.get("/api/metro/delays")
+        assert delays_resp.status_code == 200
+        assert any(d["station_id"] == "50" and d["line_key"] == "YELLOW" for d in delays_resp.json()["delays"])
+
+        j_resp = client.get("/api/metro/journey?from_station_id=8&to_station_id=59")
+        assert j_resp.status_code == 200
+        j_body = j_resp.json()
+        assert len(j_body["to_station"]["nearby_areas"]) >= 1
+        assert len(j_body["active_delays"]) >= 1
+        rc_stop = next(
+            st
+            for lg in j_body["routes"][0]["legs"]
+            for st in lg["stops"]
+            if st["stop_id"] == "50"
+        )
+        assert rc_stop["door_side"] == "RIGHT"
+
+        # 4. Bus stop end-context endpoint
+        kg_bus = bus_idx.search_stops("Kashmere Gate")[0]
+        end_resp = client.get(f"/api/stops/end-context?stop_id={kg_bus.stop_id}")
+        assert end_resp.status_code == 200
+        end_body = end_resp.json()
+        assert end_body["stop_id"] == kg_bus.stop_id
+        assert len(end_body["nearby_areas"]) >= 1
+        assert len(end_body["nearby_metro"]) >= 1
+    finally:
+        cell_repo.close()
+        obs_repo.close()
+        state.index = prev_index
+        state.metro_index = prev_metro
+        state.shared_mobility_index = prev_sm
+        state.tracker = prev_tracker
+        state.cell_repo = prev_cell
+        state.metro_obs_repo = prev_obs
+        state.ready_event = prev_ready

@@ -14,6 +14,8 @@ import com.cityzip.live.model.JourneyStopDto
 import com.cityzip.live.model.MetroJourneyResponse
 import com.cityzip.live.model.MetroNearbyStationsResponse
 import com.cityzip.live.model.MetroNetworkResponse
+import com.cityzip.live.model.MetroObservationSyncDto
+import com.cityzip.live.model.MetroObservationUploadRequest
 import com.cityzip.live.model.MetroSchematicResponse
 import com.cityzip.live.model.MetroStationDetailsResponse
 import com.cityzip.live.model.MetroStationSearchResponse
@@ -21,6 +23,7 @@ import com.cityzip.live.model.NearbyBusesResponse
 import com.cityzip.live.model.NearbyStopsResponse
 import com.cityzip.live.model.ReachableStopsResponse
 import com.cityzip.live.model.RouteSearchResponse
+import com.cityzip.live.model.StopEndContextResponse
 import com.cityzip.live.model.StopSearchResponse
 import com.cityzip.live.telemetry.TelemetryBatchRequest
 import com.cityzip.live.telemetry.TelemetryBatchResponse
@@ -258,6 +261,15 @@ class CityZipApiClient {
         return executePost(url, bodyJson)
     }
 
+    suspend fun uploadMetroObservations(
+        baseUrl: String,
+        observations: List<MetroObservationSyncDto>,
+    ): CellTowerUploadResponse {
+        val url = buildUrl(baseUrl, "api/metro/observations/upload") {}
+        val bodyJson = json.encodeToString(MetroObservationUploadRequest(observations = observations))
+        return executePost(url, bodyJson)
+    }
+
     suspend fun fetchCellTowersByStops(
         baseUrl: String,
         stopIds: List<String>,
@@ -323,6 +335,24 @@ class CityZipApiClient {
         val url = buildUrl(baseUrl, "api/metro/journey") {
             addQueryParameter("from_station_id", fromStationId)
             addQueryParameter("to_station_id", toStationId)
+        }
+        return executeGet(url)
+    }
+
+    suspend fun getStopEndContext(
+        baseUrl: String,
+        stopId: String? = null,
+        lat: Double? = null,
+        lon: Double? = null,
+    ): StopEndContextResponse {
+        val url = buildUrl(baseUrl, "api/stops/end-context") {
+            if (!stopId.isNullOrBlank() && !stopId.startsWith("q_")) {
+                addQueryParameter("stop_id", stopId)
+            }
+            if (lat != null && lon != null && !(lat == 0.0 && lon == 0.0)) {
+                addQueryParameter("lat", lat.toString())
+                addQueryParameter("lon", lon.toString())
+            }
         }
         return executeGet(url)
     }

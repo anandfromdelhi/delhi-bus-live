@@ -38,10 +38,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -50,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,9 +73,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cityzip.live.R
+import com.cityzip.live.model.SavedTripPair
+import com.cityzip.live.model.TransitMode
 import com.cityzip.live.ui.scanner.OcrScanMode
 import com.cityzip.live.ui.scanner.OcrScannerDialog
-import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.ui.theme.Celadon
 import com.cityzip.live.ui.theme.DeepGreenAccent
 import com.cityzip.live.ui.theme.DeepInk
@@ -96,11 +101,15 @@ fun HomeScreen(
     onTile3RouteSearch: () -> Unit,
     onTile4JourneyPlanner: () -> Unit,
     onTile5MetroMap: () -> Unit = {},
+    onTile6MetroRouteNav: () -> Unit = {},
+    onTile6BusRouteNav: () -> Unit = onTile4JourneyPlanner,
     onLaunchTripPair: (SavedTripPair) -> Unit,
     onResumeJourney: () -> Unit,
     onOpenSettings: () -> Unit,
     onScanBusResult: (String) -> Unit = {},
 ) {
+    var showRouteNavChooser by remember { mutableStateOf(false) }
+
     val tiles = listOf(
         HomeTileSpec(
             lightImageRes = R.drawable.tile_upcoming_buses_light,
@@ -130,13 +139,20 @@ fun HomeScreen(
             descRes = R.string.tile4_desc,
             onClick = onTile4JourneyPlanner,
         ),
-    )
-    val metroTile = HomeTileSpec(
-        lightImageRes = R.drawable.tile_metro_map_light,
-        darkImageRes = R.drawable.tile_metro_map,
-        titleRes = R.string.tile5_title,
-        descRes = R.string.tile5_desc,
-        onClick = onTile5MetroMap,
+        HomeTileSpec(
+            lightImageRes = R.drawable.tile_metro_map_light,
+            darkImageRes = R.drawable.tile_metro_map,
+            titleRes = R.string.tile5_title,
+            descRes = R.string.tile5_desc,
+            onClick = onTile5MetroMap,
+        ),
+        HomeTileSpec(
+            lightImageRes = R.drawable.tile_route_navigation_light,
+            darkImageRes = R.drawable.tile_route_navigation,
+            titleRes = R.string.tile6_title,
+            descRes = R.string.tile6_desc,
+            onClick = { showRouteNavChooser = true },
+        ),
     )
 
     var expandedTile by remember { mutableStateOf<HomeTileSpec?>(null) }
@@ -144,6 +160,20 @@ fun HomeScreen(
     var showBusScanner by remember { mutableStateOf(false) }
     if (expandedTile != null) {
         displayedTile = expandedTile
+    }
+
+    if (showRouteNavChooser) {
+        RouteNavigationModeDialog(
+            onSelectMetro = {
+                showRouteNavChooser = false
+                onTile6MetroRouteNav()
+            },
+            onSelectBus = {
+                showRouteNavChooser = false
+                onTile6BusRouteNav()
+            },
+            onDismiss = { showRouteNavChooser = false },
+        )
     }
 
     if (showBusScanner) {
@@ -252,7 +282,11 @@ fun HomeScreen(
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.DirectionsBus,
+                                        imageVector = if (activeSession.transitMode == TransitMode.METRO) {
+                                            Icons.Filled.DirectionsSubway
+                                        } else {
+                                            Icons.Filled.DirectionsBus
+                                        },
                                         contentDescription = null,
                                         tint = DeepGreenAccent,
                                         modifier = Modifier.size(16.dp),
@@ -291,8 +325,8 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // 2x2 Tile Grid
-                for (rowIndex in 0 until 2) {
+                // 3x2 Tile Grid (Upcoming, Nearby, Route Search, Journey Tracker, Metro Map, Route Navigation)
+                for (rowIndex in 0 until 3) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -307,13 +341,6 @@ fun HomeScreen(
                         }
                     }
                 }
-
-                // 5th Tile: Full-width Metro Map card
-                HomeWideFeatureTile(
-                    tile = metroTile,
-                    onLongPress = { expandedTile = metroTile },
-                    modifier = Modifier.fillMaxWidth(),
-                )
 
                 // Optional 1-tap Quick Trips strip for returning commuters
                 if (state.quickTrips.isNotEmpty()) {
@@ -393,6 +420,109 @@ fun HomeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun RouteNavigationModeDialog(
+    onSelectMetro: () -> Unit,
+    onSelectBus: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Route,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.route_nav_chooser_title),
+                fontWeight = FontWeight.ExtraBold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.route_nav_chooser_sub),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    onClick = onSelectMetro,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DirectionsSubway,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.route_nav_metro_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.route_nav_metro_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    onClick = onSelectBus,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DirectionsBus,
+                            contentDescription = null,
+                            tint = DeepGreenAccent,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.route_nav_bus_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.route_nav_bus_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.btn_cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

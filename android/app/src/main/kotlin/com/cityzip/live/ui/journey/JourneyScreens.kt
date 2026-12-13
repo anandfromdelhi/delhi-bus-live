@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,8 +32,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddAlert
@@ -39,17 +43,23 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DirectionsSubway
+import androidx.compose.material.icons.filled.DoorFront
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsOff
+import androidx.compose.material.icons.filled.LocalTaxi
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -97,8 +107,11 @@ import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.JourneyStopDto
 import com.cityzip.live.model.JourneySummaryData
 import com.cityzip.live.model.LiveTrackViewMode
+import com.cityzip.live.model.MetroGateDto
 import com.cityzip.live.model.RouteStopDetailDto
 import com.cityzip.live.model.StopDto
+import com.cityzip.live.model.StopEndContextResponse
+import com.cityzip.live.model.TransitMode
 import com.cityzip.live.notifications.ActiveJourneySession
 import com.cityzip.live.ui.corridor.TicketTripInfo
 import com.cityzip.live.ui.corridor.WhatsAppTicketHelperDialog
@@ -123,6 +136,7 @@ fun JourneyTrackScreen(
     session: ActiveJourneySession?,
     destPreAlertEnabled: Boolean = false,
     defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
+    defaultDelhiMap3dNav: Boolean = false,
     isChangeStopSheetOpen: Boolean = false,
     changeStopQuery: String = "",
     changeStopSearchResults: List<StopDto> = emptyList(),
@@ -139,6 +153,9 @@ fun JourneyTrackScreen(
     onDismissChangeLastStop: () -> Unit = {},
     onChangeStopQueryChanged: (String) -> Unit = {},
     onSelectNewLastStop: (StopDto) -> Unit = {},
+    onToggleFloatingBubblePref: (Boolean) -> Unit = {},
+    onConfirmArrival: () -> Unit = {},
+    onDismissArrivalPrompt: () -> Unit = {},
     onBackToTracker: () -> Unit = {},
     onEndJourney: () -> Unit,
 ) {
@@ -146,7 +163,7 @@ fun JourneyTrackScreen(
     var showTicketDialog by remember { mutableStateOf(false) }
     var showAddAlertDialog by remember { mutableStateOf(false) }
     var journeyViewMode by remember(defaultTrackViewMode) { mutableStateOf(defaultTrackViewMode) }
-    var is3dNavigation by remember { mutableStateOf(false) }
+    var is3dNavigation by remember(defaultDelhiMap3dNav) { mutableStateOf(defaultDelhiMap3dNav) }
 
     BackHandler {
         onBackToTracker()
@@ -298,7 +315,11 @@ fun JourneyTrackScreen(
                         }
                     }
 
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
+                    FloatingBubbleToggleChip(
+                        onPreferenceChanged = onToggleFloatingBubblePref,
+                    )
+                    Spacer(Modifier.width(6.dp))
                     OutlinedButton(
                         onClick = { showEndConfirmDialog = true },
                         shape = RoundedCornerShape(10.dp),
@@ -469,7 +490,13 @@ fun JourneyTrackScreen(
                     }
                 }
 
-                if (session?.isOneStopDestinationBannerActive == true && estimate != null) {
+                if (session?.arrivalPromptPending == true) {
+                    ArrivalConfirmBanner(
+                        destinationName = session.destinationName,
+                        onConfirmArrival = onConfirmArrival,
+                        onKeepTracking = onDismissArrivalPrompt,
+                    )
+                } else if (session?.isOneStopDestinationBannerActive == true && estimate != null) {
                     FlashingDestinationBanner(
                         destName = session.destinationName,
                         minutesLeft = ceil(estimate.etaToDestSec / 60.0).toInt().coerceAtLeast(1),
@@ -1322,8 +1349,88 @@ private fun AddDestinationAlertDialog(
 }
 
 @Composable
+fun ArrivalConfirmBanner(
+    destinationName: String,
+    onConfirmArrival: () -> Unit,
+    onKeepTracking: () -> Unit,
+) {
+    Surface(
+        color = Celadon,
+        border = BorderStroke(1.dp, DeepGreenAccent),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = DeepGreenAccent,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.arrival_prompt_title, destinationName),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = DeepInk,
+                    )
+                    Text(
+                        text = stringResource(R.string.arrival_prompt_body),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DeepInk.copy(alpha = 0.85f),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onKeepTracking,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_keep_tracking),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = DeepInk,
+                    )
+                }
+                Button(
+                    onClick = onConfirmArrival,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DeepGreenAccent,
+                        contentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_confirm_arrival_end),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun JourneyEndScreen(
     summary: JourneySummaryData,
+    busEndContext: StopEndContextResponse? = null,
+    isLoadingEndContext: Boolean = false,
     onBackToTracker: () -> Unit,
     onPlanReturnJourney: () -> Unit,
 ) {
@@ -1337,6 +1444,42 @@ fun JourneyEndScreen(
         else context.getString(R.string.fmt_duration_sec, secs)
     }
 
+    val isMetro = summary.transitMode == TransitMode.METRO
+    val metroDetails = summary.metroStationDetails
+    val gates = metroDetails?.gates.orEmpty()
+    var selectedGate by remember(summary.destinationStopId, gates.size) {
+        mutableStateOf<MetroGateDto?>(gates.firstOrNull())
+    }
+
+    val pickupLat = selectedGate?.lat?.takeIf { it != 0.0 }
+        ?: summary.destinationLat.takeIf { it != 0.0 }
+        ?: busEndContext?.lat
+        ?: 0.0
+    val pickupLon = selectedGate?.lon?.takeIf { it != 0.0 }
+        ?: summary.destinationLon.takeIf { it != 0.0 }
+        ?: busEndContext?.lon
+        ?: 0.0
+    val pickupLabel = selectedGate?.let { g ->
+        "${summary.destinationName} (${g.gateName})"
+    } ?: summary.destinationName
+
+    val nearbyAreas = if (isMetro) {
+        metroDetails?.nearbyAreas.orEmpty()
+    } else {
+        busEndContext?.nearbyAreas.orEmpty()
+    }
+    val nearbyFeeders = if (isMetro) {
+        metroDetails?.nearbyFeeders.orEmpty()
+    } else {
+        busEndContext?.nearbyFeeders.orEmpty()
+    }
+    val nearbyBusStops = if (isMetro) {
+        metroDetails?.nearbyBusStops.orEmpty()
+    } else {
+        busEndContext?.nearbyBusStops.orEmpty()
+    }
+    val nearbyMetroStations = if (!isMetro) busEndContext?.nearbyMetro.orEmpty() else emptyList()
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -1346,25 +1489,25 @@ fun JourneyEndScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(20.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Icon(
                 imageVector = if (summary.arrivedAtDestination) Icons.Filled.CheckCircle else Icons.Filled.Flag,
                 contentDescription = null,
                 tint = DeepGreenAccent,
-                modifier = Modifier.size(64.dp),
+                modifier = Modifier.size(56.dp),
             )
-            Spacer(Modifier.height(12.dp))
             Text(
                 text = stringResource(
                     if (summary.arrivedAtDestination) R.string.journey_dest_reached else R.string.journey_ended
                 ),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(4.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1374,7 +1517,9 @@ fun JourneyEndScreen(
                     color = Celadon,
                 ) {
                     Text(
-                        text = summary.routeNumber.ifBlank { stringResource(R.string.map_pin_bus) },
+                        text = summary.routeNumber.ifBlank {
+                            if (isMetro) "Metro" else stringResource(R.string.map_pin_bus)
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = DeepInk,
@@ -1404,7 +1549,7 @@ fun JourneyEndScreen(
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
+            // Trip Metrics Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -1412,8 +1557,8 @@ fun JourneyEndScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     SummaryMetricRow(stringResource(R.string.metric_duration), durationText)
                     SummaryMetricRow(
@@ -1424,10 +1569,339 @@ fun JourneyEndScreen(
                         stringResource(R.string.metric_stops_covered),
                         "${summary.stopsCompleted} / ${summary.totalStops}",
                     )
+                    if (isMetro && summary.fareTokenInr != null && summary.fareTokenInr > 0) {
+                        val cardVal = summary.fareSmartCardInr?.let { " • Card ₹${it.toInt()}" }.orEmpty()
+                        SummaryMetricRow(
+                            stringResource(R.string.metro_fare_token),
+                            "₹${summary.fareTokenInr.toInt()}$cardVal",
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            if (isLoadingEndContext && !isMetro) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            // Metro Exit Gates (tappable to pick pickup gate + launch Maps)
+            if (isMetro && gates.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DoorFront,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.end_exit_gates),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                        gates.forEach { gate ->
+                            val isSelected = selectedGate == gate
+                            Surface(
+                                onClick = { selectedGate = gate },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                    ) {
+                                        Text(
+                                            text = gate.gateName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = gate.landmark.ifBlank { "Station Exit" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (gate.lat != 0.0 || gate.lon != 0.0) {
+                                        TextButton(
+                                            onClick = {
+                                                RideHailingLauncher.openInMaps(
+                                                    context,
+                                                    gate.lat,
+                                                    gate.lon,
+                                                    "${summary.destinationName} ${gate.gateName}",
+                                                )
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
+                                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text(
+                                                text = stringResource(R.string.end_open_maps),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Nearby Areas
+            if (nearbyAreas.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Place,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.end_nearby_areas),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            nearbyAreas.take(10).forEach { area ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                ) {
+                                    Text(
+                                        text = area,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Connecting Metro (for Bus) & Last-Mile Feeders / Bus Stops
+            if (nearbyMetroStations.isNotEmpty() || nearbyFeeders.isNotEmpty() || nearbyBusStops.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (nearbyMetroStations.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DirectionsSubway,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.end_connecting_metro),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                            nearbyMetroStations.take(3).forEach { ms ->
+                                val distPart = ms.distanceM?.let { " (${localizedFormatDistance(context, it)})" }.orEmpty()
+                                Text(
+                                    text = "• ${ms.name}$distPart",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                        if (nearbyFeeders.isNotEmpty() || nearbyBusStops.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.end_nearby_feeders),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            nearbyFeeders.take(4).forEach { f ->
+                                Text(
+                                    text = "• ${f.mode}: ${f.longName.ifBlank { f.nearestStopName }} (~${f.headwayMinutes} min)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            if (nearbyBusStops.isNotEmpty()) {
+                                Text(
+                                    text = nearbyBusStops.take(5).joinToString(" • "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Book Last-Mile Ride: Rapido, Uber, Ola
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.end_book_ride_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    selectedGate?.let { g ->
+                        Text(
+                            text = stringResource(R.string.end_pickup_gate_fmt, g.gateName),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                RideHailingLauncher.launchRideHailing(
+                                    context,
+                                    RideHailingProvider.RAPIDO,
+                                    pickupLat,
+                                    pickupLon,
+                                    pickupLabel,
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFACC15),
+                                contentColor = Color(0xFF0F172A),
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.TwoWheeler, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.btn_open_rapido),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                RideHailingLauncher.launchRideHailing(
+                                    context,
+                                    RideHailingProvider.UBER,
+                                    pickupLat,
+                                    pickupLon,
+                                    pickupLabel,
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF0F172A),
+                                contentColor = Color.White,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.LocalTaxi, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.btn_open_uber),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                RideHailingLauncher.launchRideHailing(
+                                    context,
+                                    RideHailingProvider.OLA,
+                                    pickupLat,
+                                    pickupLon,
+                                    pickupLabel,
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF16A34A),
+                                contentColor = Color.White,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.LocalTaxi, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.btn_open_ola),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
+                }
+            }
+
             Button(
                 onClick = onBackToTracker,
                 colors = ButtonDefaults.buttonColors(
@@ -1437,17 +1911,21 @@ fun JourneyEndScreen(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(50.dp),
             ) {
-                Icon(Icons.Filled.DirectionsBus, contentDescription = null)
+                Icon(
+                    if (isMetro) Icons.Filled.DirectionsSubway else Icons.Filled.DirectionsBus,
+                    contentDescription = null,
+                )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.btn_back_to_bus_tracker),
+                    text = stringResource(
+                        if (isMetro) R.string.btn_back_to_home else R.string.btn_back_to_bus_tracker
+                    ),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
             }
-            Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onPlanReturnJourney,
                 shape = RoundedCornerShape(14.dp),

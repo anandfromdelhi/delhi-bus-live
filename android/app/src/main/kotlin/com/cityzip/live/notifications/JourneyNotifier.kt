@@ -34,6 +34,8 @@ object JourneyNotifier {
     private const val DEST_ALERT_NOTIFICATION_ID = 4104
     private const val DEST_THREE_STOPS_NOTIFICATION_ID = 4105
     private const val CUSTOM_STOP_ALERT_NOTIFICATION_ID = 4106
+    private const val INTERCHANGE_ALERT_NOTIFICATION_ID = 4107
+    private const val ARRIVAL_CONFIRM_NOTIFICATION_ID = 4108
 
     private const val CHANNEL_ONGOING = "journey_ongoing_v1"
     private const val CHANNEL_STOP_2MIN = "journey_stop_2min_v1"
@@ -133,6 +135,7 @@ object JourneyNotifier {
         minutesLeft: Int,
         distanceLeftM: Double,
         isPositionLost: Boolean,
+        doorSide: String? = null,
     ): Notification {
         val lCtx = context.localizedFor()
         ensureChannels(lCtx)
@@ -160,15 +163,17 @@ object JourneyNotifier {
         } else {
             lCtx.getString(R.string.notif_journey_next_stop, routeNumber, nextStopName)
         }
+        val doorSuffix = doorSideSuffix(lCtx, doorSide)
         val body = if (isPositionLost) {
             lCtx.getString(R.string.notif_journey_lost_body, currentStopName, stopsLeft)
         } else {
-            lCtx.getString(
+            val base = lCtx.getString(
                 R.string.notif_journey_progress_body,
                 stopsLeft,
                 minutesLeft,
                 localizedFormatDistance(lCtx, distanceLeftM),
             )
+            if (doorSuffix.isNotEmpty()) "$base • $doorSuffix" else base
         }
 
         return NotificationCompat.Builder(context, CHANNEL_ONGOING)
@@ -194,12 +199,14 @@ object JourneyNotifier {
 
         val distText = localizedFormatDistance(lCtx, event.distanceLeftToDestM)
         val title = lCtx.getString(R.string.notif_approaching_stop_title, event.nextStopName)
-        val body = lCtx.getString(
+        val doorSuffix = doorSideSuffix(lCtx, event.doorSide)
+        val baseBody = lCtx.getString(
             R.string.notif_approaching_stop_body,
             event.stopsLeftToDestination,
             event.minutesLeftToDest,
             distText,
         )
+        val body = if (doorSuffix.isNotEmpty()) "$baseBody • $doorSuffix" else baseBody
 
         val channelId = if (silent) CHANNEL_STOP_SILENT else CHANNEL_STOP_2MIN
         val notif = NotificationCompat.Builder(context, channelId)
@@ -214,6 +221,40 @@ object JourneyNotifier {
 
         NotificationManagerCompat.from(context)
             .notify(STOP_ALERT_NOTIFICATION_ID + event.stopIndex, notif)
+    }
+
+    fun showInterchangeApproachingAlert(
+        context: Context,
+        event: JourneyAlertEvent.InterchangeApproaching,
+        silent: Boolean = false,
+    ) {
+        val lCtx = context.localizedFor()
+        val title = lCtx.getString(R.string.notif_interchange_title, event.stationName)
+        val baseBody = if (event.isWalkTransfer) {
+            lCtx.getString(
+                R.string.notif_interchange_walk_body,
+                event.nextLineName,
+                event.stopsLeftToDestination,
+                event.minutesLeftToDest,
+            )
+        } else {
+            lCtx.getString(
+                R.string.notif_interchange_body,
+                event.nextLineName,
+                event.stopsLeftToDestination,
+                event.minutesLeftToDest,
+            )
+        }
+        val doorSuffix = doorSideSuffix(lCtx, event.doorSide)
+        val body = if (doorSuffix.isNotEmpty()) "$baseBody • $doorSuffix" else baseBody
+        showDestinationWakeupNotification(
+            context = lCtx,
+            notificationId = INTERCHANGE_ALERT_NOTIFICATION_ID + event.stopIndex,
+            title = title,
+            body = body,
+            silent = silent,
+            strongVibration = true,
+        )
     }
 
     fun showThreeStopsBeforeDestinationAlert(
@@ -268,19 +309,29 @@ object JourneyNotifier {
     ) {
         val lCtx = context.localizedFor()
         val distText = localizedFormatDistance(lCtx, event.distanceLeftM)
+        val doorSuffix = doorSideSuffix(lCtx, event.doorSide)
+        val baseBody = lCtx.getString(
+            R.string.notif_one_stop_body,
+            event.destinationName,
+            event.minutesLeft,
+            distText,
+        )
         showDestinationWakeupNotification(
             context = lCtx,
             notificationId = DEST_ALERT_NOTIFICATION_ID,
             title = lCtx.getString(R.string.notif_one_stop_title),
-            body = lCtx.getString(
-                R.string.notif_one_stop_body,
-                event.destinationName,
-                event.minutesLeft,
-                distText,
-            ),
+            body = if (doorSuffix.isNotEmpty()) "$baseBody • $doorSuffix" else baseBody,
             silent = silent,
             strongVibration = true,
         )
+    }
+
+    private fun doorSideSuffix(context: Context, doorSide: String?): String {
+        return when {
+            doorSide.equals("LEFT", ignoreCase = true) -> context.getString(R.string.notif_doors_left_suffix)
+            doorSide.equals("RIGHT", ignoreCase = true) -> context.getString(R.string.notif_doors_right_suffix)
+            else -> ""
+        }
     }
 
     fun showCustomStopApproachingAlert(
@@ -352,11 +403,59 @@ object JourneyNotifier {
         NotificationManagerCompat.from(context).notify(notificationId, notif)
     }
 
+    fun showArrivalConfirmNotification(
+        context: Context,
+        destinationName: String,
+    ) {
+        val lCtx = context.localizedFor()
+        ensureChannels(lCtx)
+        vibrateMultiple(context, alarmUsage = true)
+        if (!canPostNotifications(context)) return
+
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            102,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_JOURNEY, true)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val confirmIntent = PendingIntent.getService(
+            context,
+            103,
+            Intent(context, JourneyTrackingService::class.java).apply {
+                action = JourneyTrackingService.ACTION_CONFIRM_ARRIVAL
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(context, CHANNEL_DEST_WAKEUP)
+            .setSmallIcon(R.drawable.ic_stat_bus)
+            .setContentTitle(lCtx.getString(R.string.notif_arrived_confirm_title, destinationName))
+            .setContentText(lCtx.getString(R.string.notif_arrived_confirm_body))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(lCtx.getString(R.string.notif_arrived_confirm_body)))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(openAppIntent)
+            .addAction(0, lCtx.getString(R.string.btn_confirm_arrival_end), confirmIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(ARRIVAL_CONFIRM_NOTIFICATION_ID, notif)
+    }
+
     fun cancelAllJourneyNotifications(context: Context) {
-        NotificationManagerCompat.from(context).cancel(ONGOING_NOTIFICATION_ID)
-        NotificationManagerCompat.from(context).cancel(DEST_THREE_STOPS_NOTIFICATION_ID)
-        NotificationManagerCompat.from(context).cancel(DEST_TWO_STOPS_NOTIFICATION_ID)
-        NotificationManagerCompat.from(context).cancel(DEST_ALERT_NOTIFICATION_ID)
+        val mgr = NotificationManagerCompat.from(context)
+        mgr.cancel(ONGOING_NOTIFICATION_ID)
+        mgr.cancel(DEST_THREE_STOPS_NOTIFICATION_ID)
+        mgr.cancel(DEST_TWO_STOPS_NOTIFICATION_ID)
+        mgr.cancel(DEST_ALERT_NOTIFICATION_ID)
+        mgr.cancel(ARRIVAL_CONFIRM_NOTIFICATION_ID)
+        for (i in 0 until 60) {
+            mgr.cancel(STOP_ALERT_NOTIFICATION_ID + i)
+            mgr.cancel(INTERCHANGE_ALERT_NOTIFICATION_ID + i)
+        }
     }
 
     fun formatDistance(meters: Double): String {

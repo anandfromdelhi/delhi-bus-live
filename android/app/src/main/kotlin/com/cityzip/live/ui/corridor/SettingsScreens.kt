@@ -1,7 +1,10 @@
 package com.cityzip.live.ui.corridor
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -24,16 +27,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.BubbleChart
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.SettingsBrightness
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +52,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,10 +71,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cityzip.live.R
 import com.cityzip.live.model.AppLanguage
 import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.LiveTrackViewMode
+import com.cityzip.live.model.MetroJourneyViewMode
 import com.cityzip.live.ui.theme.AppThemeMode
 import kotlin.math.roundToInt
 
@@ -106,15 +123,50 @@ fun SettingsScreen(
     journeyAlertMode: JourneyAlertMode,
     useExpectedBusLocation: Boolean,
     defaultTrackViewMode: LiveTrackViewMode,
+    floatingBubbleEnabled: Boolean = false,
+    autoStartBubbleOnJourney: Boolean = true,
+    metroMicListenerEnabled: Boolean = true,
+    defaultMetroViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
+    defaultDelhiMap3dNav: Boolean = false,
+    preArrivalAlertLeadSec: Int = 35,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectAppLanguage: (AppLanguage) -> Unit = {},
     onSelectJourneyAlertMode: (JourneyAlertMode) -> Unit,
     onToggleExpectedBusLocation: (Boolean) -> Unit,
     onSelectDefaultTrackViewMode: (LiveTrackViewMode) -> Unit,
+    onToggleFloatingBubble: (Boolean) -> Unit = {},
+    onToggleAutoStartBubble: (Boolean) -> Unit = {},
+    onToggleMetroMicListener: (Boolean) -> Unit = {},
+    onSelectDefaultMetroViewMode: (MetroJourneyViewMode) -> Unit = {},
+    onToggleDefaultDelhiMap3dNav: (Boolean) -> Unit = {},
+    onUpdatePreArrivalLeadSec: (Int) -> Unit = {},
     onOpenAbout: () -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var hasMicPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canDrawOverlays = Settings.canDrawOverlays(context)
+                hasMicPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Scaffold(
         modifier = Modifier
@@ -355,6 +407,161 @@ fun SettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
+                    text = stringResource(R.string.settings_nav_overlays_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        SettingsSwitchRow(
+                            icon = Icons.Filled.BubbleChart,
+                            title = stringResource(R.string.settings_floating_bubble_title),
+                            subtitle = buildString {
+                                append(stringResource(R.string.settings_floating_bubble_sub))
+                                append("\n")
+                                append(
+                                    stringResource(
+                                        if (canDrawOverlays) R.string.settings_overlay_perm_granted
+                                        else R.string.settings_overlay_perm_missing
+                                    )
+                                )
+                            },
+                            checked = floatingBubbleEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && !Settings.canDrawOverlays(context)) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:${context.packageName}"),
+                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                                onToggleFloatingBubble(enabled)
+                            },
+                        )
+                        if (floatingBubbleEnabled) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            SettingsSwitchRow(
+                                icon = Icons.Filled.BubbleChart,
+                                title = stringResource(R.string.settings_floating_bubble_auto_title),
+                                subtitle = stringResource(R.string.settings_floating_bubble_auto_sub),
+                                checked = autoStartBubbleOnJourney,
+                                onCheckedChange = onToggleAutoStartBubble,
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        SettingsSwitchRow(
+                            icon = Icons.Filled.Mic,
+                            title = stringResource(R.string.settings_metro_mic_title),
+                            subtitle = buildString {
+                                append(stringResource(R.string.settings_metro_mic_sub))
+                                append("\n")
+                                append(
+                                    stringResource(
+                                        if (hasMicPerm) R.string.settings_mic_perm_granted
+                                        else R.string.settings_mic_perm_missing
+                                    )
+                                )
+                            },
+                            checked = metroMicListenerEnabled,
+                            onCheckedChange = onToggleMetroMicListener,
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        SettingsSwitchRow(
+                            icon = Icons.Filled.Navigation,
+                            title = stringResource(R.string.settings_metro_3d_title),
+                            subtitle = stringResource(R.string.settings_metro_3d_sub),
+                            checked = defaultDelhiMap3dNav,
+                            onCheckedChange = onToggleDefaultDelhiMap3dNav,
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_pre_alert_lead_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_pre_alert_lead_fmt, preArrivalAlertLeadSec),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Slider(
+                                value = preArrivalAlertLeadSec.toFloat(),
+                                onValueChange = { raw ->
+                                    val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(15, 90)
+                                    if (snapped != preArrivalAlertLeadSec) {
+                                        onUpdatePreArrivalLeadSec(snapped)
+                                    }
+                                },
+                                valueRange = 15f..90f,
+                                steps = 14,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_metro_default_view_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        ThemeOptionRow(
+                            icon = Icons.Filled.Timeline,
+                            title = stringResource(R.string.metro_view_track),
+                            subtitle = stringResource(R.string.view_road_sub),
+                            selected = defaultMetroViewMode == MetroJourneyViewMode.TRACK,
+                            onClick = { onSelectDefaultMetroViewMode(MetroJourneyViewMode.TRACK) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        ThemeOptionRow(
+                            icon = Icons.Filled.Route,
+                            title = stringResource(R.string.metro_view_simplified_map),
+                            subtitle = stringResource(R.string.route_nav_metro_sub),
+                            selected = defaultMetroViewMode == MetroJourneyViewMode.SIMPLIFIED_MAP,
+                            onClick = { onSelectDefaultMetroViewMode(MetroJourneyViewMode.SIMPLIFIED_MAP) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        ThemeOptionRow(
+                            icon = Icons.Filled.Map,
+                            title = stringResource(R.string.metro_view_delhi_map),
+                            subtitle = stringResource(R.string.view_map_sub),
+                            selected = defaultMetroViewMode == MetroJourneyViewMode.DELHI_MAP,
+                            onClick = { onSelectDefaultMetroViewMode(MetroJourneyViewMode.DELHI_MAP) },
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
                     text = stringResource(R.string.settings_bus_location),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
@@ -455,6 +662,47 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }
 

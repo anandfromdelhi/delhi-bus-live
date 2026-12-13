@@ -110,6 +110,19 @@ data class MetroJourneyStopDto(
     val y: Double = 500.0,
     @SerialName("is_interchange") val isInterchange: Boolean = false,
     @SerialName("cumulative_minutes") val cumulativeMinutes: Int = 0,
+    @SerialName("door_side") val doorSide: String? = null,
+    @SerialName("door_side_confidence") val doorSideConfidence: Double? = null,
+)
+
+@Immutable
+@Serializable
+data class MetroDelayDto(
+    @SerialName("station_id") val stationId: String = "",
+    @SerialName("line_key") val lineKey: String = "",
+    @SerialName("direction_headsign") val directionHeadsign: String = "",
+    @SerialName("delay_note") val delayNote: String = "",
+    val source: String = "audio_announcement",
+    @SerialName("reported_at_ms") val reportedAtMs: Long = 0L,
 )
 
 @Immutable
@@ -152,6 +165,7 @@ data class MetroJourneyResponse(
     @SerialName("from_station") val fromStation: MetroStationDetailsResponse,
     @SerialName("to_station") val toStation: MetroStationDetailsResponse,
     val routes: List<MetroJourneyRouteOptionDto> = emptyList(),
+    @SerialName("active_delays") val activeDelays: List<MetroDelayDto> = emptyList(),
 )
 
 @Immutable

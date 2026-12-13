@@ -441,6 +441,15 @@ data class JourneyStopDto(
     val lon: Double = 0.0,
     val sequence: Int = 0,
     @SerialName("distance_from_origin_m") val distanceFromOriginM: Double = 0.0,
+    val lineKey: String = "",
+    val lineName: String = "",
+    val colorHex: String = "",
+    val directionHeadsign: String = "",
+    val isInterchange: Boolean = false,
+    val isWalkTransfer: Boolean = false,
+    val doorSide: String? = null,
+    val schematicX: Double = 0.0,
+    val schematicY: Double = 0.0,
 )
 
 @Immutable
@@ -482,9 +491,15 @@ enum class AppLanguage {
     HINDI,
 }
 
+enum class TransitMode {
+    BUS,
+    METRO,
+}
+
 enum class JourneyPositionSource {
     GPS,
     CELL_TOWER,
+    AUDIO_ANNOUNCEMENT,
     DEAD_RECKONING,
     UNAVAILABLE,
 }
@@ -564,6 +579,13 @@ data class JourneySummaryData(
     val towersMappedThisTrip: Int,
     val totalStoredTowers: Int,
     val cellStoreSizeBytes: Long,
+    val transitMode: TransitMode = TransitMode.BUS,
+    val destinationStopId: String = "",
+    val destinationLat: Double = 0.0,
+    val destinationLon: Double = 0.0,
+    val metroStationDetails: MetroStationDetailsResponse? = null,
+    val fareTokenInr: Double? = null,
+    val fareSmartCardInr: Double? = null,
 )
 
 @Serializable
@@ -575,6 +597,7 @@ data class CellTowerSyncDto(
     @SerialName("sample_count") val sampleCount: Int = 1,
     @SerialName("last_seen_ms") val lastSeenMs: Long = 0L,
     @SerialName("stop_ids") val stopIds: List<String> = emptyList(),
+    val source: String = "gps",
 )
 
 @Serializable
@@ -591,6 +614,35 @@ data class CellTowerUploadResponse(
 @Serializable
 data class CellTowerByStopsResponse(
     val records: List<CellTowerSyncDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class StopEndContextResponse(
+    @SerialName("stop_id") val stopId: String = "",
+    val name: String = "",
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    @SerialName("nearby_areas") val nearbyAreas: List<String> = emptyList(),
+    @SerialName("nearby_bus_stops") val nearbyBusStops: List<String> = emptyList(),
+    @SerialName("nearby_metro") val nearbyMetro: List<MetroStationDto> = emptyList(),
+    @SerialName("nearby_feeders") val nearbyFeeders: List<LastMileFeederDto> = emptyList(),
+)
+
+@Serializable
+data class MetroObservationSyncDto(
+    @SerialName("station_id") val stationId: String,
+    @SerialName("line_key") val lineKey: String = "",
+    @SerialName("direction_headsign") val directionHeadsign: String = "",
+    @SerialName("door_side") val doorSide: String = "",
+    @SerialName("delay_note") val delayNote: String = "",
+    val source: String = "audio_announcement",
+    @SerialName("observed_at_ms") val observedAtMs: Long = 0L,
+)
+
+@Serializable
+data class MetroObservationUploadRequest(
+    val observations: List<MetroObservationSyncDto> = emptyList(),
 )
 
 object SampleCorridorData {

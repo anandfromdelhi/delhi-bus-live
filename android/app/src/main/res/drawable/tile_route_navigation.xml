@@ -1,0 +1,54 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="160dp"
+    android:viewportWidth="160"
+    android:viewportHeight="160">
+    <!-- Dark background -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M0,0h160v160h-160z" />
+    <!-- Subtle grid / glow -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M24,24m-18,0a18,18 0,1 1,36 0a18,18 0,1 1,-36 0" />
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M132,126m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0" />
+    <!-- Connecting route spine -->
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M42,118 L42,84 C42,74 52,70 64,70 L96,70 C108,70 118,64 118,52 L118,38" />
+    <path
+        android:strokeColor="#22C55E"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M42,118 L42,84" />
+    <!-- Origin node -->
+    <path
+        android:fillColor="#22C55E"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M42,118m-10,0a10,10 0,1 1,20 0a10,10 0,1 1,-20 0" />
+    <!-- Interchange node -->
+    <path
+        android:fillColor="#F59E0B"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.5"
+        android:pathData="M80,70m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <!-- Destination pin -->
+    <path
+        android:fillColor="#EF4444"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M118,38m-10,0a10,10 0,1 1,20 0a10,10 0,1 1,-20 0" />
+    <!-- Metro & Bus badges -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M96,104h38a8,8 0 0 1 8,8v16a8,8 0 0 1 -8,8h-38a8,8 0 0 1 -8,-8v-16a8,8 0 0 1 8,-8z" />
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M104,113h22v10h-22z" />
+</vector>
