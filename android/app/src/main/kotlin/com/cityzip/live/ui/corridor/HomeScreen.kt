@@ -151,7 +151,7 @@ fun HomeScreen(
             darkImageRes = R.drawable.tile_route_navigation,
             titleRes = R.string.tile6_title,
             descRes = R.string.tile6_desc,
-            onClick = { showRouteNavChooser = true },
+            onClick = onTile6MetroRouteNav,
         ),
     )
 

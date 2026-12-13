@@ -316,7 +316,7 @@ fun CorridorRoute(
             AppStep.JOURNEY_END -> Unit
             AppStep.METRO_MAP -> BackHandler { viewModel.openHomeScreen() }
             AppStep.METRO_STATION_DETAILS -> BackHandler { viewModel.backFromMetroStationDetails() }
-            AppStep.METRO_JOURNEY_PLANNER -> BackHandler { viewModel.backToMetroMap() }
+            AppStep.METRO_JOURNEY_PLANNER -> BackHandler(enabled = metroState.activePlannerField == null) { viewModel.backToMetroMap() }
             AppStep.METRO_JOURNEY_RESULT -> BackHandler { viewModel.openMetroJourneyPlannerStep() }
         }
     }
@@ -1235,20 +1235,115 @@ private fun RouteSetupScreen(
     onBackToHome: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
-    val focusManager = LocalFocusManager.current
     val activeField = state.activeSetupField
-    val isExpanded = activeField != null
 
-    BackHandler(enabled = !isExpanded) {
-        onBackToHome()
-    }
-    BackHandler(enabled = isExpanded) {
-        focusManager.clearFocus()
-        if (activeField == SetupField.GPS_NEARBY) {
-            onDismissOriginGpsResults()
-        } else {
-            onSetActiveSetupField(null, 0)
+    when (activeField) {
+        SetupField.START,
+        SetupField.GPS_NEARBY -> {
+            val showGps = activeField == SetupField.GPS_NEARBY ||
+                (state.originInputQuery.isBlank() && state.originGpsStops.isNotEmpty())
+            val listToShow = if (showGps && state.originInputQuery.isBlank()) {
+                state.originGpsStops.ifEmpty { state.frequentOriginOptions }
+            } else {
+                state.originSearchResults
+            }
+            val isLoading = if (showGps && state.originInputQuery.isBlank()) {
+                state.isFetchingGps
+            } else {
+                state.isOriginSearching
+            }
+            val title = if (showGps && state.originInputQuery.isBlank()) {
+                stringResource(R.string.title_nearest_gps_stops)
+            } else {
+                stringResource(R.string.title_matching_start_stops)
+            }
+            val emptyText = stringResource(
+                if (state.originInputQuery.isBlank()) R.string.empty_start_no_query
+                else R.string.empty_start_no_match
+            )
+            BusStopPickerScreen(
+                title = stringResource(R.string.picker_select_start_stop),
+                query = state.originInputQuery,
+                stopsToShow = listToShow,
+                selectedStopId = state.selectedOriginStop?.stopId,
+                isLoading = isLoading,
+                sectionTitle = title,
+                emptyText = emptyText,
+                isFetchingGps = state.isFetchingGps,
+                onQueryChanged = onOriginQueryChanged,
+                onSelectStop = { stop ->
+                    onSelectOriginStop(stop)
+                    onSetActiveSetupField(null, 0)
+                },
+                onFetchViaGps = onFetchViaGps,
+                onBack = {
+                    if (activeField == SetupField.GPS_NEARBY) {
+                        onDismissOriginGpsResults()
+                    } else {
+                        onSetActiveSetupField(null, 0)
+                    }
+                },
+            )
+            return
         }
+
+        SetupField.DESTINATION -> {
+            val activeDestIdx = state.activeDestIndex
+            val activeDestQuery = if (activeDestIdx == 0) {
+                state.destQuery
+            } else {
+                state.extraDestinations.getOrNull(activeDestIdx - 1)?.query.orEmpty()
+            }
+            val activeSelectedDestId = if (activeDestIdx == 0) {
+                state.selectedDestStop?.stopId
+            } else {
+                state.extraDestinations.getOrNull(activeDestIdx - 1)?.selectedStop?.stopId
+            }
+            val showReachable = activeDestQuery.isBlank() && state.selectedOriginStop != null
+            val listToShow = if (showReachable) {
+                state.reachableDestStops
+            } else if (activeDestQuery.isBlank()) {
+                state.frequentDestOptions
+            } else {
+                state.destSearchResults
+            }
+            val isLoading = if (showReachable) state.isLoadingReachableDests else state.isDestSearching
+            val title = if (showReachable) {
+                stringResource(R.string.title_reachable_dests, listToShow.size)
+            } else {
+                stringResource(R.string.title_matching_dests)
+            }
+            val emptyText = stringResource(
+                when {
+                    activeDestQuery.isBlank() && state.selectedOriginStop != null ->
+                        R.string.empty_dest_no_reachable
+                    activeDestQuery.isBlank() -> R.string.empty_dest_type_above
+                    else -> R.string.empty_dest_no_match
+                }
+            )
+            BusStopPickerScreen(
+                title = stringResource(R.string.picker_select_dest_stop),
+                query = activeDestQuery,
+                stopsToShow = listToShow,
+                selectedStopId = activeSelectedDestId,
+                isLoading = isLoading,
+                sectionTitle = title,
+                emptyText = emptyText,
+                onQueryChanged = { onDestQueryChanged(it, activeDestIdx) },
+                onSelectStop = { stop ->
+                    onSelectDestStop(stop, activeDestIdx)
+                    onSetActiveSetupField(null, 0)
+                },
+                onBack = { onSetActiveSetupField(null, 0) },
+            )
+            return
+        }
+
+        null -> Unit
+    }
+
+    BackHandler {
+        onBackToHome()
     }
 
     val hasAnyDest = state.destQuery.isNotBlank() || state.extraDestinations.any { it.query.isNotBlank() }
@@ -1260,38 +1355,32 @@ private fun RouteSetupScreen(
             .fillMaxSize()
             .safeDrawingPadding(),
     ) {
-        AnimatedVisibility(
-            visible = !isExpanded,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    IconButton(onClick = onBackToHome) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                        )
-                    }
-                    AppIconBadge(size = 34.dp)
-                    Text(
-                        text = stringResource(R.string.tile1_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
+                IconButton(onClick = onBackToHome) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back),
                     )
                 }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.cd_settings))
-                }
+                AppIconBadge(size = 34.dp)
+                Text(
+                    text = stringResource(R.string.tile1_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.cd_settings))
             }
         }
 
@@ -1307,153 +1396,68 @@ private fun RouteSetupScreen(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Start stop input + GPS quick button
+                // Start stop selector + GPS quick button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedTextField(
+                    TappableSelectorField(
                         value = state.originInputQuery,
-                        onValueChange = onOriginQueryChanged,
-                        modifier = Modifier
-                            .weight(1f)
-                            .onFocusChanged { focusState ->
-                                if (focusState.isFocused) {
-                                    onSetActiveSetupField(SetupField.START, 0)
-                                }
-                            },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.placeholder_current_stop),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        leadingIcon = {
-                            if (activeField == SetupField.START || activeField == SetupField.GPS_NEARBY) {
-                                IconButton(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onSetActiveSetupField(null, 0)
-                                    },
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_done))
-                                }
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.DirectionsBus,
-                                    contentDescription = null,
-                                    tint = DeepGreenAccent,
-                                )
-                            }
-                        },
-                        trailingIcon = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (state.originInputQuery.isNotEmpty()) {
-                                    IconButton(onClick = { onOriginQueryChanged("") }) {
-                                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_start))
-                                    }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onFetchViaGps()
-                                    },
-                                ) {
-                                    if (state.isFetchingGps) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Filled.MyLocation,
-                                            contentDescription = stringResource(R.string.cd_nearest_gps),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        placeholder = stringResource(R.string.placeholder_current_stop),
+                        leadingIcon = Icons.Filled.DirectionsBus,
+                        leadingTint = DeepGreenAccent,
+                        onClick = { onSetActiveSetupField(SetupField.START, 0) },
+                        onClear = if (state.originInputQuery.isNotEmpty()) {
+                            { onOriginQueryChanged("") }
+                        } else null,
+                        modifier = Modifier.weight(1f),
                     )
+                    IconButton(onClick = onFetchViaGps) {
+                        if (state.isFetchingGps) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.MyLocation,
+                                contentDescription = stringResource(R.string.cd_nearest_gps),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
 
-                // Swap button + destination input
+                // Destination selector + Swap button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedTextField(
+                    TappableSelectorField(
                         value = state.destQuery,
-                        onValueChange = { onDestQueryChanged(it, 0) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .onFocusChanged { focusState ->
-                                if (focusState.isFocused) {
-                                    onSetActiveSetupField(SetupField.DESTINATION, 0)
-                                }
-                            },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.placeholder_dest_stop),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        leadingIcon = {
-                            if (activeField == SetupField.DESTINATION && state.activeDestIndex == 0) {
-                                IconButton(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onSetActiveSetupField(null, 0)
-                                    },
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_done))
-                                }
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Flag,
-                                    contentDescription = null,
-                                    tint = DeepOrchidAccent,
-                                )
-                            }
-                        },
-                        trailingIcon = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (state.destQuery.isNotEmpty()) {
-                                    IconButton(onClick = { onDestQueryChanged("", 0) }) {
-                                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_dest))
-                                    }
-                                }
-                                if (state.originInputQuery.isNotBlank() || state.destQuery.isNotBlank()) {
-                                    IconButton(onClick = onSwapOriginAndDestination) {
-                                        Icon(
-                                            imageVector = Icons.Filled.SwapVert,
-                                            contentDescription = stringResource(R.string.cd_swap_stops),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                focusManager.clearFocus()
-                                if (canSearchBuses) onGoToMainScreen()
-                            },
-                        ),
+                        placeholder = stringResource(R.string.placeholder_dest_stop),
+                        leadingIcon = Icons.Filled.Flag,
+                        leadingTint = DeepOrchidAccent,
+                        onClick = { onSetActiveSetupField(SetupField.DESTINATION, 0) },
+                        onClear = if (state.destQuery.isNotEmpty()) {
+                            { onDestQueryChanged("", 0) }
+                        } else null,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (state.originInputQuery.isNotBlank() || state.destQuery.isNotBlank()) {
+                        IconButton(onClick = onSwapOriginAndDestination) {
+                            Icon(
+                                imageVector = Icons.Filled.SwapVert,
+                                contentDescription = stringResource(R.string.cd_swap_stops),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
 
-                // Extra destination inputs (shown only after user taps "+ Add multiple destinations")
+                // Extra destination selectors (shown only after user taps "+ Add multiple destinations")
                 state.extraDestinations.forEachIndexed { extraIdx, extra ->
                     val destIdx = extraIdx + 1
                     Row(
@@ -1461,71 +1465,29 @@ private fun RouteSetupScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        OutlinedTextField(
+                        TappableSelectorField(
                             value = extra.query,
-                            onValueChange = { onDestQueryChanged(it, destIdx) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .onFocusChanged { focusState ->
-                                    if (focusState.isFocused) {
-                                        onSetActiveSetupField(SetupField.DESTINATION, destIdx)
-                                    }
-                                },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.placeholder_extra_dest, destIdx + 1),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            leadingIcon = {
-                                if (activeField == SetupField.DESTINATION && state.activeDestIndex == destIdx) {
-                                    IconButton(
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            onSetActiveSetupField(null, 0)
-                                        },
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_done))
-                                    }
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.Flag,
-                                        contentDescription = null,
-                                        tint = DeepTealAccent,
-                                    )
-                                }
-                            },
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onRemoveExtraDestination(extraIdx)
-                                    },
-                                ) {
-                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_remove_dest))
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    focusManager.clearFocus()
-                                    if (canSearchBuses) onGoToMainScreen()
-                                },
-                            ),
+                            placeholder = stringResource(R.string.placeholder_extra_dest, destIdx + 1),
+                            leadingIcon = Icons.Filled.Flag,
+                            leadingTint = DeepTealAccent,
+                            onClick = { onSetActiveSetupField(SetupField.DESTINATION, destIdx) },
+                            onClear = if (extra.query.isNotEmpty()) {
+                                { onDestQueryChanged("", destIdx) }
+                            } else null,
+                            modifier = Modifier.weight(1f),
                         )
+                        IconButton(onClick = { onRemoveExtraDestination(extraIdx) }) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_remove_dest))
+                        }
                     }
                 }
 
-                if (!isExpanded && state.extraDestinations.size < 4) {
+                if (state.extraDestinations.size < 4) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                focusManager.clearFocus()
                                 onAddExtraDestination()
                             }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
@@ -1555,35 +1517,32 @@ private fun RouteSetupScreen(
                     }
                 }
 
-                if (!isExpanded) {
-                    Button(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            focusManager.clearFocus()
-                            onGoToMainScreen()
-                        },
-                        enabled = canSearchBuses,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DeepGreenAccent,
-                            contentColor = Color.White,
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.btn_show_approaching_buses),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onGoToMainScreen()
+                    },
+                    enabled = canSearchBuses,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DeepGreenAccent,
+                        contentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.btn_show_approaching_buses),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }
@@ -1597,191 +1556,7 @@ private fun RouteSetupScreen(
             )
         }
 
-        when (activeField) {
-            SetupField.START,
-            SetupField.GPS_NEARBY -> {
-                val showGps = activeField == SetupField.GPS_NEARBY ||
-                    (state.originInputQuery.isBlank() && state.originGpsStops.isNotEmpty())
-                val listToShow = if (showGps && state.originInputQuery.isBlank()) {
-                    state.originGpsStops
-                } else {
-                    state.originSearchResults
-                }
-                val isLoading = if (showGps && state.originInputQuery.isBlank()) {
-                    state.isFetchingGps
-                } else {
-                    state.isOriginSearching
-                }
-                val title = if (showGps && state.originInputQuery.isBlank()) {
-                    stringResource(R.string.title_nearest_gps_stops)
-                } else {
-                    stringResource(R.string.title_matching_start_stops)
-                }
-                val grouped = remember(listToShow) { groupOppositeRoadStops(listToShow) }
-
-                if (isLoading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = {
-                        focusManager.clearFocus()
-                        onSetActiveSetupField(null, 0)
-                    }) {
-                        Text(stringResource(R.string.btn_done))
-                    }
-                }
-                if (listToShow.isEmpty() && !isLoading) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (state.originInputQuery.isBlank()) R.string.empty_start_no_query
-                                else R.string.empty_start_no_match
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(grouped, key = { "start_${it.key}" }) { group ->
-                            StopGroupCard(
-                                group = group,
-                                selectedStopId = state.selectedOriginStop?.stopId,
-                                onSelectStop = { stop ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    focusManager.clearFocus()
-                                    onSelectOriginStop(stop)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            SetupField.DESTINATION -> {
-                val activeDestIdx = state.activeDestIndex
-                val activeDestQuery = if (activeDestIdx == 0) {
-                    state.destQuery
-                } else {
-                    state.extraDestinations.getOrNull(activeDestIdx - 1)?.query.orEmpty()
-                }
-                val activeSelectedDestId = if (activeDestIdx == 0) {
-                    state.selectedDestStop?.stopId
-                } else {
-                    state.extraDestinations.getOrNull(activeDestIdx - 1)?.selectedStop?.stopId
-                }
-                val showReachable = activeDestQuery.isBlank() && state.selectedOriginStop != null
-                val listToShow = if (showReachable) state.reachableDestStops else state.destSearchResults
-                val isLoading = if (showReachable) state.isLoadingReachableDests else state.isDestSearching
-                val title = if (showReachable) {
-                    stringResource(R.string.title_reachable_dests, listToShow.size)
-                } else {
-                    stringResource(R.string.title_matching_dests)
-                }
-                val grouped = remember(listToShow) { groupOppositeRoadStops(listToShow) }
-
-                if (isLoading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = {
-                        focusManager.clearFocus()
-                        onSetActiveSetupField(null, 0)
-                    }) {
-                        Text(stringResource(R.string.btn_done))
-                    }
-                }
-                if (listToShow.isEmpty() && !isLoading) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                when {
-                                    activeDestQuery.isBlank() && state.selectedOriginStop != null ->
-                                        R.string.empty_dest_no_reachable
-                                    activeDestQuery.isBlank() -> R.string.empty_dest_type_above
-                                    else -> R.string.empty_dest_no_match
-                                }
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(grouped, key = { "dest_${activeDestIdx}_${it.key}" }) { group ->
-                            StopGroupCard(
-                                group = group,
-                                selectedStopId = activeSelectedDestId,
-                                onSelectStop = { stop ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    focusManager.clearFocus()
-                                    onSelectDestStop(stop, activeDestIdx)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            null -> {
+        run {
                 val frequentRoutes = remember(state.reverseLastTrip, state.quickTrips) {
                     buildList {
                         state.reverseLastTrip?.let { rev ->
@@ -1838,7 +1613,6 @@ private fun RouteSetupScreen(
                                 isReturnSuggestion = isReturnSuggestion,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    focusManager.clearFocus()
                                     onLaunchTripPair(pair)
                                 },
                                 onTogglePin = if (isReturnSuggestion) null else {
@@ -1848,7 +1622,6 @@ private fun RouteSetupScreen(
                         }
                     }
                 }
-            }
         }
     }
 }

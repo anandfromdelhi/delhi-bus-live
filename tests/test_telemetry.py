@@ -202,9 +202,18 @@ def test_dashboard_auth_and_rate_limit(monkeypatch, tmp_path: Path) -> None:
         dash_resp = client.get("/dashboard")
         assert dash_resp.status_code == 200
         assert "CityZip &middot; Private Console" in dash_resp.text
+        assert "Server Usage &amp; Capacity Limits" in dash_resp.text
 
         sum_resp = client.get("/admin/telemetry/summary?range=7d")
         assert sum_resp.status_code == 200
+        srv = sum_resp.json()["server"]
+        assert "overall" in srv
+        assert "cpu" in srv and "forecast" in srv["cpu"]
+        assert "memory" in srv and "forecast" in srv["memory"]
+        assert "disk" in srv and "forecast" in srv["disk"]
+        assert "database" in srv and "forecast" in srv["database"]
+        assert "traffic" in srv and srv["traffic"]["total_requests"] >= 1
+        assert "history" in srv
 
         logout_resp = client.post("/admin/telemetry/logout")
         assert logout_resp.status_code == 200

@@ -31,6 +31,7 @@ import com.cityzip.live.R
 import com.cityzip.live.currentLanguageTag
 import com.cityzip.live.location.JourneyEstimateSnapshot
 import com.cityzip.live.model.JourneyRouteOptionDto
+import com.cityzip.live.ui.corridor.MapAttributionBadge
 import com.cityzip.live.ui.corridor.OPENFREEMAP_DARK_STYLE
 import com.cityzip.live.ui.corridor.OPENFREEMAP_LIBERTY_STYLE
 import com.cityzip.live.ui.corridor.clampLatLngToDelhiNcr
@@ -45,6 +46,7 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
@@ -217,36 +219,38 @@ fun DelhiJourneyMapView(
     val latestBusPos by rememberUpdatedState(busPos)
     val latestIsDark by rememberUpdatedState(isDark)
 
+    val latestIs3d by rememberUpdatedState(is3dNavigation)
+
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
     var hasFittedCamera by remember(route.routeId) { mutableStateOf(false) }
+    var was3dNavigation by remember { mutableStateOf(is3dNavigation) }
 
     fun apply3dNavCamera(map: MapLibreMap, animate: Boolean) {
         val pos = latestBusPos ?: return
         val bearing = computeForwardBearingDeg(latestRoute, estimatedDistM, latestCurrentIdx)
-        val topPad = (mapView.height * 0.42).coerceAtLeast(180.0)
-        val camPos = CameraPosition.Builder()
-            .target(clampLatLngToDelhiNcr(pos.first, pos.second))
-            .zoom(16.4)
-            .tilt(52.0)
-            .bearing(bearing)
-            .padding(0.0, topPad, 0.0, 0.0)
-            .build()
-        val update = CameraUpdateFactory.newCameraPosition(camPos)
-        if (animate) map.animateCamera(update, 550) else map.moveCamera(update)
+        fun move3d() {
+            val topPad = (mapView.height * 0.42).coerceAtLeast(180.0)
+            val camPos = CameraPosition.Builder()
+                .target(clampLatLngToDelhiNcr(pos.first, pos.second))
+                .zoom(16.4)
+                .tilt(52.0)
+                .bearing(bearing)
+                .padding(0.0, topPad, 0.0, 0.0)
+                .build()
+            val update = CameraUpdateFactory.newCameraPosition(camPos)
+            if (animate) map.animateCamera(update, 550) else map.moveCamera(update)
+        }
+        if (mapView.width > 0 && mapView.height > 0) {
+            move3d()
+        } else {
+            mapView.post {
+                if (mapView.width > 0 && mapView.height > 0) move3d()
+            }
+        }
     }
 
-    fun reset2dCamera(map: MapLibreMap) {
-        val cur = map.cameraPosition
-        val resetPos = CameraPosition.Builder(cur)
-            .tilt(0.0)
-            .bearing(0.0)
-            .padding(0.0, 0.0, 0.0, 0.0)
-            .build()
-        map.animateCamera(CameraUpdateFactory.newCameraPosition(resetPos), 350)
-    }
-
-    fun fitJourneyCamera(map: MapLibreMap, animate: Boolean) {
+    fun fitJourneyCamera(map: MapLibreMap, animate: Boolean, markFitted: Boolean = true) {
         val points = buildList {
             latestBusPos?.let { add(clampLatLngToDelhiNcr(it.first, it.second)) }
             latestRoute.stops
@@ -258,19 +262,45 @@ fun DelhiJourneyMapView(
                 latestSplit.passed.forEach { add(clampLatLngToDelhiNcr(it.first, it.second)) }
             }
         }
-        val padPx = with(density) { 52.dp.roundToPx() }
-        val update = when {
-            points.size >= 2 -> {
-                val bounds = LatLngBounds.Builder().includes(points).build()
-                CameraUpdateFactory.newLatLngBounds(bounds, padPx, padPx, padPx, padPx)
+        fun applyUpdate() {
+            val cur = map.cameraPosition
+            if (cur.tilt != 0.0 || cur.bearing != 0.0 || (cur.padding?.any { it != 0.0 } == true)) {
+                map.moveCamera(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder(cur)
+                            .tilt(0.0)
+                            .bearing(0.0)
+                            .padding(0.0, 0.0, 0.0, 0.0)
+                            .build()
+                    )
+                )
             }
-            points.size == 1 -> CameraUpdateFactory.newLatLngZoom(points.first(), 14.5)
-            else -> CameraUpdateFactory.newLatLngZoom(LatLng(DELHI_CENTER_LAT, DELHI_CENTER_LON), 12.0)
+            val padPx = with(density) { 52.dp.roundToPx() }
+            val update = when {
+                points.size >= 2 -> {
+                    val bounds = LatLngBounds.Builder().includes(points).build()
+                    CameraUpdateFactory.newLatLngBounds(bounds, padPx, padPx, padPx, padPx)
+                }
+                points.size == 1 -> CameraUpdateFactory.newLatLngZoom(points.first(), 14.5)
+                else -> CameraUpdateFactory.newLatLngZoom(LatLng(DELHI_CENTER_LAT, DELHI_CENTER_LON), 12.0)
+            }
+            if (animate) {
+                map.animateCamera(update, 480)
+            } else {
+                map.moveCamera(update)
+            }
+            if (markFitted) {
+                hasFittedCamera = true
+            }
         }
-        if (animate) {
-            map.animateCamera(update, 480)
+        if (mapView.width > 0 && mapView.height > 0) {
+            applyUpdate()
         } else {
-            map.moveCamera(update)
+            mapView.post {
+                if (mapView.width > 0 && mapView.height > 0) {
+                    applyUpdate()
+                }
+            }
         }
     }
 
@@ -371,6 +401,36 @@ fun DelhiJourneyMapView(
                     PropertyFactory.circleColor("#38BDF8"),
                     PropertyFactory.circleStrokeWidth(1.8f),
                     PropertyFactory.circleStrokeColor("#FFFFFF"),
+                )
+            )
+        }
+
+        // 2b. Interchange stops highlighted distinctly
+        val interchangeFeatures = stops.mapIndexedNotNull { idx, s ->
+            if (!s.isInterchange || idx == stops.lastIndex || (s.lat == 0.0 && s.lon == 0.0)) return@mapIndexedNotNull null
+            val col = s.colorHex.takeIf { it.isNotBlank() } ?: "#F59E0B"
+            Feature.fromGeometry(Point.fromLngLat(s.lon, s.lat)).apply {
+                addStringProperty("color", col)
+            }
+        }
+        val interchangeFc = FeatureCollection.fromFeatures(interchangeFeatures)
+        val exInterSrc = style.getSourceAs<GeoJsonSource>("dbl-j-inter-src")
+        if (exInterSrc != null) {
+            exInterSrc.setGeoJson(interchangeFc)
+        } else {
+            style.addSource(GeoJsonSource("dbl-j-inter-src", interchangeFc))
+            style.addLayer(
+                CircleLayer("dbl-j-inter-ring-layer", "dbl-j-inter-src").withProperties(
+                    PropertyFactory.circleRadius(9.0f),
+                    PropertyFactory.circleColor("#FFFFFF"),
+                    PropertyFactory.circleStrokeColor("#D97706"),
+                    PropertyFactory.circleStrokeWidth(2.8f),
+                )
+            )
+            style.addLayer(
+                CircleLayer("dbl-j-inter-dot-layer", "dbl-j-inter-src").withProperties(
+                    PropertyFactory.circleRadius(4.4f),
+                    PropertyFactory.circleColor(Expression.toColor(Expression.get("color"))),
                 )
             )
         }
@@ -481,6 +541,11 @@ fun DelhiJourneyMapView(
         map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
             activeStyleRef = loadedStyle
             syncJourneyStyle(loadedStyle)
+            if (latestIs3d) {
+                apply3dNavCamera(map, animate = false)
+            } else {
+                fitJourneyCamera(map, animate = false)
+            }
         }
     }
 
@@ -490,9 +555,10 @@ fun DelhiJourneyMapView(
         map.uiSettings.isTiltGesturesEnabled = is3dNavigation
         if (is3dNavigation) {
             apply3dNavCamera(map, animate = true)
-        } else if (hasFittedCamera) {
-            reset2dCamera(map)
+        } else if (was3dNavigation) {
+            fitJourneyCamera(map, animate = true)
         }
+        was3dNavigation = is3dNavigation
     }
 
     LaunchedEffect(splitLines, busPos, currentIdx, activeStyleRef, langTag) {
@@ -505,7 +571,6 @@ fun DelhiJourneyMapView(
             } else {
                 fitJourneyCamera(map, animate = false)
             }
-            hasFittedCamera = true
         }
     }
 
@@ -514,23 +579,27 @@ fun DelhiJourneyMapView(
             factory = {
                 mapView.apply {
                     getMapAsync { map ->
-                        mapLibreRef = map
                         configureDelhiNcrMap(map)
-                        map.uiSettings.isRotateGesturesEnabled = false
-                        map.uiSettings.isTiltGesturesEnabled = false
-                        map.uiSettings.isAttributionEnabled = true
+                        map.uiSettings.isRotateGesturesEnabled = latestIs3d
+                        map.uiSettings.isTiltGesturesEnabled = latestIs3d
+                        map.uiSettings.isAttributionEnabled = false
                         map.uiSettings.isLogoEnabled = false
-
-                        map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
-                            activeStyleRef = loadedStyle
-                            syncJourneyStyle(loadedStyle)
-                            fitJourneyCamera(map, animate = false)
-                            hasFittedCamera = true
+                        if (latestIs3d) {
+                            apply3dNavCamera(map, animate = false)
+                        } else {
+                            fitJourneyCamera(map, animate = false, markFitted = false)
                         }
+                        mapLibreRef = map
                     }
                 }
             },
             modifier = Modifier.fillMaxSize(),
+        )
+
+        MapAttributionBadge(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 12.dp, bottom = 10.dp),
         )
 
         FloatingActionButton(

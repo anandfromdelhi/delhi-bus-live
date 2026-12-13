@@ -4,56 +4,94 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>CityZip — Telemetry &amp; Crash Console</title>
+  <title>CityZip — Server &amp; Telemetry Console</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <style>
     :root {
-      --bg: #0b1220;
-      --card: #121c2f;
-      --card-2: #18253d;
-      --border: #253655;
-      --text: #e6eefc;
-      --muted: #8ea3c7;
+      --bg: #070d19;
+      --bg-grad: radial-gradient(1200px 520px at 15% -10%, rgba(56, 189, 248, 0.11), transparent 60%),
+                 radial-gradient(900px 420px at 90% 0%, rgba(34, 197, 94, 0.08), transparent 55%);
+      --card: rgba(16, 26, 46, 0.92);
+      --card-2: #16223b;
+      --card-3: #0d1628;
+      --border: #233454;
+      --border-strong: #324a73;
+      --text: #eef4ff;
+      --muted: #93a7c8;
       --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
       --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.15);
       --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.16);
       --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.16);
       --purple: #a78bfa;
+      --radius: 14px;
     }
     * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
+      background-image: var(--bg-grad);
       color: var(--text);
       line-height: 1.45;
+      min-height: 100vh;
     }
     .wrap {
-      max-width: 1320px;
+      max-width: 1380px;
       margin: 0 auto;
-      padding: 18px 16px 48px;
+      padding: 18px 18px 56px;
     }
+
+    /* Top Header */
     header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      backdrop-filter: blur(12px);
+      background: rgba(7, 13, 25, 0.84);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 18px;
+      margin-bottom: 18px;
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 18px;
-      padding-bottom: 14px;
-      border-bottom: 1px solid var(--border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #0ea5e9, #22c55e);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      color: #06121f;
+      font-size: 1rem;
+      letter-spacing: -0.02em;
+      box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
     }
     .title-block h1 {
       margin: 0;
-      font-size: 1.35rem;
-      display: flex;
-      align-items: center;
-      gap: 10px;
+      font-size: 1.2rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
     }
     .subtitle {
-      font-size: 0.82rem;
+      font-size: 0.79rem;
       color: var(--muted);
-      margin-top: 3px;
+      margin-top: 2px;
     }
     .controls {
       display: flex;
@@ -63,47 +101,71 @@
     }
     .tabs {
       display: inline-flex;
-      background: var(--card);
+      background: var(--card-3);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 3px;
+      gap: 2px;
     }
-    .tab-btn, .btn {
+    .tab-btn, .btn, .nav-pill {
       background: transparent;
       color: var(--muted);
       border: none;
-      padding: 7px 13px;
-      border-radius: 7px;
+      padding: 7px 12px;
+      border-radius: 8px;
       cursor: pointer;
-      font-size: 0.86rem;
+      font-size: 0.83rem;
       font-weight: 600;
+      transition: all 0.15s ease;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
+    .tab-btn:hover, .nav-pill:hover { color: var(--text); background: rgba(255,255,255,0.04); }
     .tab-btn.active {
       background: var(--accent);
-      color: #071324;
+      color: #061322;
+      font-weight: 700;
     }
     .btn {
-      background: var(--card);
+      background: var(--card-2);
       border: 1px solid var(--border);
       color: var(--text);
     }
-    .btn:hover { background: var(--card-2); }
-    .btn-danger { color: #fca5a5; border-color: #7f1d1d; }
+    .btn:hover { border-color: var(--border-strong); background: #1d2d4e; }
+    .btn-danger { color: #fca5a5; border-color: #7f1d1d; background: rgba(127, 29, 29, 0.2); }
 
+    .section-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .nav-pill {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 0.8rem;
+    }
+
+    /* Live Hero Strip */
     .live-strip {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
       gap: 12px;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
     }
     .live-pill {
-      background: linear-gradient(135deg, #0f2438, #121c2f);
-      border: 1px solid #1e4366;
-      border-radius: 12px;
-      padding: 14px 16px;
+      background: linear-gradient(145deg, rgba(16, 36, 58, 0.95), rgba(14, 24, 42, 0.95));
+      border: 1px solid #224468;
+      border-radius: var(--radius);
+      padding: 15px 17px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
     }
     .dot {
       display: inline-block;
@@ -117,56 +179,183 @@
     }
     @keyframes pulse {
       0%, 100% { opacity: 1; }
-      50% { opacity: 0.45; }
+      50% { opacity: 0.4; }
     }
+
+    /* Section Headings */
+    .section-hdr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 22px 0 12px;
+    }
+    .section-hdr h2 {
+      margin: 0;
+      font-size: 1.06rem;
+      font-weight: 750;
+      letter-spacing: -0.01em;
+      color: #e2edff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Cards & Grids */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
       gap: 12px;
       margin-bottom: 18px;
     }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px 16px;
-    }
-    .kpi-label {
-      font-size: 0.78rem;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    .kpi-val {
-      font-size: 1.65rem;
-      font-weight: 700;
-      margin-top: 4px;
-    }
-    .kpi-sub {
-      font-size: 0.78rem;
-      color: var(--muted);
-      margin-top: 2px;
-    }
     .grid-2 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
       gap: 14px;
       margin-bottom: 16px;
     }
     .grid-3 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
       gap: 14px;
       margin-bottom: 16px;
     }
-    .card h2 {
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+    }
+    .card h3 {
       margin: 0 0 12px;
-      font-size: 1rem;
+      font-size: 0.97rem;
       color: #dbeafe;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
     }
+    .kpi-label {
+      font-size: 0.74rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 600;
+    }
+    .kpi-val {
+      font-size: 1.7rem;
+      font-weight: 800;
+      margin-top: 4px;
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    /* Server Health Banner & Resource Limit Meters */
+    .health-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 18px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--card);
+      margin-bottom: 14px;
+    }
+    .health-banner.healthy { border-color: rgba(34, 197, 94, 0.45); background: linear-gradient(135deg, rgba(20, 83, 45, 0.28), var(--card)); }
+    .health-banner.warning { border-color: rgba(245, 158, 11, 0.55); background: linear-gradient(135deg, rgba(120, 53, 15, 0.34), var(--card)); }
+    .health-banner.critical { border-color: rgba(239, 68, 68, 0.65); background: linear-gradient(135deg, rgba(127, 29, 29, 0.42), var(--card)); }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .status-healthy { background: var(--green-soft); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.45); }
+    .status-warning { background: var(--amber-soft); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.55); }
+    .status-critical { background: var(--red-soft); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.65); }
+
+    .res-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .res-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .res-pct {
+      font-size: 1.55rem;
+      font-weight: 800;
+      line-height: 1.1;
+    }
+    .meter-track {
+      position: relative;
+      height: 10px;
+      background: #142038;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid #223354;
+    }
+    .meter-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.4s ease;
+    }
+    .meter-warn-tick, .meter-crit-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: rgba(255,255,255,0.28);
+      pointer-events: none;
+    }
+    .meter-warn-tick { left: 75%; }
+    .meter-crit-tick { left: 90%; background: rgba(239,68,68,0.6); }
+    .res-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .eta-box {
+      background: var(--card-3);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 10px;
+      font-size: 0.79rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
     .chart-box {
       position: relative;
       height: 250px;
@@ -174,31 +363,36 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.86rem;
+      font-size: 0.84rem;
     }
     th, td {
       text-align: left;
-      padding: 7px 6px;
-      border-bottom: 1px solid #1e2d47;
+      padding: 8px 6px;
+      border-bottom: 1px solid #1c2b46;
     }
     th {
       color: var(--muted);
       font-weight: 600;
-      font-size: 0.78rem;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
     }
-    td.num, th.num { text-align: right; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+
     .bar-row {
       margin-bottom: 9px;
-      font-size: 0.85rem;
+      font-size: 0.84rem;
     }
     .bar-meta {
       display: flex;
       justify-content: space-between;
-      margin-bottom: 3px;
+      gap: 8px;
+      margin-bottom: 4px;
     }
     .bar-track {
       height: 7px;
-      background: #1b2944;
+      background: #17233b;
       border-radius: 999px;
       overflow: hidden;
     }
@@ -208,14 +402,26 @@
       border-radius: 999px;
     }
 
+    .search-input {
+      background: var(--card-3);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 7px 12px;
+      font-size: 0.83rem;
+      min-width: 210px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+
     .issue-card {
       background: var(--card-2);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
+      border-radius: 12px;
+      padding: 13px 15px;
       margin-bottom: 10px;
     }
-    .issue-card.resolved { opacity: 0.58; }
+    .issue-card.resolved { opacity: 0.56; }
     .issue-head {
       display: flex;
       flex-wrap: wrap;
@@ -225,44 +431,42 @@
     }
     .badge {
       display: inline-block;
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       font-weight: 700;
       padding: 2px 8px;
       border-radius: 999px;
       text-transform: uppercase;
     }
-    .badge-fatal { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #ef4444; }
-    .badge-bug { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid #f59e0b; }
-    .badge-ok { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid #22c55e; }
+    .badge-fatal { background: var(--red-soft); color: #fca5a5; border: 1px solid #ef4444; }
+    .badge-bug { background: var(--amber-soft); color: #fcd34d; border: 1px solid #f59e0b; }
+    .badge-ok { background: var(--green-soft); color: #86efac; border: 1px solid #22c55e; }
     .issue-msg {
       margin: 6px 0;
-      font-size: 0.88rem;
+      font-size: 0.87rem;
       color: #cbd5e1;
       word-break: break-word;
     }
     .issue-meta {
-      font-size: 0.78rem;
+      font-size: 0.77rem;
       color: var(--muted);
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
     }
-    details {
-      margin-top: 8px;
-    }
+    details { margin-top: 8px; }
     summary {
       cursor: pointer;
-      font-size: 0.82rem;
+      font-size: 0.81rem;
       color: var(--accent);
       user-select: none;
     }
     pre {
-      background: #080e1a;
+      background: #060b14;
       border: 1px solid #1e2d47;
       border-radius: 8px;
       padding: 10px;
       overflow-x: auto;
-      font-size: 0.77rem;
+      font-size: 0.76rem;
       color: #cbd5e1;
       max-height: 280px;
     }
@@ -273,48 +477,61 @@
       margin: 8px 0;
     }
     .crumb {
-      background: #0b1424;
+      background: #0a1220;
       border: 1px solid #283a5c;
       border-radius: 6px;
       padding: 2px 7px;
-      font-size: 0.74rem;
+      font-size: 0.73rem;
       color: #93c5fd;
     }
     .empty {
       color: var(--muted);
-      font-size: 0.86rem;
+      font-size: 0.85rem;
       padding: 10px 0;
     }
     .filter-pills {
       display: flex;
       gap: 6px;
       flex-wrap: wrap;
+      align-items: center;
     }
-    @media (max-width: 640px) {
-      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    @media (max-width: 720px) {
+      .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+      header { position: static; }
     }
   </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div class="title-block">
-      <h1>CityZip &middot; Private Console</h1>
-      <div class="subtitle" id="metaLine">Loading telemetry...</div>
+    <div class="brand">
+      <div class="brand-mark">CZ</div>
+      <div class="title-block">
+        <h1>CityZip &middot; Private Console</h1>
+        <div class="subtitle" id="metaLine">Loading server &amp; telemetry metrics...</div>
+      </div>
     </div>
     <div class="controls">
       <div class="tabs" id="rangeTabs">
         <button class="tab-btn" data-range="today">Today</button>
-        <button class="tab-btn active" data-range="7d">Last 7 Days</button>
-        <button class="tab-btn" data-range="30d">Last 30 Days</button>
+        <button class="tab-btn active" data-range="7d">7 Days</button>
+        <button class="tab-btn" data-range="30d">30 Days</button>
       </div>
-      <a class="btn" href="/dashboard/cell-towers" style="text-decoration:none;">Cell Towers &amp; Map</a>
+      <a class="btn" href="/dashboard/cell-towers">Cell Towers &amp; Map</a>
       <button class="btn" id="refreshBtn">Refresh</button>
       <button class="btn btn-danger" id="logoutBtn">Logout</button>
     </div>
   </header>
 
-  <section class="live-strip">
+  <nav class="section-nav">
+    <a class="nav-pill" href="#sec-live">Live &amp; Overview</a>
+    <a class="nav-pill" href="#sec-server">Server Usage &amp; Limits</a>
+    <a class="nav-pill" href="#sec-analytics">Users &amp; Transit Analytics</a>
+    <a class="nav-pill" href="#sec-issues">Crash &amp; Bug Scanner</a>
+  </nav>
+
+  <!-- Live Strip -->
+  <section id="sec-live" class="live-strip">
     <div class="live-pill">
       <div>
         <div class="kpi-label"><span class="dot"></span>Live Now (5 min)</div>
@@ -331,12 +548,169 @@
     </div>
     <div class="live-pill">
       <div>
-        <div class="kpi-label">Live Bus Journeys</div>
+        <div class="kpi-label">Live Journeys</div>
         <div class="kpi-val" id="liveJourneys">-</div>
       </div>
-      <div class="kpi-sub">Ongoing trips</div>
+      <div class="kpi-sub">Ongoing bus &amp; metro trips</div>
+    </div>
+    <div class="live-pill">
+      <div>
+        <div class="kpi-label">API Throughput &amp; Latency</div>
+        <div class="kpi-val" id="liveRpm">-</div>
+      </div>
+      <div class="kpi-sub" id="liveLatencySub">p95 latency -</div>
     </div>
   </section>
+
+  <!-- Server Usage & Capacity Limits Section -->
+  <div id="sec-server" class="section-hdr">
+    <h2>Server Usage &amp; Capacity Limits</h2>
+    <span class="kpi-sub" id="serverEnvMeta">Collecting host &amp; container stats...</span>
+  </div>
+
+  <div id="serverHealthBanner" class="health-banner healthy">
+    <div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span id="serverStatusChip" class="status-chip status-healthy">Healthy</span>
+        <strong id="serverHealthHeadline">Checking server capacity headroom...</strong>
+      </div>
+      <div class="kpi-sub" id="serverHealthSub" style="margin-top:5px;">
+        Thresholds: 75% Warning &middot; 90% Critical &middot; Live OTD feed &amp; resource slope monitored continuously
+      </div>
+    </div>
+    <div style="text-align:right;">
+      <div class="kpi-label">Nearest Limit Forecast</div>
+      <div style="font-size:1.05rem;font-weight:800;margin-top:2px;" id="serverBottleneckVal">-</div>
+    </div>
+  </div>
+
+  <section class="grid-4">
+    <!-- CPU -->
+    <div class="res-card">
+      <div class="res-top">
+        <div>
+          <div class="kpi-label">CPU Usage</div>
+          <div class="res-pct" id="srvCpuPct">-</div>
+        </div>
+        <span class="status-chip status-healthy" id="srvCpuStatus">OK</span>
+      </div>
+      <div class="meter-track">
+        <div class="meter-fill" id="srvCpuBar" style="width:0%;background:var(--accent);"></div>
+        <div class="meter-warn-tick"></div>
+        <div class="meter-crit-tick"></div>
+      </div>
+      <div class="res-meta">
+        <span id="srvCpuLoad">Load: -</span>
+        <span id="srvCpuCores">- cores</span>
+      </div>
+      <div class="eta-box">
+        <span style="color:var(--muted);">Reaching limit</span>
+        <strong id="srvCpuEta">-</strong>
+      </div>
+    </div>
+
+    <!-- Memory / RAM -->
+    <div class="res-card">
+      <div class="res-top">
+        <div>
+          <div class="kpi-label">Memory (RAM)</div>
+          <div class="res-pct" id="srvRamPct">-</div>
+        </div>
+        <span class="status-chip status-healthy" id="srvRamStatus">OK</span>
+      </div>
+      <div class="meter-track">
+        <div class="meter-fill" id="srvRamBar" style="width:0%;background:var(--purple);"></div>
+        <div class="meter-warn-tick"></div>
+        <div class="meter-crit-tick"></div>
+      </div>
+      <div class="res-meta">
+        <span id="srvRamUsed">- / - MB</span>
+        <span id="srvRamRss">App RSS: - MB</span>
+      </div>
+      <div class="eta-box">
+        <span style="color:var(--muted);">Reaching limit</span>
+        <strong id="srvRamEta">-</strong>
+      </div>
+    </div>
+
+    <!-- Disk Storage -->
+    <div class="res-card">
+      <div class="res-top">
+        <div>
+          <div class="kpi-label">Disk Storage</div>
+          <div class="res-pct" id="srvDiskPct">-</div>
+        </div>
+        <span class="status-chip status-healthy" id="srvDiskStatus">OK</span>
+      </div>
+      <div class="meter-track">
+        <div class="meter-fill" id="srvDiskBar" style="width:0%;background:var(--green);"></div>
+        <div class="meter-warn-tick"></div>
+        <div class="meter-crit-tick"></div>
+      </div>
+      <div class="res-meta">
+        <span id="srvDiskUsed">- / - GB</span>
+        <span id="srvDiskFree">- GB free</span>
+      </div>
+      <div class="eta-box">
+        <span style="color:var(--muted);">Reaching limit</span>
+        <strong id="srvDiskEta">-</strong>
+      </div>
+    </div>
+
+    <!-- Database Storage -->
+    <div class="res-card">
+      <div class="res-top">
+        <div>
+          <div class="kpi-label">Database Storage</div>
+          <div class="res-pct" id="srvDbPct">-</div>
+        </div>
+        <span class="status-chip status-healthy" id="srvDbStatus">OK</span>
+      </div>
+      <div class="meter-track">
+        <div class="meter-fill" id="srvDbBar" style="width:0%;background:var(--amber);"></div>
+        <div class="meter-warn-tick"></div>
+        <div class="meter-crit-tick"></div>
+      </div>
+      <div class="res-meta">
+        <span id="srvDbUsed">- / - MB</span>
+        <span id="srvDbBackend">Backend: -</span>
+      </div>
+      <div class="eta-box">
+        <span style="color:var(--muted);">Reaching limit</span>
+        <strong id="srvDbEta">-</strong>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h3>Server Resource History <span class="kpi-sub">CPU %, RAM % &amp; RPM</span></h3>
+      <div class="chart-box"><canvas id="serverHistoryChart"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>
+        <span>API Traffic &amp; Top Endpoints (5 min)</span>
+        <span class="kpi-sub" id="trafficSummaryMeta">-</span>
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Endpoint</th>
+            <th class="num">Reqs</th>
+            <th class="num">Avg</th>
+            <th class="num">P95</th>
+            <th class="num">5xx</th>
+          </tr>
+        </thead>
+        <tbody id="endpointsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Overview KPIs -->
+  <div id="sec-analytics" class="section-hdr">
+    <h2>Users, Trips &amp; Transit Overview</h2>
+  </div>
 
   <section class="kpi-grid">
     <div class="card">
@@ -373,11 +747,11 @@
 
   <section class="grid-2">
     <div class="card">
-      <h2>Users &amp; Events Trend <span class="kpi-sub" id="trendUnit"></span></h2>
+      <h3>Users &amp; Events Trend <span class="kpi-sub" id="trendUnit"></span></h3>
       <div class="chart-box"><canvas id="trendChart"></canvas></div>
     </div>
     <div class="card">
-      <h2>Android OS &amp; Device Brands</h2>
+      <h3>Android OS &amp; Device Brands</h3>
       <div class="grid-2" style="margin-bottom:0; gap:12px;">
         <div>
           <div class="kpi-sub" style="margin-bottom:8px;">Android Versions</div>
@@ -393,7 +767,7 @@
 
   <section class="grid-3">
     <div class="card">
-      <h2>App Versions &amp; Preferences</h2>
+      <h3>App Versions &amp; Preferences</h3>
       <div class="kpi-sub" style="margin-bottom:6px;">App Version</div>
       <div id="verList"></div>
       <div class="kpi-sub" style="margin:10px 0 6px;">UI Language</div>
@@ -402,14 +776,14 @@
       <div id="viewList"></div>
     </div>
     <div class="card">
-      <h2>Most Used Features</h2>
+      <h3>Most Used Features</h3>
       <table>
         <thead><tr><th>Feature / Event</th><th class="num">Uses</th><th class="num">Users</th></tr></thead>
         <tbody id="featuresBody"></tbody>
       </table>
     </div>
     <div class="card">
-      <h2>Top Searched Destinations &amp; Corridors</h2>
+      <h3>Top Searched Destinations &amp; Corridors</h3>
       <div class="kpi-sub" style="margin-bottom:6px;">Destinations</div>
       <div id="destList"></div>
       <div class="kpi-sub" style="margin:12px 0 6px;">Origin &rarr; Destination Pairs</div>
@@ -418,23 +792,27 @@
   </section>
 
   <section class="card" style="margin-bottom:16px;">
-    <h2>Top Device Models &amp; Screens</h2>
+    <h3>Top Device Models &amp; Screens</h3>
     <div class="grid-2" style="margin-bottom:0;">
       <div id="modelList"></div>
       <div id="screenList"></div>
     </div>
   </section>
 
-  <section class="card">
-    <h2>
-      <span>Crash &amp; Bug Scanner</span>
-      <span class="filter-pills">
-        <button class="tab-btn active" data-issue-filter="open">Unresolved</button>
-        <button class="tab-btn" data-issue-filter="fatal">Fatal Only</button>
-        <button class="tab-btn" data-issue-filter="bugs">Non-Fatal Bugs</button>
-        <button class="tab-btn" data-issue-filter="all">All</button>
-      </span>
-    </h2>
+  <!-- Crash & Bug Scanner -->
+  <section id="sec-issues" class="card">
+    <div class="section-hdr" style="margin:0 0 12px;">
+      <h2>Crash &amp; Bug Scanner</h2>
+      <div class="filter-pills">
+        <input class="search-input" id="issueSearch" type="search" placeholder="Filter error, screen, device...">
+        <span class="tabs" style="padding:2px;">
+          <button class="tab-btn active" data-issue-filter="open">Unresolved</button>
+          <button class="tab-btn" data-issue-filter="fatal">Fatal Only</button>
+          <button class="tab-btn" data-issue-filter="bugs">Non-Fatal</button>
+          <button class="tab-btn" data-issue-filter="all">All</button>
+        </span>
+      </div>
+    </div>
     <div id="issuesContainer"></div>
   </section>
 </div>
@@ -442,8 +820,10 @@
 <script>
   let currentRange = '7d';
   let currentIssueFilter = 'open';
+  let issueSearchTerm = '';
   let lastData = null;
   let trendChart = null;
+  let serverHistoryChart = null;
 
   function esc(str) {
     return String(str ?? '')
@@ -451,6 +831,180 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function statusColor(status) {
+    if (status === 'critical') return '#ef4444';
+    if (status === 'warning') return '#f59e0b';
+    return '#22c55e';
+  }
+
+  function applyStatusChip(elId, status) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.className = 'status-chip status-' + (status || 'healthy');
+    el.textContent = status === 'critical' ? 'Critical' : (status === 'warning' ? 'Warning' : 'OK');
+  }
+
+  function renderServerSection(srv) {
+    if (!srv) return;
+    const ov = srv.overall || {};
+    const banner = document.getElementById('serverHealthBanner');
+    banner.className = 'health-banner ' + (ov.status || 'healthy');
+
+    const chip = document.getElementById('serverStatusChip');
+    chip.className = 'status-chip status-' + (ov.status || 'healthy');
+    chip.textContent = (ov.status || 'healthy').toUpperCase();
+    document.getElementById('serverHealthHeadline').textContent = ov.label || 'Healthy';
+
+    const rt = srv.realtime || {};
+    const rtText = rt.active_matched_buses != null
+      ? `OTD Feed: ${rt.active_matched_buses} matched buses (${rt.source_mode || 'poll'}, age ${rt.feed_age_sec ?? '-'}s)`
+      : 'OTD Feed: initializing';
+    document.getElementById('serverEnvMeta').textContent =
+      `Uptime: ${srv.uptime_human} · Python ${srv.python_version} · ${srv.platform}`;
+    document.getElementById('serverHealthSub').textContent =
+      `${rtText} · Peak concurrent: ${srv.traffic?.peak_in_flight ?? 0} reqs · Warning >= 75%, Critical >= 90%`;
+    document.getElementById('serverBottleneckVal').textContent =
+      `${ov.bottleneck_name || '-'} (${ov.bottleneck_pct ?? 0}% · ${ov.bottleneck_eta || '-'})`;
+
+    // Live RPM pill
+    const tr = srv.traffic || {};
+    document.getElementById('liveRpm').textContent = `${tr.rpm_1m ?? 0} rpm`;
+    document.getElementById('liveLatencySub').textContent =
+      `avg ${tr.avg_ms_5m ?? 0} ms · p95 ${tr.p95_ms_5m ?? 0} ms · 5xx ${tr.err_rate_5m_pct ?? 0}%`;
+
+    // CPU
+    const cpu = srv.cpu || {};
+    const cpuFc = cpu.forecast || {};
+    document.getElementById('srvCpuPct').textContent = `${cpu.pct ?? 0}%`;
+    applyStatusChip('srvCpuStatus', cpuFc.status);
+    const cpuBar = document.getElementById('srvCpuBar');
+    cpuBar.style.width = `${Math.min(100, cpu.pct || 0)}%`;
+    cpuBar.style.background = statusColor(cpuFc.status);
+    document.getElementById('srvCpuLoad').textContent = `Load: ${cpu.load_1m} / ${cpu.load_5m} / ${cpu.load_15m}`;
+    document.getElementById('srvCpuCores').textContent = `${cpu.cores || 1} cores`;
+    document.getElementById('srvCpuEta').textContent = cpuFc.eta_to_limit || 'Stable';
+
+    // Memory
+    const mem = srv.memory || {};
+    const memFc = mem.forecast || {};
+    document.getElementById('srvRamPct').textContent = `${mem.pct ?? 0}%`;
+    applyStatusChip('srvRamStatus', memFc.status);
+    const ramBar = document.getElementById('srvRamBar');
+    ramBar.style.width = `${Math.min(100, mem.pct || 0)}%`;
+    ramBar.style.background = statusColor(memFc.status);
+    document.getElementById('srvRamUsed').textContent = `${mem.used_mb ?? 0} / ${mem.limit_mb ?? 0} MB (${mem.scope || 'host'})`;
+    document.getElementById('srvRamRss').textContent = `App RSS: ${mem.process_rss_mb ?? 0} MB`;
+    document.getElementById('srvRamEta').textContent = memFc.eta_to_limit || 'Stable';
+
+    // Disk
+    const disk = srv.disk || {};
+    const diskFc = disk.forecast || {};
+    document.getElementById('srvDiskPct').textContent = `${disk.pct ?? 0}%`;
+    applyStatusChip('srvDiskStatus', diskFc.status);
+    const diskBar = document.getElementById('srvDiskBar');
+    diskBar.style.width = `${Math.min(100, disk.pct || 0)}%`;
+    diskBar.style.background = statusColor(diskFc.status);
+    document.getElementById('srvDiskUsed').textContent = `${disk.used_gb ?? 0} / ${disk.total_gb ?? 0} GB`;
+    document.getElementById('srvDiskFree').textContent = `${disk.free_gb ?? 0} GB free`;
+    document.getElementById('srvDiskEta').textContent = diskFc.eta_to_limit || 'Stable';
+
+    // Database
+    const db = srv.database || {};
+    const dbFc = db.forecast || {};
+    document.getElementById('srvDbPct').textContent = `${db.pct ?? 0}%`;
+    applyStatusChip('srvDbStatus', dbFc.status);
+    const dbBar = document.getElementById('srvDbBar');
+    dbBar.style.width = `${Math.min(100, db.pct || 0)}%`;
+    dbBar.style.background = statusColor(dbFc.status);
+    document.getElementById('srvDbUsed').textContent = `${db.used_mb ?? 0} / ${db.limit_mb ?? 0} MB`;
+    document.getElementById('srvDbBackend').textContent = `Backend: ${db.backend || '-'}`;
+    document.getElementById('srvDbEta').textContent = dbFc.eta_to_limit || 'Stable';
+
+    // Endpoints table
+    document.getElementById('trafficSummaryMeta').textContent =
+      `Total: ${tr.total_requests ?? 0} · In-flight: ${tr.in_flight ?? 0} · 4xx: ${tr.total_4xx ?? 0} · 5xx: ${tr.total_5xx ?? 0}`;
+    const epBody = document.getElementById('endpointsBody');
+    const eps = tr.top_endpoints || [];
+    if (!eps.length) {
+      epBody.innerHTML = '<tr><td colspan="5" class="empty">No recent API traffic in last 5 min</td></tr>';
+    } else {
+      epBody.innerHTML = eps.map(e => `
+        <tr>
+          <td class="mono">${esc(e.endpoint)}</td>
+          <td class="num">${e.requests_5m}</td>
+          <td class="num">${e.avg_ms} ms</td>
+          <td class="num">${e.p95_ms} ms</td>
+          <td class="num" style="color:${e.errors_5m > 0 ? '#fca5a5' : 'var(--muted)'}">${e.errors_5m}</td>
+        </tr>
+      `).join('');
+    }
+
+    // Server History Chart
+    const hist = srv.history || {};
+    if (typeof Chart !== 'undefined' && hist.labels) {
+      const ctx = document.getElementById('serverHistoryChart');
+      if (serverHistoryChart) serverHistoryChart.destroy();
+      serverHistoryChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: hist.labels,
+          datasets: [
+            {
+              label: 'CPU %',
+              data: hist.cpu_pct || [],
+              borderColor: '#38bdf8',
+              backgroundColor: 'rgba(56, 189, 248, 0.14)',
+              fill: true,
+              tension: 0.3,
+              yAxisID: 'yPct',
+            },
+            {
+              label: 'RAM %',
+              data: hist.ram_pct || [],
+              borderColor: '#a78bfa',
+              backgroundColor: 'rgba(167, 139, 250, 0.12)',
+              fill: true,
+              tension: 0.3,
+              yAxisID: 'yPct',
+            },
+            {
+              label: 'Req / min',
+              data: hist.rpm || [],
+              borderColor: '#22c55e',
+              borderDash: [4, 4],
+              tension: 0.25,
+              yAxisID: 'yRpm',
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { labels: { color: '#cbd5e1' } } },
+          scales: {
+            x: { ticks: { color: '#8ea3c7', maxTicksLimit: 8 }, grid: { color: 'rgba(255,255,255,0.04)' } },
+            yPct: {
+              type: 'linear',
+              position: 'left',
+              min: 0,
+              max: 100,
+              ticks: { color: '#8ea3c7', callback: v => v + '%' },
+              grid: { color: 'rgba(255,255,255,0.06)' }
+            },
+            yRpm: {
+              type: 'linear',
+              position: 'right',
+              beginAtZero: true,
+              ticks: { color: '#86efac', precision: 0 },
+              grid: { drawOnChartArea: false }
+            }
+          }
+        }
+      });
+    }
   }
 
   function renderBars(elId, items, color) {
@@ -482,14 +1036,14 @@
           {
             label: 'Active Users',
             data: ts.active_users,
-            backgroundColor: 'rgba(56, 189, 248, 0.72)',
-            borderRadius: 4,
+            backgroundColor: 'rgba(56, 189, 248, 0.78)',
+            borderRadius: 5,
           },
           {
             label: 'Fatal Crashes',
             data: ts.crashes,
             backgroundColor: 'rgba(239, 68, 68, 0.85)',
-            borderRadius: 4,
+            borderRadius: 5,
           }
         ]
       },
@@ -498,8 +1052,8 @@
         maintainAspectRatio: false,
         plugins: { legend: { labels: { color: '#cbd5e1' } } },
         scales: {
-          x: { ticks: { color: '#8ea3c7', maxRotation: 45 }, grid: { color: 'rgba(255,255,255,0.05)' } },
-          y: { beginAtZero: true, ticks: { color: '#8ea3c7', precision: 0 }, grid: { color: 'rgba(255,255,255,0.07)' } }
+          x: { ticks: { color: '#8ea3c7', maxRotation: 45 }, grid: { color: 'rgba(255,255,255,0.04)' } },
+          y: { beginAtZero: true, ticks: { color: '#8ea3c7', precision: 0 }, grid: { color: 'rgba(255,255,255,0.06)' } }
         }
       }
     });
@@ -507,10 +1061,15 @@
 
   function renderIssues(issues) {
     const container = document.getElementById('issuesContainer');
+    const q = issueSearchTerm.trim().toLowerCase();
     const filtered = (issues || []).filter(it => {
-      if (currentIssueFilter === 'open') return !it.resolved;
-      if (currentIssueFilter === 'fatal') return it.is_fatal;
-      if (currentIssueFilter === 'bugs') return !it.is_fatal;
+      if (currentIssueFilter === 'open' && it.resolved) return false;
+      if (currentIssueFilter === 'fatal' && !it.is_fatal) return false;
+      if (currentIssueFilter === 'bugs' && it.is_fatal) return false;
+      if (q) {
+        const hay = `${it.error_type} ${it.error_message} ${it.screen} ${it.sample_device}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
     if (!filtered.length) {
@@ -574,6 +1133,8 @@
     document.getElementById('live15m').textContent = d.live.active_15m;
     document.getElementById('liveJourneys').textContent = d.live.active_journeys;
 
+    renderServerSection(d.server);
+
     const o = d.overview;
     document.getElementById('kpiActiveUsers').textContent = o.active_users;
     document.getElementById('kpiNewRet').textContent = `${o.new_installs} new · ${o.returning_users} returning`;
@@ -625,6 +1186,11 @@
     });
   });
 
+  document.getElementById('issueSearch').addEventListener('input', (e) => {
+    issueSearchTerm = e.target.value || '';
+    if (lastData) renderIssues(lastData.issues);
+  });
+
   document.getElementById('refreshBtn').addEventListener('click', loadData);
   document.getElementById('logoutBtn').addEventListener('click', async () => {
     await fetch('/admin/telemetry/logout', { method: 'POST' });
@@ -634,7 +1200,7 @@
   loadData();
   setInterval(() => {
     if (!document.hidden) loadData();
-  }, 20000);
+  }, 15000);
 </script>
 </body>
 </html>

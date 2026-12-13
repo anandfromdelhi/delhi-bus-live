@@ -2,6 +2,18 @@ package com.cityzip.live.ui.corridor
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cityzip.live.R
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 import org.maplibre.android.MapLibre
@@ -67,7 +79,28 @@ internal fun configureDelhiNcrMap(map: MapLibreMap) {
     map.setMaxZoomPreference(DELHI_NCR_MAX_ZOOM)
     map.setTileCacheEnabled(true)
     map.setPrefetchZoomDelta(0)
-    map.uiSettings.isAttributionEnabled = true
+    map.uiSettings.isAttributionEnabled = false
+    map.uiSettings.isLogoEnabled = false
+}
+
+@Composable
+internal fun MapAttributionBadge(
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        modifier = modifier,
+    ) {
+        Text(
+            text = stringResource(R.string.map_by_openfreemap),
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+        )
+    }
 }
 
 /**

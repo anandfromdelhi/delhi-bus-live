@@ -8,6 +8,7 @@ import com.cityzip.live.model.MetroJourneyStopDto
 import com.cityzip.live.model.MetroLineDto
 import com.cityzip.live.model.MetroSchematicResponse
 import com.cityzip.live.model.MetroSchematicStationDto
+import com.cityzip.live.ui.corridor.buildAlphabeticalSections
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -155,5 +156,16 @@ class MetroHelpersTest {
         assertTrue(pos != null)
         assertEquals(500f, pos!!.first, 1.0f)
         assertEquals(300f, pos.second, 5.0f)
+    }
+
+    @Test
+    fun buildAlphabeticalSections_groupsAndSortsAzWithHashBucketLast() {
+        val stations = listOf("Rajiv Chowk", "AIIMS", "Azadpur", "123 Gate", "badarpur")
+        val sections = buildAlphabeticalSections(stations) { it }
+        assertEquals(listOf("A", "B", "R", "#"), sections.map { it.letter })
+        assertEquals(listOf("AIIMS", "Azadpur"), sections[0].items)
+        assertEquals(listOf("badarpur"), sections[1].items)
+        assertEquals(listOf("Rajiv Chowk"), sections[2].items)
+        assertEquals(listOf("123 Gate"), sections[3].items)
     }
 }

@@ -1089,6 +1089,23 @@ class TelemetryRepository:
             "issues": issues_out[:40],
         }
 
+    def get_database_size_bytes(self) -> int | None:
+        """Return total PostgreSQL database size in bytes, or None when using SQLite."""
+        if not self._is_postgres:
+            return None
+        try:
+            def _pg_size(conn: Any) -> int:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT pg_database_size(current_database())")
+                    row = cur.fetchone()
+                    return int(row[0]) if row and row[0] is not None else 0
+
+            with self._lock:
+                return int(self._run_pg(_pg_size))
+        except Exception:
+            logger.exception("Failed querying PostgreSQL database size")
+            return None
+
     def close(self) -> None:
         with self._lock:
             if self._pg_conn is not None:

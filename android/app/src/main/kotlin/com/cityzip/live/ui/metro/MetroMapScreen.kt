@@ -87,6 +87,7 @@ import com.cityzip.live.model.MetroJourneyRouteOptionDto
 import com.cityzip.live.model.MetroSchematicLineDto
 import com.cityzip.live.model.MetroSchematicResponse
 import com.cityzip.live.model.MetroSchematicStationDto
+import com.cityzip.live.ui.corridor.MetroStationPickerScreen
 import com.cityzip.live.ui.theme.LocalIsDarkTheme
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -145,6 +146,26 @@ fun MetroMapScreen(
         } else {
             emptyList()
         }
+    }
+
+    if (isSearchOpen) {
+        MetroStationPickerScreen(
+            title = stringResource(R.string.picker_find_station),
+            query = state.mapSearchQuery,
+            allStations = schematic?.stations.orEmpty(),
+            filteredStations = searchHits,
+            onQueryChanged = onSearchQueryChanged,
+            onSelectStation = { st ->
+                isSearchOpen = false
+                onSearchQueryChanged("")
+                onSelectSearchResult(st)
+            },
+            onBack = {
+                onSearchQueryChanged("")
+                isSearchOpen = false
+            },
+        )
+        return
     }
 
     Scaffold(

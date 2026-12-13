@@ -583,7 +583,7 @@ fun RouteMapScreen(
                             configureDelhiNcrMap(map)
                             map.uiSettings.isRotateGesturesEnabled = false
                             map.uiSettings.isTiltGesturesEnabled = false
-                            map.uiSettings.isAttributionEnabled = true
+                            map.uiSettings.isAttributionEnabled = false
                             map.uiSettings.isLogoEnabled = false
 
                             map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
@@ -685,6 +685,13 @@ fun RouteMapScreen(
                     }
                 }
             }
+
+            // Bottom-left provider attribution
+            MapAttributionBadge(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 10.dp),
+            )
 
             // Re-center FAB
             FloatingActionButton(

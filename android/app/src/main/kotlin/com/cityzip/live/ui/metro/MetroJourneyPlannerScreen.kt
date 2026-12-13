@@ -1,11 +1,7 @@
 package com.cityzip.live.ui.metro
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,13 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Flag
@@ -33,14 +25,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,15 +39,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cityzip.live.R
 import com.cityzip.live.model.MetroSchematicStationDto
+import com.cityzip.live.ui.corridor.MetroStationPickerScreen
+import com.cityzip.live.ui.corridor.TappableSelectorField
 import com.cityzip.live.ui.scanner.OcrScanMode
 import com.cityzip.live.ui.scanner.OcrScannerDialog
 
@@ -76,7 +63,6 @@ fun MetroJourneyPlannerScreen(
     onSubmit: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val focusManager = LocalFocusManager.current
     var scanTargetField by remember { mutableStateOf<MetroPlannerField?>(null) }
 
     if (scanTargetField != null) {
@@ -111,19 +97,45 @@ fun MetroJourneyPlannerScreen(
         )
     }
 
-    BackHandler(enabled = state.activePlannerField != null) {
-        focusManager.clearFocus()
-        onSetActiveField(null)
+    val activeField = state.activePlannerField
+    if (activeField != null) {
+        val allStations = state.schematic?.stations.orEmpty()
+        val query = if (activeField == MetroPlannerField.FROM) state.fromQuery else state.toQuery
+        val filtered = remember(query, allStations) {
+            if (query.isBlank()) emptyList() else filterStations(query)
+        }
+        MetroStationPickerScreen(
+            title = stringResource(
+                if (activeField == MetroPlannerField.FROM) {
+                    R.string.picker_select_start_station
+                } else {
+                    R.string.picker_select_dest_station
+                }
+            ),
+            query = query,
+            allStations = allStations,
+            filteredStations = filtered,
+            selectedStationId = if (activeField == MetroPlannerField.FROM) {
+                state.selectedFromStation?.stopId
+            } else {
+                state.selectedToStation?.stopId
+            },
+            isLoadingGps = if (activeField == MetroPlannerField.FROM) state.isFetchingGpsMetro else false,
+            onQueryChanged = { q ->
+                if (activeField == MetroPlannerField.FROM) onFromQueryChanged(q)
+                else onToQueryChanged(q)
+            },
+            onSelectStation = { st ->
+                if (activeField == MetroPlannerField.FROM) onSelectFromStation(st)
+                else onSelectToStation(st)
+            },
+            onFetchNearestGps = if (activeField == MetroPlannerField.FROM) onFetchNearestGps else null,
+            onOpenScanner = { scanTargetField = activeField },
+            onBack = { onSetActiveField(null) },
+        )
+        return
     }
 
-    val activeQuery = when (state.activePlannerField) {
-        MetroPlannerField.FROM -> state.fromQuery
-        MetroPlannerField.TO -> state.toQuery
-        null -> ""
-    }
-    val suggestions = remember(activeQuery, state.activePlannerField, state.schematic) {
-        if (state.activePlannerField != null) filterStations(activeQuery) else emptyList()
-    }
     val canSubmit = (state.selectedFromStation != null || state.fromQuery.isNotBlank()) &&
         (state.selectedToStation != null || state.toQuery.isNotBlank()) &&
         !state.isPlanningJourney
@@ -181,37 +193,20 @@ fun MetroJourneyPlannerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedTextField(
+                        TappableSelectorField(
                             value = state.fromQuery,
-                            onValueChange = onFromQueryChanged,
-                            label = { Text(stringResource(R.string.metro_from_hint)) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.DirectionsSubway,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            },
-                            trailingIcon = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (state.fromQuery.isNotEmpty()) {
-                                        IconButton(onClick = { onFromQueryChanged("") }) {
-                                            Icon(Icons.Filled.Close, contentDescription = null)
-                                        }
-                                    }
-                                    IconButton(onClick = { scanTargetField = MetroPlannerField.FROM }) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DocumentScanner,
-                                            contentDescription = stringResource(R.string.cd_scan_metro_sign),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .onFocusChanged { if (it.isFocused) onSetActiveField(MetroPlannerField.FROM) },
+                            placeholder = stringResource(R.string.metro_from_hint),
+                            leadingIcon = Icons.Filled.DirectionsSubway,
+                            leadingTint = MaterialTheme.colorScheme.primary,
+                            onClick = { onSetActiveField(MetroPlannerField.FROM) },
+                            onClear = if (state.fromQuery.isNotEmpty()) {
+                                { onFromQueryChanged("") }
+                            } else null,
+                            trailingActionIcon = Icons.Filled.DocumentScanner,
+                            trailingActionTint = MaterialTheme.colorScheme.primary,
+                            trailingActionDesc = stringResource(R.string.cd_scan_metro_sign),
+                            onTrailingAction = { scanTargetField = MetroPlannerField.FROM },
+                            modifier = Modifier.weight(1f),
                         )
                         IconButton(onClick = onSwapStations) {
                             Icon(
@@ -244,37 +239,20 @@ fun MetroJourneyPlannerScreen(
                         }
                     }
 
-                    OutlinedTextField(
+                    TappableSelectorField(
                         value = state.toQuery,
-                        onValueChange = onToQueryChanged,
-                        label = { Text(stringResource(R.string.metro_to_hint)) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Filled.Flag,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
-                            )
-                        },
-                        trailingIcon = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (state.toQuery.isNotEmpty()) {
-                                    IconButton(onClick = { onToQueryChanged("") }) {
-                                        Icon(Icons.Filled.Close, contentDescription = null)
-                                    }
-                                }
-                                IconButton(onClick = { scanTargetField = MetroPlannerField.TO }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.DocumentScanner,
-                                        contentDescription = stringResource(R.string.cd_scan_metro_sign),
-                                        tint = MaterialTheme.colorScheme.tertiary,
-                                    )
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { if (it.isFocused) onSetActiveField(MetroPlannerField.TO) },
+                        placeholder = stringResource(R.string.metro_to_hint),
+                        leadingIcon = Icons.Filled.Flag,
+                        leadingTint = MaterialTheme.colorScheme.tertiary,
+                        onClick = { onSetActiveField(MetroPlannerField.TO) },
+                        onClear = if (state.toQuery.isNotEmpty()) {
+                            { onToQueryChanged("") }
+                        } else null,
+                        trailingActionIcon = Icons.Filled.DocumentScanner,
+                        trailingActionTint = MaterialTheme.colorScheme.tertiary,
+                        trailingActionDesc = stringResource(R.string.cd_scan_metro_sign),
+                        onTrailingAction = { scanTargetField = MetroPlannerField.TO },
+                        modifier = Modifier.fillMaxWidth(),
                     )
 
                     if (state.journeyError != null) {
@@ -286,10 +264,7 @@ fun MetroJourneyPlannerScreen(
                     }
 
                     Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            onSubmit()
-                        },
+                        onClick = onSubmit,
                         enabled = canSubmit,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -306,81 +281,6 @@ fun MetroJourneyPlannerScreen(
                                 text = stringResource(R.string.metro_submit_journey),
                                 fontWeight = FontWeight.Bold,
                             )
-                        }
-                    }
-                }
-            }
-
-            // Autocomplete Station Picker List
-            if (suggestions.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    LazyColumn(
-                        contentPadding = PaddingValues(vertical = 6.dp),
-                    ) {
-                        items(suggestions, key = { it.stopId }) { st ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (state.activePlannerField == MetroPlannerField.FROM) {
-                                            onSelectFromStation(st)
-                                        } else {
-                                            focusManager.clearFocus()
-                                            onSelectToStation(st)
-                                        }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    st.lines.forEach { ln ->
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(parseMetroColor(ln.colorHex)),
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = st.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = st.lines.joinToString(" • ") { it.name },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (st.isInterchange) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.metro_station_interchange),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
                     }
                 }

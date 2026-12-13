@@ -332,6 +332,7 @@
 
     <!-- Metro & Exit Gates -->
     <string name="map_metro_toggle">मेट्रो</string>
+    <string name="map_by_openfreemap">Map by OpenFreeMap</string>
     <string name="metro_routes_title">बस + मेट्रो विकल्प</string>
     <string name="metro_nearby_origin">शुरुआत के पास: %1$s (%2$s)</string>
     <string name="metro_nearby_dest">गंतव्य मेट्रो: %1$s (%2$s)</string>
@@ -360,8 +361,8 @@
     <string name="tile2_desc">मैप पर अपनी लोकेशन के आस-पास चल रही सभी लाइव DTC और इलेक्ट्रिक बसें देखें</string>
     <string name="tile3_title">बस रूट खोजें</string>
     <string name="tile3_desc">रूट नंबर डालकर सभी स्टॉप, समय, फ़्रीक्वेंसी और लाइव बसें देखें</string>
-    <string name="tile4_title">यात्रा ट्रैकर</string>
-    <string name="tile4_desc">शुरुआत और गंतव्य चुनकर स्टॉप-दर-स्टॉप ट्रैकिंग और अलर्ट शुरू करें</string>
+    <string name="tile4_title">बस नेविगेशन</string>
+    <string name="tile4_desc">बस स्टॉप-दर-स्टॉप अलर्ट और शुरुआती स्टॉप से गंतव्य तक लाइव ट्रैकिंग</string>
     <string name="home_quick_trips">त्वरित यात्राएँ</string>
     <string name="home_tile_tap_to_close">बंद करने के लिए कहीं भी टैप करें</string>
 
@@ -436,6 +437,16 @@
     <string name="metro_journey_planner_title">मेट्रो यात्रा प्लान करें</string>
     <string name="metro_from_hint">शुरुआती स्टेशन या साइन स्कैन करें</string>
     <string name="metro_to_hint">गंतव्य स्टेशन या साइन स्कैन करें</string>
+    <string name="picker_select_start_station">शुरुआती स्टेशन चुनें</string>
+    <string name="picker_select_dest_station">गंतव्य स्टेशन चुनें</string>
+    <string name="picker_find_station">मेट्रो स्टेशन खोजें</string>
+    <string name="picker_select_start_stop">शुरुआती बस स्टॉप चुनें</string>
+    <string name="picker_select_dest_stop">गंतव्य बस स्टॉप चुनें</string>
+    <string name="picker_all_stations_indexed">सभी मेट्रो स्टेशन (A–Z • %1$d)</string>
+    <string name="picker_all_stops_indexed">बस स्टॉप सूची (A–Z • %1$d)</string>
+    <string name="picker_search_station_hint">मेट्रो स्टेशन का नाम लिखें…</string>
+    <string name="picker_search_stop_hint">बस स्टॉप का नाम लिखें…</string>
+    <string name="picker_no_stations_match">कोई मिलता-जुलता मेट्रो स्टेशन नहीं मिला।</string>
     <string name="metro_nearest_gps">नज़दीकी मेट्रो (GPS)</string>
     <string name="metro_submit_journey">मेट्रो रूट खोजें</string>
     <string name="metro_view_track">ट्रैक</string>
@@ -475,8 +486,8 @@
     <string name="cd_close">बंद करें</string>
 
     <!-- Phase 2: Route Navigation Tile, Settings & Live Metro Navigation -->
-    <string name="tile6_title">रूट नेविगेशन</string>
-    <string name="tile6_desc">मेट्रो या बस के लिए स्टेशन-दर-स्टेशन लाइव नेविगेशन।</string>
+    <string name="tile6_title">मेट्रो नेविगेशन</string>
+    <string name="tile6_desc">मेट्रो स्टेशन-दर-स्टेशन अलर्ट, दरवाज़े की दिशा और टनल ट्रैकिंग</string>
     <string name="route_nav_chooser_title">रूट नेविगेशन चुनें</string>
     <string name="route_nav_chooser_sub">लाइव स्टेशन-दर-स्टेशन नेविगेशन शुरू करने के लिए मेट्रो या बस चुनें।</string>
     <string name="route_nav_metro_title">मेट्रो रूट नेविगेशन</string>

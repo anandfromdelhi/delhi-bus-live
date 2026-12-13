@@ -91,14 +91,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.cityzip.live.R
 import com.cityzip.live.localizedFormatDistance
 import com.cityzip.live.localizedTowardsLabel
@@ -577,7 +583,7 @@ fun JourneyTrackScreen(
                                 shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
-                                    .padding(start = 16.dp, bottom = 16.dp),
+                                    .padding(start = 16.dp, bottom = 42.dp),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -707,16 +713,17 @@ fun JourneyTrackScreen(
     }
 
     if (isChangeStopSheetOpen && activeRoute != null) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val currentIdx = (estimate?.currentStopIndex ?: 0)
             .coerceIn(0, (activeRoute.stops.size - 1).coerceAtLeast(0))
         val currentStop = activeRoute.stops.getOrNull(currentIdx) ?: activeRoute.stops.firstOrNull()
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { if (!isUpdatingJourneyRoute) onDismissChangeLastStop() },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
         ) {
-            ChangeLastStopSheetContent(
+            ChangeLastStopPickerScreen(
                 routeNumber = activeRoute.routeNumber,
                 currentStopName = currentStop?.name ?: session?.originName.orEmpty(),
                 currentStopId = currentStop?.stopId.orEmpty(),
@@ -733,13 +740,14 @@ fun JourneyTrackScreen(
                 error = changeStopError,
                 onQueryChanged = onChangeStopQueryChanged,
                 onSelectStop = onSelectNewLastStop,
+                onBack = { if (!isUpdatingJourneyRoute) onDismissChangeLastStop() },
             )
         }
     }
 }
 
 @Composable
-private fun ChangeLastStopSheetContent(
+private fun ChangeLastStopPickerScreen(
     routeNumber: String,
     currentStopName: String,
     currentStopId: String,
@@ -756,8 +764,16 @@ private fun ChangeLastStopSheetContent(
     error: String?,
     onQueryChanged: (String) -> Unit,
     onSelectStop: (StopDto) -> Unit,
+    onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
     val sameRouteStops: List<StopDto> = remember(
         currentRouteFullStops,
         activeRouteStops,
@@ -779,131 +795,173 @@ private fun ChangeLastStopSheetContent(
     }
     val sameRouteStopIds = remember(sameRouteStops) { sameRouteStops.mapTo(HashSet()) { it.stopId } }
     val otherReachableStops = remember(reachableStopsFromCurrent, sameRouteStopIds, currentStopId) {
-        reachableStopsFromCurrent.filter { it.stopId != currentStopId && it.stopId !in sameRouteStopIds }
+        reachableStopsFromCurrent
+            .filter { it.stopId != currentStopId && it.stopId !in sameRouteStopIds }
+            .sortedBy { it.name.lowercase() }
     }
 
-    Column(
+    Scaffold(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.dialog_change_last_stop_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.ExtraBold,
-        )
-        Text(
-            text = stringResource(R.string.dialog_change_last_stop_sub, currentStopName, routeNumber),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChanged,
-            enabled = !isUpdating,
-            placeholder = { Text(stringResource(R.string.hint_search_new_last_stop)) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChanged("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = null)
+            .fillMaxSize()
+            .safeDrawingPadding(),
+        topBar = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = {
+                        focusManager.clearFocus()
+                        onBack()
+                    }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.dialog_change_last_stop_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.dialog_change_last_stop_sub, currentStopName, routeNumber),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        if (isLoadingOptions || isSearching || isUpdating) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        if (!error.isNullOrBlank()) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChanged,
+                    enabled = !isUpdating,
+                    placeholder = { Text(stringResource(R.string.hint_search_new_last_stop)) },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChanged("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = null)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .focusRequester(focusRequester),
                 )
+                if (isLoadingOptions || isSearching || isUpdating) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
-        }
-
-        LazyColumn(
+        },
+    ) { innerPadding ->
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(340.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (query.isNotBlank()) {
-                val filteredSearch = searchResults.filter { it.stopId != currentStopId }
-                if (!isSearching && filteredSearch.isEmpty()) {
-                    item(key = "no_search_match") {
-                        Text(
-                            text = stringResource(R.string.empty_no_stops_found),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 16.dp),
-                        )
+            if (!error.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (query.isNotBlank()) {
+                    val filteredSearch = searchResults.filter { it.stopId != currentStopId }
+                    if (!isSearching && filteredSearch.isEmpty()) {
+                        item(key = "no_search_match") {
+                            Text(
+                                text = stringResource(R.string.empty_no_stops_found),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 16.dp),
+                            )
+                        }
+                    } else {
+                        items(filteredSearch, key = { "srch_${it.stopId}" }) { stop ->
+                            ChangeLastStopOptionRow(
+                                stop = stop,
+                                subtitle = localizedTowardsLabel(context, stop.towardsLabel),
+                                isCurrentDest = stop.stopId == currentDestStopId,
+                                enabled = !isUpdating,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    onSelectStop(stop)
+                                },
+                            )
+                        }
                     }
                 } else {
-                    items(filteredSearch, key = { "srch_${it.stopId}" }) { stop ->
-                        ChangeLastStopOptionRow(
-                            stop = stop,
-                            subtitle = localizedTowardsLabel(context, stop.towardsLabel),
-                            isCurrentDest = stop.stopId == currentDestStopId,
-                            enabled = !isUpdating,
-                            onClick = { onSelectStop(stop) },
-                        )
+                    if (sameRouteStops.isNotEmpty()) {
+                        item(key = "hdr_same_route") {
+                            Text(
+                                text = stringResource(R.string.section_stops_on_route, routeNumber),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepGreenAccent,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                            )
+                        }
+                        itemsIndexed(sameRouteStops, key = { idx, stop -> "same_${idx}_${stop.stopId}" }) { idx, stop ->
+                            ChangeLastStopOptionRow(
+                                stop = stop.copy(name = "${idx + 1}. ${stop.name}"),
+                                subtitle = "",
+                                isCurrentDest = stop.stopId == currentDestStopId,
+                                enabled = !isUpdating,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    onSelectStop(stop)
+                                },
+                            )
+                        }
                     }
-                }
-            } else {
-                if (sameRouteStops.isNotEmpty()) {
-                    item(key = "hdr_same_route") {
-                        Text(
-                            text = stringResource(R.string.section_stops_on_route, routeNumber),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = DeepGreenAccent,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-                        )
-                    }
-                    items(sameRouteStops, key = { "same_${it.stopId}" }) { stop ->
-                        ChangeLastStopOptionRow(
-                            stop = stop,
-                            subtitle = "",
-                            isCurrentDest = stop.stopId == currentDestStopId,
-                            enabled = !isUpdating,
-                            onClick = { onSelectStop(stop) },
-                        )
-                    }
-                }
-                if (otherReachableStops.isNotEmpty()) {
-                    item(key = "hdr_other_routes") {
-                        Text(
-                            text = stringResource(R.string.section_other_reachable_stops),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-                        )
-                    }
-                    items(otherReachableStops, key = { "reach_${it.stopId}" }) { stop ->
-                        ChangeLastStopOptionRow(
-                            stop = stop,
-                            subtitle = localizedTowardsLabel(context, stop.towardsLabel),
-                            isCurrentDest = stop.stopId == currentDestStopId,
-                            enabled = !isUpdating,
-                            onClick = { onSelectStop(stop) },
-                        )
+                    if (otherReachableStops.isNotEmpty()) {
+                        item(key = "hdr_other_routes") {
+                            Text(
+                                text = stringResource(R.string.section_other_reachable_stops),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(otherReachableStops, key = { "reach_${it.stopId}" }) { stop ->
+                            ChangeLastStopOptionRow(
+                                stop = stop,
+                                subtitle = localizedTowardsLabel(context, stop.towardsLabel),
+                                isCurrentDest = stop.stopId == currentDestStopId,
+                                enabled = !isUpdating,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    onSelectStop(stop)
+                                },
+                            )
+                        }
                     }
                 }
             }

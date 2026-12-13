@@ -170,7 +170,7 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun filterStationsLocally(query: String, limit: Int = 20): List<MetroSchematicStationDto> {
+    fun filterStationsLocally(query: String, limit: Int = 80): List<MetroSchematicStationDto> {
         val stations = _uiState.value.schematic?.stations.orEmpty()
         val q = query.trim().lowercase()
         if (q.isEmpty()) {
@@ -273,14 +273,14 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
                 st.copy(
                     selectedFromStation = schemSt,
                     fromQuery = schemSt.name,
-                    activePlannerField = MetroPlannerField.TO,
+                    activePlannerField = null,
                     journeyError = null,
                 )
             } else {
                 st.copy(
                     selectedToStation = schemSt,
                     toQuery = schemSt.name,
-                    activePlannerField = MetroPlannerField.FROM,
+                    activePlannerField = null,
                     journeyError = null,
                 )
             }
@@ -291,12 +291,31 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activePlannerField = field) }
     }
 
+    fun clearFromStation() {
+        _uiState.update {
+            it.copy(
+                fromQuery = "",
+                selectedFromStation = null,
+                journeyError = null,
+            )
+        }
+    }
+
+    fun clearToStation() {
+        _uiState.update {
+            it.copy(
+                toQuery = "",
+                selectedToStation = null,
+                journeyError = null,
+            )
+        }
+    }
+
     fun onFromQueryChanged(query: String) {
         _uiState.update {
             it.copy(
                 fromQuery = query,
                 selectedFromStation = if (it.selectedFromStation?.name == query) it.selectedFromStation else null,
-                activePlannerField = MetroPlannerField.FROM,
                 journeyError = null,
             )
         }
@@ -307,7 +326,6 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 toQuery = query,
                 selectedToStation = if (it.selectedToStation?.name == query) it.selectedToStation else null,
-                activePlannerField = MetroPlannerField.TO,
                 journeyError = null,
             )
         }
@@ -318,7 +336,7 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 selectedFromStation = station,
                 fromQuery = station.name,
-                activePlannerField = if (it.selectedToStation == null) MetroPlannerField.TO else null,
+                activePlannerField = null,
                 journeyError = null,
             )
         }
@@ -370,7 +388,7 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         selectedFromStation = localNearest,
                         fromQuery = localNearest.name,
-                        activePlannerField = if (it.selectedToStation == null) MetroPlannerField.TO else null,
+                        activePlannerField = null,
                         isFetchingGpsMetro = false,
                     )
                 }

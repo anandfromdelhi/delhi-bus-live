@@ -665,7 +665,7 @@ fun DelhiMapTrackView(
                             configureDelhiNcrMap(map)
                             map.uiSettings.isRotateGesturesEnabled = false
                             map.uiSettings.isTiltGesturesEnabled = false
-                            map.uiSettings.isAttributionEnabled = true
+                            map.uiSettings.isAttributionEnabled = false
                             map.uiSettings.isLogoEnabled = false
 
                             map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
@@ -790,6 +790,13 @@ fun DelhiMapTrackView(
                 }
             }
 
+            // Bottom-left provider attribution
+            MapAttributionBadge(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 10.dp),
+            )
+
             // Selected Metro station & exit gates popup card
             selectedMetroStation?.let { mStation ->
                 Surface(
@@ -799,7 +806,7 @@ fun DelhiMapTrackView(
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 12.dp, end = 68.dp, bottom = 14.dp)
+                        .padding(start = 12.dp, end = 68.dp, bottom = 38.dp)
                         .fillMaxWidth(),
                 ) {
                     Column(

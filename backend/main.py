@@ -8,6 +8,7 @@ from datetime import datetime
 import hmac
 import logging
 from pathlib import Path
+import time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -41,6 +42,7 @@ from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
 from backend.metro_index import MetroIndex, _clean_area_label, load_or_build_metro_index
 from backend.metro_observations import MetroObservationPayload, MetroObservationRepository
 from backend.realtime import RealtimeTracker
+from backend.server_metrics import ServerMetricsCollector
 from backend.shared_mobility import SharedMobilityIndex, load_or_build_shared_mobility_index
 from backend.telemetry import (
     InstallProfileIn,
@@ -66,6 +68,7 @@ class AppState:
     telemetry_repo: TelemetryRepository | None = None
     admin_dashboard_key: str = ""
     login_limiter: LoginRateLimiter = LoginRateLimiter()
+    server_metrics: ServerMetricsCollector = ServerMetricsCollector(Path(__file__).resolve().parent.parent)
     ready_event: asyncio.Event | None = None
     init_error: str | None = None
     init_task: asyncio.Task[None] | None = None
@@ -231,6 +234,22 @@ app.add_middleware(
     allow_methods=["GET", "POST", "HEAD"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _track_server_metrics(request: Request, call_next: Any) -> Response:
+    state.server_metrics.begin_request()
+    t0 = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        route = request.scope.get("route")
+        endpoint = getattr(route, "path", None) or request.url.path
+        state.server_metrics.end_request(endpoint, status_code, elapsed_ms)
 
 
 @app.get("/")
@@ -963,6 +982,27 @@ async def admin_telemetry_summary(
         summary["overview"]["cell_stops_covered"] = cell_summary["unique_stops_covered"]
     except Exception as exc:
         logger.warning("Failed to fetch cell tower count for telemetry summary: %s", exc)
+    try:
+        db_bytes = await asyncio.to_thread(repo.get_database_size_bytes)
+        realtime_stats = None
+        if state.tracker is not None:
+            feed_ts = state.tracker.feed_timestamp
+            feed_age_sec = max(0, int(time.time() - feed_ts)) if feed_ts else None
+            realtime_stats = {
+                "source_mode": state.tracker.source_mode,
+                "active_matched_buses": state.tracker.total_active_matched,
+                "raw_entities": state.tracker.total_raw_entities,
+                "feed_age_sec": feed_age_sec,
+                "last_error": state.tracker.last_error,
+            }
+        summary["server"] = await asyncio.to_thread(
+            state.server_metrics.snapshot,
+            db_backend=repo.backend_name,
+            db_used_bytes=db_bytes,
+            realtime_stats=realtime_stats,
+        )
+    except Exception as exc:
+        logger.warning("Failed to collect server usage metrics: %s", exc)
     return JSONResponse(summary, headers=ADMIN_SECURITY_HEADERS)
 
 

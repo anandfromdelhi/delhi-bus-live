@@ -84,6 +84,7 @@ import com.cityzip.live.model.MetroSchematicResponse
 import com.cityzip.live.model.MetroStationDetailsResponse
 import com.cityzip.live.model.TransitMode
 import com.cityzip.live.notifications.ActiveJourneySession
+import com.cityzip.live.ui.corridor.MapAttributionBadge
 import com.cityzip.live.ui.corridor.OPENFREEMAP_DARK_STYLE
 import com.cityzip.live.ui.corridor.OPENFREEMAP_LIBERTY_STYLE
 import com.cityzip.live.ui.corridor.clampLatLngToDelhiNcr
@@ -141,7 +142,10 @@ fun MetroJourneyResultScreen(
     val routes = response.routes
     val activeRoute = routes.getOrElse(selectedRouteIndex) { routes.firstOrNull() }
     val metroSession = activeSession?.takeIf { it.transitMode == TransitMode.METRO }
-    val isLiveNav = metroSession != null
+    val isLiveNav = metroSession != null &&
+        metroSession.metroFromStation?.stopId == response.fromStation.stopId &&
+        metroSession.metroToStation?.stopId == response.toStation.stopId &&
+        (activeRoute == null || metroSession.metroRoute?.routeId == activeRoute.routeId)
     var is3dNavigation by remember(defaultDelhiMap3dNav) { mutableStateOf(defaultDelhiMap3dNav) }
 
     val passedStationIds = remember(metroSession?.estimate?.currentStopIndex, metroSession?.route) {
@@ -220,7 +224,7 @@ fun MetroJourneyResultScreen(
                 }
 
                 // Live Metro Navigation Status Banner
-                if (metroSession != null) {
+                if (metroSession != null && isLiveNav) {
                     val est = metroSession.estimate
                     val nextStopName = metroSession.route.stops.getOrNull(est.nextStopIndex)?.name
                         ?: response.toStation.name
@@ -347,7 +351,7 @@ fun MetroJourneyResultScreen(
                     }
                 }
 
-                if (metroSession?.arrivalPromptPending == true) {
+                if (isLiveNav && metroSession.arrivalPromptPending) {
                     ArrivalConfirmBanner(
                         destinationName = metroSession.destinationName,
                         onConfirmArrival = onConfirmArrival,
@@ -355,8 +359,8 @@ fun MetroJourneyResultScreen(
                     )
                 }
 
-                // Alternative Route Options Selector (when not live navigating)
-                if (!isLiveNav && routes.size > 1) {
+                // Alternative Route Options Selector (when not actively navigating this route)
+                if (!isLiveNav && routes.isNotEmpty()) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -498,8 +502,10 @@ fun MetroJourneyResultScreen(
                         route = activeRoute,
                         fromStation = response.fromStation,
                         toStation = response.toStation,
-                        currentStationId = currentStationId,
-                        passedStationIds = passedStationIds,
+                        currentStationId = if (isLiveNav) currentStationId else null,
+                        passedStationIds = if (isLiveNav) passedStationIds else emptySet(),
+                        showStartNavButton = !isLiveNav,
+                        onStartNavigation = { onStartNavigation(activeRoute) },
                         onStationTap = onStationTap,
                     )
                 }
@@ -508,8 +514,8 @@ fun MetroJourneyResultScreen(
                         MetroSchematicCanvas(
                             schematic = schematic,
                             highlightedRoute = activeRoute,
-                            liveTrainSchematicPos = liveSchematicPos,
-                            passedStationIds = passedStationIds,
+                            liveTrainSchematicPos = if (isLiveNav) liveSchematicPos else null,
+                            passedStationIds = if (isLiveNav) passedStationIds else emptySet(),
                             onStationTap = onStationTap,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -525,8 +531,8 @@ fun MetroJourneyResultScreen(
                             route = activeRoute,
                             fromStation = response.fromStation,
                             toStation = response.toStation,
-                            unifiedRoute = metroSession?.route,
-                            estimate = metroSession?.estimate,
+                            unifiedRoute = if (isLiveNav) metroSession.route else null,
+                            estimate = if (isLiveNav) metroSession.estimate else null,
                             is3dNavigation = is3dNavigation,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -545,7 +551,7 @@ fun MetroJourneyResultScreen(
                             shadowElevation = 4.dp,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(start = 16.dp, bottom = 16.dp),
+                                .padding(start = 16.dp, bottom = 42.dp),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -584,6 +590,8 @@ private fun MetroVerticalTrackView(
     toStation: MetroStationDetailsResponse,
     currentStationId: String? = null,
     passedStationIds: Set<String> = emptySet(),
+    showStartNavButton: Boolean = false,
+    onStartNavigation: () -> Unit = {},
     onStationTap: (String) -> Unit,
 ) {
     LazyColumn(
@@ -591,6 +599,29 @@ private fun MetroVerticalTrackView(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (showStartNavButton) {
+            item {
+                Button(
+                    onClick = onStartNavigation,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DeepGreenAccent,
+                        contentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.metro_start_navigation),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+        }
         // Fare & Trip Summary Card
         item {
             Card(
@@ -1101,12 +1132,24 @@ private fun MetroLegTrackCard(
     }
 }
 
-private const val MJ_PASSED_SRC = "cz-mj-passed-src"
-private const val MJ_PASSED_LAYER = "cz-mj-passed-layer"
+private const val MJ_LINE_CASING_LAYER = "cz-mj-line-casing-layer"
 private const val MJ_LINE_SRC = "cz-mj-line-src"
 private const val MJ_LINE_LAYER = "cz-mj-line-layer"
+private const val MJ_WALK_SRC = "cz-mj-walk-src"
+private const val MJ_WALK_LAYER = "cz-mj-walk-layer"
+private const val MJ_PASSED_SRC = "cz-mj-passed-src"
+private const val MJ_PASSED_LAYER = "cz-mj-passed-layer"
 private const val MJ_STOP_SRC = "cz-mj-stop-src"
 private const val MJ_STOP_LAYER = "cz-mj-stop-layer"
+private const val MJ_INTERCHANGE_SRC = "cz-mj-interchange-src"
+private const val MJ_INTERCHANGE_OUTER_LAYER = "cz-mj-interchange-outer-layer"
+private const val MJ_INTERCHANGE_INNER_LAYER = "cz-mj-interchange-inner-layer"
+private const val MJ_TRANSFER_SRC = "cz-mj-transfer-src"
+private const val MJ_TRANSFER_HALO_LAYER = "cz-mj-transfer-halo-layer"
+private const val MJ_TRANSFER_RING_LAYER = "cz-mj-transfer-ring-layer"
+private const val MJ_TRANSFER_DOT_LAYER = "cz-mj-transfer-dot-layer"
+private const val MJ_TRANSFER_PIN_SRC = "cz-mj-transfer-pin-src"
+private const val MJ_TRANSFER_PIN_LAYER = "cz-mj-transfer-pin-layer"
 private const val MJ_LIVE_SRC = "cz-mj-live-src"
 private const val MJ_LIVE_RING_LAYER = "cz-mj-live-ring-layer"
 private const val MJ_LIVE_DOT_LAYER = "cz-mj-live-dot-layer"
@@ -1125,13 +1168,16 @@ private fun MetroDelhiMapOverlayView(
 ) {
     val density = LocalDensity.current
     val isDark = LocalIsDarkTheme.current
+    val routeKey = "${route.routeId}_${fromStation.stopId}_${toStation.stopId}"
 
     val latestRoute by rememberUpdatedState(route)
+    val latestRouteKey by rememberUpdatedState(routeKey)
     val latestFrom by rememberUpdatedState(fromStation)
     val latestTo by rememberUpdatedState(toStation)
     val latestUnified by rememberUpdatedState(unifiedRoute)
     val latestEstimate by rememberUpdatedState(estimate)
     val latestIs3d by rememberUpdatedState(is3dNavigation)
+    val latestIsDark by rememberUpdatedState(isDark)
 
     val livePos = remember(unifiedRoute, estimate) {
         val uRoute = unifiedRoute ?: return@remember null
@@ -1146,13 +1192,15 @@ private fun MetroDelhiMapOverlayView(
 
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
-    var lastFittedRouteId by remember { mutableStateOf<String?>(null) }
+    var lastFittedRouteKey by remember { mutableStateOf<String?>(null) }
+    var was3dNavigation by remember { mutableStateOf(is3dNavigation) }
 
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
     val mapView = rememberManagedMapView(styleUrl = styleUrl)
 
     fun apply3dNavCamera(map: MapLibreMap, animate: Boolean) {
-        val pos = latestLivePos ?: (latestFrom.lat to latestFrom.lon)
+        val rawPos = latestLivePos ?: (latestFrom.lat to latestFrom.lon)
+        if (rawPos.first == 0.0 && rawPos.second == 0.0) return
         val uRoute = latestUnified
         val bearing = if (uRoute != null) {
             computeForwardBearingDeg(
@@ -1163,29 +1211,28 @@ private fun MetroDelhiMapOverlayView(
         } else {
             0.0
         }
-        val topPad = (mapView.height * 0.42).coerceAtLeast(180.0)
-        val camPos = CameraPosition.Builder()
-            .target(clampLatLngToDelhiNcr(pos.first, pos.second))
-            .zoom(16.4)
-            .tilt(52.0)
-            .bearing(bearing)
-            .padding(0.0, topPad, 0.0, 0.0)
-            .build()
-        val update = CameraUpdateFactory.newCameraPosition(camPos)
-        if (animate) map.animateCamera(update, 550) else map.moveCamera(update)
+        fun move3d() {
+            val topPad = (mapView.height * 0.42).coerceAtLeast(180.0)
+            val camPos = CameraPosition.Builder()
+                .target(clampLatLngToDelhiNcr(rawPos.first, rawPos.second))
+                .zoom(16.4)
+                .tilt(52.0)
+                .bearing(bearing)
+                .padding(0.0, topPad, 0.0, 0.0)
+                .build()
+            val update = CameraUpdateFactory.newCameraPosition(camPos)
+            if (animate) map.animateCamera(update, 550) else map.moveCamera(update)
+        }
+        if (mapView.width > 0 && mapView.height > 0) {
+            move3d()
+        } else {
+            mapView.post {
+                if (mapView.width > 0 && mapView.height > 0) move3d()
+            }
+        }
     }
 
-    fun reset2dCamera(map: MapLibreMap) {
-        val cur = map.cameraPosition
-        val resetPos = CameraPosition.Builder(cur)
-            .tilt(0.0)
-            .bearing(0.0)
-            .padding(0.0, 0.0, 0.0, 0.0)
-            .build()
-        map.animateCamera(CameraUpdateFactory.newCameraPosition(resetPos), 350)
-    }
-
-    fun fitCamera(map: MapLibreMap, animate: Boolean) {
+    fun fitCamera(map: MapLibreMap, animate: Boolean, markFitted: Boolean = true) {
         val stopPts = latestRoute.legs.flatMap { lg ->
             lg.stops.filter { it.lat != 0.0 && it.lon != 0.0 }
                 .map { clampLatLngToDelhiNcr(it.lat, it.lon) }
@@ -1207,6 +1254,19 @@ private fun MetroDelhiMapOverlayView(
         if (pts.isEmpty()) return
 
         fun applyUpdate() {
+            // Reset any prior 3D tilt/bearing/padding so bounds fit cleanly on the route
+            val cur = map.cameraPosition
+            if (cur.tilt != 0.0 || cur.bearing != 0.0 || (cur.padding?.any { it != 0.0 } == true)) {
+                map.moveCamera(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder(cur)
+                            .tilt(0.0)
+                            .bearing(0.0)
+                            .padding(0.0, 0.0, 0.0, 0.0)
+                            .build()
+                    )
+                )
+            }
             val padPx = with(density) { 56.dp.roundToPx() }
             val update = if (pts.size >= 2) {
                 val bounds = LatLngBounds.Builder().includes(pts).build()
@@ -1215,7 +1275,9 @@ private fun MetroDelhiMapOverlayView(
                 CameraUpdateFactory.newLatLngZoom(pts.first(), 13.5)
             }
             if (animate) map.animateCamera(update, 420) else map.moveCamera(update)
-            lastFittedRouteId = latestRoute.routeId
+            if (markFitted) {
+                lastFittedRouteKey = latestRouteKey
+            }
         }
 
         if (mapView.width > 0 && mapView.height > 0) {
@@ -1232,7 +1294,86 @@ private fun MetroDelhiMapOverlayView(
     fun syncStyle(style: Style) {
         if (!style.isFullyLoaded) return
 
-        // Passed polyline segment (dimmed) when live Metro navigation is active
+        // 1. Metro leg polylines colored strictly per leg line color (fallback to stop coords if polyline omitted)
+        val metroLineFeatures = latestRoute.legs
+            .filter { it.kind != "WALK" }
+            .mapNotNull { lg ->
+                val rawPts = lg.polyline.mapNotNull { p ->
+                    if (p.size >= 2 && (p[0] != 0.0 || p[1] != 0.0)) Point.fromLngLat(p[1], p[0]) else null
+                }.ifEmpty {
+                    lg.stops.filter { it.lat != 0.0 && it.lon != 0.0 }
+                        .map { Point.fromLngLat(it.lon, it.lat) }
+                }
+                if (rawPts.size < 2) return@mapNotNull null
+                val colorHex = lg.colorHex.takeIf { it.isNotBlank() } ?: "#0284C7"
+                Feature.fromGeometry(LineString.fromLngLats(rawPts)).apply {
+                    addStringProperty("color", colorHex)
+                }
+            }
+        val lineFc = FeatureCollection.fromFeatures(metroLineFeatures)
+        val casingColor = if (latestIsDark) "#0B1220" else "#FFFFFF"
+        val exLineSrc = style.getSourceAs<GeoJsonSource>(MJ_LINE_SRC)
+        if (exLineSrc != null) {
+            exLineSrc.setGeoJson(lineFc)
+            style.getLayerAs<LineLayer>(MJ_LINE_CASING_LAYER)?.setProperties(
+                PropertyFactory.lineColor(casingColor),
+            )
+            style.getLayerAs<LineLayer>(MJ_LINE_LAYER)?.setProperties(
+                PropertyFactory.lineOpacity(if (latestSplit != null) 0.92f else 1.0f),
+            )
+        } else {
+            style.addSource(GeoJsonSource(MJ_LINE_SRC, lineFc))
+            style.addLayer(
+                LineLayer(MJ_LINE_CASING_LAYER, MJ_LINE_SRC).withProperties(
+                    PropertyFactory.lineColor(casingColor),
+                    PropertyFactory.lineWidth(8.5f),
+                    PropertyFactory.lineOpacity(0.92f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                ),
+            )
+            style.addLayer(
+                LineLayer(MJ_LINE_LAYER, MJ_LINE_SRC).withProperties(
+                    PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
+                    PropertyFactory.lineWidth(5.8f),
+                    PropertyFactory.lineOpacity(if (latestSplit != null) 0.92f else 1.0f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                ),
+            )
+        }
+
+        // 1b. Walk transfer legs (dashed)
+        val walkFeatures = latestRoute.legs
+            .filter { it.kind == "WALK" }
+            .mapNotNull { lg ->
+                val rawPts = lg.polyline.mapNotNull { p ->
+                    if (p.size >= 2 && (p[0] != 0.0 || p[1] != 0.0)) Point.fromLngLat(p[1], p[0]) else null
+                }.ifEmpty {
+                    lg.stops.filter { it.lat != 0.0 && it.lon != 0.0 }
+                        .map { Point.fromLngLat(it.lon, it.lat) }
+                }
+                if (rawPts.size < 2) return@mapNotNull null
+                Feature.fromGeometry(LineString.fromLngLats(rawPts))
+            }
+        val walkFc = FeatureCollection.fromFeatures(walkFeatures)
+        val exWalkSrc = style.getSourceAs<GeoJsonSource>(MJ_WALK_SRC)
+        if (exWalkSrc != null) {
+            exWalkSrc.setGeoJson(walkFc)
+        } else {
+            style.addSource(GeoJsonSource(MJ_WALK_SRC, walkFc))
+            style.addLayer(
+                LineLayer(MJ_WALK_LAYER, MJ_WALK_SRC).withProperties(
+                    PropertyFactory.lineColor("#F59E0B"),
+                    PropertyFactory.lineWidth(4.2f),
+                    PropertyFactory.lineDasharray(arrayOf(1.8f, 1.8f)),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                ),
+            )
+        }
+
+        // 1c. Subtle dimmed overlay for passed polyline segment during live Metro navigation
         val passedCoords = latestSplit?.passed.orEmpty()
         val passedFc = if (passedCoords.size >= 2) {
             val pts = passedCoords.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
@@ -1248,48 +1389,85 @@ private fun MetroDelhiMapOverlayView(
             style.addLayer(
                 LineLayer(MJ_PASSED_LAYER, MJ_PASSED_SRC).withProperties(
                     PropertyFactory.lineColor("#94A3B8"),
-                    PropertyFactory.lineWidth(5.0f),
-                    PropertyFactory.lineOpacity(0.55f),
+                    PropertyFactory.lineWidth(5.8f),
+                    PropertyFactory.lineOpacity(0.45f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 ),
             )
         }
 
-        val lineFeatures = latestRoute.legs.mapNotNull { lg ->
-            val pts = lg.polyline.mapNotNull { p ->
-                if (p.size >= 2) Point.fromLngLat(p[1], p[0]) else null
+        // 2. Stops split into Regular vs Network Interchange vs Route Transfer Interchange
+        val transferStopIds = HashSet<String>()
+        latestRoute.legs.forEachIndexed { legIdx, lg ->
+            if (legIdx > 0 && lg.fromStationId.isNotBlank()) {
+                transferStopIds.add(lg.fromStationId)
             }
-            if (pts.size < 2) return@mapNotNull null
-            Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
-                addStringProperty("color", lg.colorHex)
+            if (legIdx < latestRoute.legs.lastIndex && lg.toStationId.isNotBlank()) {
+                transferStopIds.add(lg.toStationId)
             }
         }
-        val lineFc = FeatureCollection.fromFeatures(lineFeatures)
-        val exLineSrc = style.getSourceAs<GeoJsonSource>(MJ_LINE_SRC)
-        if (exLineSrc != null) {
-            exLineSrc.setGeoJson(lineFc)
-        } else {
-            style.addSource(GeoJsonSource(MJ_LINE_SRC, lineFc))
-            style.addLayer(
-                LineLayer(MJ_LINE_LAYER, MJ_LINE_SRC).withProperties(
-                    PropertyFactory.lineColor(Expression.get("color")),
-                    PropertyFactory.lineWidth(5.5f),
-                    PropertyFactory.lineOpacity(if (latestSplit != null) 0.85f else 1.0f),
-                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                ),
-            )
-        }
+        transferStopIds.remove(latestFrom.stopId)
+        transferStopIds.remove(latestTo.stopId)
 
-        val stopFeatures = latestRoute.legs.flatMap { lg ->
-            lg.stops.filter { it.lat != 0.0 && it.lon != 0.0 }.map { st ->
-                Feature.fromGeometry(Point.fromLngLat(st.lon, st.lat)).apply {
-                    addStringProperty("color", lg.colorHex)
+        val regularFeatures = mutableListOf<Feature>()
+        val interchangeFeatures = mutableListOf<Feature>()
+        val transferFeatures = mutableListOf<Feature>()
+        val transferPinFeatures = mutableListOf<Feature>()
+        val seenStops = HashSet<String>()
+
+        latestRoute.legs.forEach { lg ->
+            val colorHex = lg.colorHex.takeIf { it.isNotBlank() } ?: "#0284C7"
+            lg.stops.forEach { st ->
+                if (st.lat == 0.0 && st.lon == 0.0) return@forEach
+                if (!seenStops.add(st.stopId)) return@forEach
+                val pt = Point.fromLngLat(st.lon, st.lat)
+                val isRouteTransfer = st.stopId in transferStopIds
+                when {
+                    isRouteTransfer -> {
+                        transferFeatures.add(
+                            Feature.fromGeometry(pt).apply {
+                                addStringProperty("color", colorHex)
+                            }
+                        )
+                        val pinId = "cz-mj-xfer-${st.stopId}"
+                        if (style.getImage(pinId) == null) {
+                            style.addImage(
+                                pinId,
+                                createMapPointerPillBitmap(
+                                    label = "⇄ ${st.name}",
+                                    fillHex = "#FEF3C7",
+                                    borderHex = "#D97706",
+                                    strokeDp = 2.0f,
+                                    densityScale = density.density,
+                                ),
+                            )
+                        }
+                        transferPinFeatures.add(
+                            Feature.fromGeometry(pt).apply {
+                                addStringProperty("icon", pinId)
+                            }
+                        )
+                    }
+                    st.isInterchange -> {
+                        interchangeFeatures.add(
+                            Feature.fromGeometry(pt).apply {
+                                addStringProperty("color", colorHex)
+                            }
+                        )
+                    }
+                    else -> {
+                        regularFeatures.add(
+                            Feature.fromGeometry(pt).apply {
+                                addStringProperty("color", colorHex)
+                            }
+                        )
+                    }
                 }
             }
         }
-        val stopFc = FeatureCollection.fromFeatures(stopFeatures)
+
+        val stopFc = FeatureCollection.fromFeatures(regularFeatures)
         val exStopSrc = style.getSourceAs<GeoJsonSource>(MJ_STOP_SRC)
         if (exStopSrc != null) {
             exStopSrc.setGeoJson(stopFc)
@@ -1297,37 +1475,113 @@ private fun MetroDelhiMapOverlayView(
             style.addSource(GeoJsonSource(MJ_STOP_SRC, stopFc))
             style.addLayer(
                 CircleLayer(MJ_STOP_LAYER, MJ_STOP_SRC).withProperties(
-                    PropertyFactory.circleRadius(5.2f),
+                    PropertyFactory.circleRadius(4.8f),
                     PropertyFactory.circleColor("#FFFFFF"),
-                    PropertyFactory.circleStrokeColor(Expression.get("color")),
-                    PropertyFactory.circleStrokeWidth(2.4f),
+                    PropertyFactory.circleStrokeColor(Expression.toColor(Expression.get("color"))),
+                    PropertyFactory.circleStrokeWidth(2.3f),
                 ),
             )
         }
 
-        // Start & Destination label pins
-        val startImgId = "cz-mj-start-img"
-        val endImgId = "cz-mj-end-img"
-        style.addImage(
-            startImgId,
-            createMapPointerPillBitmap(
-                label = latestFrom.name,
-                fillHex = "#B9FBC0",
-                borderHex = "#15803D",
-                strokeDp = 2.0f,
-                densityScale = density.density,
-            ),
-        )
-        style.addImage(
-            endImgId,
-            createMapPointerPillBitmap(
-                label = latestTo.name,
-                fillHex = "#FECACA",
-                borderHex = "#B91C1C",
-                strokeDp = 2.0f,
-                densityScale = density.density,
-            ),
-        )
+        val interchangeFc = FeatureCollection.fromFeatures(interchangeFeatures)
+        val interchangeStroke = if (latestIsDark) "#F8FAFC" else "#0F172A"
+        val exInterSrc = style.getSourceAs<GeoJsonSource>(MJ_INTERCHANGE_SRC)
+        if (exInterSrc != null) {
+            exInterSrc.setGeoJson(interchangeFc)
+            style.getLayerAs<CircleLayer>(MJ_INTERCHANGE_OUTER_LAYER)?.setProperties(
+                PropertyFactory.circleStrokeColor(interchangeStroke),
+            )
+        } else {
+            style.addSource(GeoJsonSource(MJ_INTERCHANGE_SRC, interchangeFc))
+            style.addLayer(
+                CircleLayer(MJ_INTERCHANGE_OUTER_LAYER, MJ_INTERCHANGE_SRC).withProperties(
+                    PropertyFactory.circleRadius(8.0f),
+                    PropertyFactory.circleColor("#FFFFFF"),
+                    PropertyFactory.circleStrokeColor(interchangeStroke),
+                    PropertyFactory.circleStrokeWidth(2.6f),
+                ),
+            )
+            style.addLayer(
+                CircleLayer(MJ_INTERCHANGE_INNER_LAYER, MJ_INTERCHANGE_SRC).withProperties(
+                    PropertyFactory.circleRadius(4.0f),
+                    PropertyFactory.circleColor(Expression.toColor(Expression.get("color"))),
+                ),
+            )
+        }
+
+        val transferFc = FeatureCollection.fromFeatures(transferFeatures)
+        val exXferSrc = style.getSourceAs<GeoJsonSource>(MJ_TRANSFER_SRC)
+        if (exXferSrc != null) {
+            exXferSrc.setGeoJson(transferFc)
+        } else {
+            style.addSource(GeoJsonSource(MJ_TRANSFER_SRC, transferFc))
+            style.addLayer(
+                CircleLayer(MJ_TRANSFER_HALO_LAYER, MJ_TRANSFER_SRC).withProperties(
+                    PropertyFactory.circleRadius(13.5f),
+                    PropertyFactory.circleColor("#FACC15"),
+                    PropertyFactory.circleOpacity(0.45f),
+                ),
+            )
+            style.addLayer(
+                CircleLayer(MJ_TRANSFER_RING_LAYER, MJ_TRANSFER_SRC).withProperties(
+                    PropertyFactory.circleRadius(9.2f),
+                    PropertyFactory.circleColor("#FFFFFF"),
+                    PropertyFactory.circleStrokeColor("#B45309"),
+                    PropertyFactory.circleStrokeWidth(3.0f),
+                ),
+            )
+            style.addLayer(
+                CircleLayer(MJ_TRANSFER_DOT_LAYER, MJ_TRANSFER_SRC).withProperties(
+                    PropertyFactory.circleRadius(4.6f),
+                    PropertyFactory.circleColor("#F59E0B"),
+                ),
+            )
+        }
+
+        val transferPinFc = FeatureCollection.fromFeatures(transferPinFeatures)
+        val exXferPinSrc = style.getSourceAs<GeoJsonSource>(MJ_TRANSFER_PIN_SRC)
+        if (exXferPinSrc != null) {
+            exXferPinSrc.setGeoJson(transferPinFc)
+        } else {
+            style.addSource(GeoJsonSource(MJ_TRANSFER_PIN_SRC, transferPinFc))
+            style.addLayer(
+                SymbolLayer(MJ_TRANSFER_PIN_LAYER, MJ_TRANSFER_PIN_SRC).withProperties(
+                    PropertyFactory.iconImage(Expression.get("icon")),
+                    PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                    PropertyFactory.iconOffset(arrayOf(0f, -10f)),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                ),
+            )
+        }
+
+        // 3. Start & Destination label pins
+        val startImgId = "cz-mj-start-img-${latestFrom.stopId}"
+        val endImgId = "cz-mj-end-img-${latestTo.stopId}"
+        if (style.getImage(startImgId) == null) {
+            style.addImage(
+                startImgId,
+                createMapPointerPillBitmap(
+                    label = latestFrom.name,
+                    fillHex = "#B9FBC0",
+                    borderHex = "#15803D",
+                    strokeDp = 2.0f,
+                    densityScale = density.density,
+                ),
+            )
+        }
+        if (style.getImage(endImgId) == null) {
+            style.addImage(
+                endImgId,
+                createMapPointerPillBitmap(
+                    label = latestTo.name,
+                    fillHex = "#FECACA",
+                    borderHex = "#B91C1C",
+                    strokeDp = 2.0f,
+                    densityScale = density.density,
+                ),
+            )
+        }
         val pinFeatures = listOf(
             Feature.fromGeometry(Point.fromLngLat(latestFrom.lon, latestFrom.lat)).apply {
                 addStringProperty("icon", startImgId)
@@ -1353,7 +1607,7 @@ private fun MetroDelhiMapOverlayView(
             )
         }
 
-        // Live Metro train position marker
+        // 4. Live Metro train position marker
         val liveFc = latestLivePos?.let { (lat, lon) ->
             FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(lon, lat)))
         } ?: FeatureCollection.fromFeatures(emptyList())
@@ -1380,7 +1634,21 @@ private fun MetroDelhiMapOverlayView(
         }
     }
 
-    LaunchedEffect(route.routeId, styleUrl, livePos, splitLines) {
+    LaunchedEffect(styleUrl, mapLibreRef) {
+        val map = mapLibreRef ?: return@LaunchedEffect
+        activeStyleRef = null
+        map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
+            activeStyleRef = loadedStyle
+            syncStyle(loadedStyle)
+            if (latestIs3d) {
+                apply3dNavCamera(map, animate = false)
+            } else {
+                fitCamera(map, animate = false)
+            }
+        }
+    }
+
+    LaunchedEffect(routeKey, activeStyleRef, livePos, splitLines) {
         val style = activeStyleRef
         val map = mapLibreRef
         if (style != null && style.isFullyLoaded) {
@@ -1389,21 +1657,22 @@ private fun MetroDelhiMapOverlayView(
         if (map != null) {
             if (is3dNavigation) {
                 apply3dNavCamera(map, animate = true)
-            } else if (lastFittedRouteId != route.routeId) {
-                fitCamera(map, animate = lastFittedRouteId != null)
+            } else if (lastFittedRouteKey != routeKey) {
+                fitCamera(map, animate = lastFittedRouteKey != null)
             }
         }
     }
 
-    LaunchedEffect(is3dNavigation) {
+    LaunchedEffect(is3dNavigation, mapLibreRef) {
         val map = mapLibreRef ?: return@LaunchedEffect
         map.uiSettings.isRotateGesturesEnabled = is3dNavigation
         map.uiSettings.isTiltGesturesEnabled = is3dNavigation
         if (is3dNavigation) {
             apply3dNavCamera(map, animate = true)
-        } else {
-            reset2dCamera(map)
+        } else if (was3dNavigation) {
+            fitCamera(map, animate = true)
         }
+        was3dNavigation = is3dNavigation
     }
 
     Box(modifier = modifier) {
@@ -1411,32 +1680,28 @@ private fun MetroDelhiMapOverlayView(
             factory = {
                 mapView.apply {
                     getMapAsync { map ->
-                        mapLibreRef = map
                         configureDelhiNcrMap(map)
                         map.uiSettings.isRotateGesturesEnabled = latestIs3d
                         map.uiSettings.isTiltGesturesEnabled = latestIs3d
-                        map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
-                            activeStyleRef = loadedStyle
-                            syncStyle(loadedStyle)
-                            if (latestIs3d) {
-                                apply3dNavCamera(map, animate = false)
-                            } else if (lastFittedRouteId != latestRoute.routeId) {
-                                fitCamera(map, animate = false)
-                            }
+                        map.uiSettings.isAttributionEnabled = false
+                        map.uiSettings.isLogoEnabled = false
+                        // Frame the route immediately even before vector tiles finish loading
+                        if (latestIs3d) {
+                            apply3dNavCamera(map, animate = false)
+                        } else {
+                            fitCamera(map, animate = false, markFitted = false)
                         }
-                    }
-                }
-            },
-            update = {
-                val map = mapLibreRef ?: return@AndroidView
-                if (activeStyleRef?.uri != styleUrl) {
-                    map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
-                        activeStyleRef = loadedStyle
-                        syncStyle(loadedStyle)
+                        mapLibreRef = map
                     }
                 }
             },
             modifier = Modifier.fillMaxSize(),
+        )
+
+        MapAttributionBadge(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 12.dp, bottom = 10.dp),
         )
 
         FloatingActionButton(
