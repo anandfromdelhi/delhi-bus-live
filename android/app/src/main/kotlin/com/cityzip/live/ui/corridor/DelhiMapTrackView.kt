@@ -268,19 +268,14 @@ internal fun rememberManagedMapView(
     onDisposeExtra: () -> Unit = {},
 ): MapView {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     remember(context) {
         MapLibre.getInstance(context.applicationContext)
     }
 
-    LaunchedEffect(styleUrl) {
-        DelhiNcrMapCache.ensureCached(
-            context = context,
-            styleUrl = styleUrl,
-            pixelRatio = density.density,
-        )
+    LaunchedEffect(Unit) {
+        DelhiNcrMapCache.configureAmbientCache(context)
     }
 
     val mapView = remember {
@@ -670,7 +665,7 @@ fun DelhiMapTrackView(
                             configureDelhiNcrMap(map)
                             map.uiSettings.isRotateGesturesEnabled = false
                             map.uiSettings.isTiltGesturesEnabled = false
-                            map.uiSettings.isAttributionEnabled = false
+                            map.uiSettings.isAttributionEnabled = true
                             map.uiSettings.isLogoEnabled = false
 
                             map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->

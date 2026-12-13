@@ -70,7 +70,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Update
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -118,8 +120,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cityzip.live.APP_PREFS_NAME
 import com.cityzip.live.R
 import com.cityzip.live.localizedBusTypeLabel
 import com.cityzip.live.localizedFuelLabel
@@ -185,6 +189,20 @@ fun CorridorRoute(
     var pendingNearbyGpsTap by remember { mutableStateOf(false) }
     var pendingMetroGpsTap by remember { mutableStateOf(false) }
     var pendingStartJourney by remember { mutableStateOf<Pair<List<String>, StopDto?>?>(null) }
+    var pendingDisclosureAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val prefs = remember(context) {
+        context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    fun runWithLocationDisclosure(action: () -> Unit) {
+        val accepted = prefs.getBoolean("location_disclosure_accepted_v1", false)
+        if (accepted || LocationHelper.hasLocationPermission(context)) {
+            action()
+        } else {
+            pendingDisclosureAction = action
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -278,13 +296,15 @@ fun CorridorRoute(
             if (state.hasLocationPermission) {
                 viewModel.fetchViaGps(autoSelectIfEmpty = false, showResults = true)
             } else {
-                pendingGpsUserTap = true
-                permissionLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                runWithLocationDisclosure {
+                    pendingGpsUserTap = true
+                    permissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        )
                     )
-                )
+                }
             }
         },
         onDismissOriginGpsResults = viewModel::dismissOriginGpsResults,
@@ -330,6 +350,11 @@ fun CorridorRoute(
             }
             if (missingPermissions.isEmpty()) {
                 viewModel.startJourney(routeIds, targetStop)
+            } else if (!LocationHelper.hasLocationPermission(context)) {
+                runWithLocationDisclosure {
+                    pendingStartJourney = routeIds to targetStop
+                    journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
+                }
             } else {
                 pendingStartJourney = routeIds to targetStop
                 journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
@@ -385,13 +410,15 @@ fun CorridorRoute(
             if (state.hasLocationPermission) {
                 metroViewModel.fetchNearestMetroViaGps(state.serverUrl)
             } else {
-                pendingMetroGpsTap = true
-                permissionLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                runWithLocationDisclosure {
+                    pendingMetroGpsTap = true
+                    permissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        )
                     )
-                )
+                }
             }
         },
         onRefreshNearbyBuses = viewModel::refreshNearbyBusesNow,
@@ -399,13 +426,15 @@ fun CorridorRoute(
             if (state.hasLocationPermission) {
                 viewModel.fetchGpsAndLoadNearbyBuses()
             } else {
-                pendingNearbyGpsTap = true
-                permissionLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                runWithLocationDisclosure {
+                    pendingNearbyGpsTap = true
+                    permissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        )
                     )
-                )
+                }
             }
         },
         onSelectNearbyRadius = viewModel::setNearbyBusesRadius,
@@ -442,11 +471,74 @@ fun CorridorRoute(
                     lat = 0.0,
                     lon = 0.0,
                 )
-                pendingStartJourney = emptyList<String>() to destStop
-                journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
+                if (!LocationHelper.hasLocationPermission(context)) {
+                    runWithLocationDisclosure {
+                        pendingStartJourney = emptyList<String>() to destStop
+                        journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
+                    }
+                } else {
+                    pendingStartJourney = emptyList<String>() to destStop
+                    journeyPermissionLauncher.launch(missingPermissions.toTypedArray())
+                }
             }
         },
     )
+
+    val disclosureAction = pendingDisclosureAction
+    if (disclosureAction != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.MyLocation,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.location_disclosure_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.location_disclosure_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        prefs.edit().putBoolean("location_disclosure_accepted_v1", true).apply()
+                        pendingDisclosureAction = null
+                        disclosureAction()
+                    },
+                ) {
+                    Text(stringResource(R.string.btn_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingDisclosureAction = null
+                        pendingGpsUserTap = false
+                        pendingNearbyGpsTap = false
+                        pendingMetroGpsTap = false
+                        pendingStartJourney = null
+                    },
+                ) {
+                    Text(stringResource(R.string.btn_not_now))
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

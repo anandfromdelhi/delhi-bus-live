@@ -38,9 +38,10 @@ android {
 
   buildTypes {
     release {
-      // Kept false so local builds don't stall R8 on 6 GB RAM; enable on CI/higher-RAM machines using proguard-rules.pro.
-      isMinifyEnabled = false
-      isShrinkResources = false
+      // Pass -PreleaseMinify=true on CI or higher-RAM machines to enable R8 shrinking/obfuscation.
+      val enableReleaseMinify = providers.gradleProperty("releaseMinify").map { it.toBoolean() }.getOrElse(false)
+      isMinifyEnabled = enableReleaseMinify
+      isShrinkResources = enableReleaseMinify
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       if (keystorePropertiesFile.exists()) {
         signingConfig = signingConfigs.getByName("release")

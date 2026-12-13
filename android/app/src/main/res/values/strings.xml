@@ -318,6 +318,9 @@
     <string name="watch_eta_suffix"> • ~%1$d min</string>
 
     <string name="err_enable_location_perm">Enable location permission to detect your nearest stop.</string>
+    <string name="location_disclosure_title">Location &amp; Signal Access</string>
+    <string name="location_disclosure_body">CityZip uses your device location (GPS) to find nearby bus and metro stops, show buses near you, and track your active journey even when your screen is locked.\n\nDuring active journeys, CityZip also reads nearby cellular tower IDs to estimate your position when GPS is weak and syncs anonymized tower centroids to improve transit positioning.</string>
+    <string name="btn_not_now">Not Now</string>
     <string name="err_turn_on_gps">Turn on GPS to find nearby stops, or type your stop name.</string>
     <string name="err_no_gps_stops">Could not fetch nearby stops via GPS.</string>
     <string name="err_select_origin_dest">Select origin and destination stops first.</string>

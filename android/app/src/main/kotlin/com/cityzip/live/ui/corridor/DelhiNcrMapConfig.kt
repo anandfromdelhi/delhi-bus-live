@@ -67,6 +67,7 @@ internal fun configureDelhiNcrMap(map: MapLibreMap) {
     map.setMaxZoomPreference(DELHI_NCR_MAX_ZOOM)
     map.setTileCacheEnabled(true)
     map.setPrefetchZoomDelta(0)
+    map.uiSettings.isAttributionEnabled = true
 }
 
 /**
@@ -82,6 +83,29 @@ internal object DelhiNcrMapCache {
     private val ambientConfigured = AtomicBoolean(false)
     private val activeOrCheckedStyles = HashSet<String>()
 
+    /**
+     * Expands MapLibre's ambient disk cache to 150 MB so viewed street tiles
+     * remain cached locally without triggering bulk offline region downloads.
+     */
+    fun configureAmbientCache(context: Context) {
+        if (!ambientConfigured.compareAndSet(false, true)) return
+        val appContext = context.applicationContext
+        MapLibre.getInstance(appContext)
+        val offlineManager = OfflineManager.getInstance(appContext)
+        offlineManager.setMaximumAmbientCacheSize(
+            MAP_AMBIENT_CACHE_MAX_BYTES,
+            object : OfflineManager.FileSourceCallback {
+                override fun onSuccess() {
+                    Log.d(TAG, "Ambient map cache configured to $MAP_AMBIENT_CACHE_MAX_BYTES bytes")
+                }
+
+                override fun onError(message: String) {
+                    Log.w(TAG, "Failed to resize ambient map cache: $message")
+                }
+            },
+        )
+    }
+
     fun ensureCached(
         context: Context,
         styleUrl: String,
@@ -91,20 +115,7 @@ internal object DelhiNcrMapCache {
         MapLibre.getInstance(appContext)
         val offlineManager = OfflineManager.getInstance(appContext)
 
-        if (ambientConfigured.compareAndSet(false, true)) {
-            offlineManager.setMaximumAmbientCacheSize(
-                MAP_AMBIENT_CACHE_MAX_BYTES,
-                object : OfflineManager.FileSourceCallback {
-                    override fun onSuccess() {
-                        Log.d(TAG, "Ambient map cache configured to $MAP_AMBIENT_CACHE_MAX_BYTES bytes")
-                    }
-
-                    override fun onError(message: String) {
-                        Log.w(TAG, "Failed to resize ambient map cache: $message")
-                    }
-                },
-            )
-        }
+        configureAmbientCache(appContext)
 
         synchronized(activeOrCheckedStyles) {
             if (!activeOrCheckedStyles.add(styleUrl)) return

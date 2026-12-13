@@ -518,7 +518,7 @@ fun DelhiJourneyMapView(
                         configureDelhiNcrMap(map)
                         map.uiSettings.isRotateGesturesEnabled = false
                         map.uiSettings.isTiltGesturesEnabled = false
-                        map.uiSettings.isAttributionEnabled = false
+                        map.uiSettings.isAttributionEnabled = true
                         map.uiSettings.isLogoEnabled = false
 
                         map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
