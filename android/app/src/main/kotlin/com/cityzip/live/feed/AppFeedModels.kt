@@ -28,7 +28,7 @@ data class AppAdBannerDto(
     @SerialName("media_filename") val mediaFilename: String = "",
     @SerialName("media_url") val mediaUrl: String,
     @SerialName("width_px") val widthPx: Int = 1080,
-    @SerialName("height_px") val heightPx: Int = 270,
+    @SerialName("height_px") val heightPx: Int = 540,
     @SerialName("is_gif") val isGif: Boolean = false,
 )
 

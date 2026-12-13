@@ -50,22 +50,22 @@ def test_app_feed_resize_gif_and_single_active_ad_per_slot(tmp_path: Path) -> No
         assert updated["advertise_text"] == "Contact mahalaxmiagencydelhi@gmail.com anytime"
         assert updated["min_supported_version_code"] == 4
 
-        # First home_top static PNG auto-resized to 1080x270
+        # First home_top static PNG auto-resized to 1080x540
         ad1, adjusted1 = repo.create_ad_banner(
             slot="home_top",
             title="Promo 1",
             target_url="https://example.com/1",
-            raw_media_bytes=_make_png_bytes(800, 400),
+            raw_media_bytes=_make_png_bytes(800, 200),
         )
         assert ad1["width_px"] == 1080
-        assert ad1["height_px"] == 270
+        assert ad1["height_px"] == 540
         assert ad1["is_gif"] is False
         assert adjusted1 is True
 
         with Image.open(tmp_path / "ads" / ad1["media_filename"]) as saved1:
-            assert saved1.size == (1080, 270)
+            assert saved1.size == (1080, 540)
 
-        # Second home_top animated GIF auto-resized to 1080x270; replaces first active slot
+        # Second home_top animated GIF auto-resized to 1080x540; replaces first active slot
         ad2, _ = repo.create_ad_banner(
             slot="home_top",
             title="Promo 2 GIF",
@@ -74,7 +74,7 @@ def test_app_feed_resize_gif_and_single_active_ad_per_slot(tmp_path: Path) -> No
         )
         assert ad2["is_gif"] is True
         with Image.open(tmp_path / "ads" / ad2["media_filename"]) as saved2:
-            assert saved2.size == (1080, 270)
+            assert saved2.size == (1080, 540)
             assert getattr(saved2, "is_animated", False) is True
 
         # Global bottom static PNG auto-resized to 1080x150
@@ -156,7 +156,7 @@ def test_app_feed_announcements_schedule_and_http_routes(tmp_path: Path, monkeyp
                 "ends_at_ms": "0",
                 "is_active": "true",
             },
-            files={"media": ("banner.png", _make_png_bytes(1080, 270), "image/png")},
+            files={"media": ("banner.png", _make_png_bytes(1080, 540), "image/png")},
         )
         assert upload_res.status_code == 200
         ad_payload = upload_res.json()["ad"]
@@ -179,6 +179,53 @@ def test_app_feed_announcements_schedule_and_http_routes(tmp_path: Path, monkeyp
         ev_res = client.post("/api/app-feed/ad-event", json={"ad_id": ad_payload["id"], "event_type": "click"})
         assert ev_res.status_code == 200
 
+        # Upload bottom bar ad via multipart endpoint and verify both slots live
+        bottom_res = client.post(
+            "/admin/ads",
+            headers=auth_headers,
+            data={
+                "slot": "global_bottom",
+                "title": "Bottom Promo",
+                "target_url": "https://example.org/bottom",
+                "starts_at_ms": "0",
+                "ends_at_ms": "0",
+                "is_active": "true",
+            },
+            files={"media": ("bottom.png", _make_png_bytes(1080, 150), "image/png")},
+        )
+        assert bottom_res.status_code == 200
+        bottom_payload = bottom_res.json()["ad"]
+        assert bottom_payload["width_px"] == 1080
+        assert bottom_payload["height_px"] == 150
+
+        # Empty title returns clean 400 detail instead of 422
+        bad_res = client.post(
+            "/admin/ads",
+            headers=auth_headers,
+            data={"slot": "home_top", "title": "", "target_url": "https://example.org"},
+            files={"media": ("banner.png", _make_png_bytes(1080, 540), "image/png")},
+        )
+        assert bad_res.status_code == 400
+        assert "title" in bad_res.json()["detail"].lower()
+
+        # Simulate container disk wipe: media file deleted from ads_dir is restored from DB bytes
+        disk_file = tmp_path / "ads" / bottom_payload["media_filename"]
+        assert disk_file.is_file()
+        disk_file.unlink()
+        assert not disk_file.is_file()
+        pub2 = client.get("/api/app-feed?version_code=4")
+        assert pub2.status_code == 200
+        assert pub2.json()["ads"]["global_bottom"]["id"] == bottom_payload["id"]
+        assert disk_file.is_file()
+
+        # Dashboard HTML exposes separate upload sections for banner and bottom bar
+        dash_res = client.get("/dashboard", headers=auth_headers)
+        assert dash_res.status_code == 200
+        assert 'id="adHomeFile"' in dash_res.text
+        assert 'id="adBottomFile"' in dash_res.text
+        assert "Home Top Banner Ad" in dash_res.text
+        assert "Other Screens Bottom Bar Ad" in dash_res.text
+
         # Toggle announcement off
         tog_res = client.post(
             f"/admin/announcements/{ann_id}/toggle",
@@ -192,3 +239,48 @@ def test_app_feed_announcements_schedule_and_http_routes(tmp_path: Path, monkeyp
         feed_repo.close()
         state.telemetry_repo = None
         state.app_feed_repo = None
+
+
+def test_app_feed_pg_reconnect_on_dropped_connection(tmp_path: Path, monkeypatch) -> None:
+    import psycopg
+
+    repo = AppFeedRepository(
+        database_url="",
+        sqlite_path=tmp_path / "app_feed.db",
+        ads_dir=tmp_path / "ads",
+    )
+    try:
+        class FakeConn:
+            def __init__(self, fail_once: bool) -> None:
+                self.closed = False
+                self.fail_once = fail_once
+
+            def cursor(self):
+                raise AssertionError("cursor() should not be called directly here")
+
+            def close(self) -> None:
+                self.closed = True
+
+        stale_conn = FakeConn(fail_once=True)
+        fresh_conn = FakeConn(fail_once=False)
+        connect_calls = 0
+
+        def fake_connect(dsn: str, autocommit: bool = True):
+            nonlocal connect_calls
+            connect_calls += 1
+            return fresh_conn
+
+        monkeypatch.setattr(psycopg, "connect", fake_connect)
+        repo._pg_conn = stale_conn
+
+        def _op(conn):
+            if conn.fail_once:
+                raise psycopg.OperationalError("server closed the connection unexpectedly")
+            return "ok"
+
+        assert repo._run_pg(_op) == "ok"
+        assert stale_conn.closed is True
+        assert connect_calls == 1
+        assert repo._pg_conn is fresh_conn
+    finally:
+        repo.close()

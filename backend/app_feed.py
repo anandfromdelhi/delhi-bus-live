@@ -18,7 +18,7 @@ from PIL import Image, ImageOps, ImageSequence
 logger = logging.getLogger(__name__)
 
 AD_SLOT_DIMENSIONS: dict[str, tuple[int, int]] = {
-    "home_top": (1080, 270),
+    "home_top": (1080, 540),
     "global_bottom": (1080, 150),
 }
 
@@ -37,7 +37,7 @@ ALLOWED_INTERNAL_ROUTES: tuple[str, ...] = (
 ALLOWED_SEVERITIES: tuple[str, ...] = ("info", "warning", "critical")
 
 DEFAULT_ADVERTISE_TEXT = "email us at mahalaxmiagencydelhi@gmail.com for quotes"
-MAX_UPLOAD_BYTES = 6 * 1024 * 1024
+MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9_-]+\.(?:gif|webp|png|jpg)$")
 
 
@@ -255,9 +255,13 @@ class AppFeedRepository:
                     is_active BOOLEAN NOT NULL,
                     impressions BIGINT NOT NULL DEFAULT 0,
                     clicks BIGINT NOT NULL DEFAULT 0,
-                    created_at_ms BIGINT NOT NULL
+                    created_at_ms BIGINT NOT NULL,
+                    media_bytes BYTEA
                 )
                 """
+            )
+            cur.execute(
+                "ALTER TABLE app_ad_banners ADD COLUMN IF NOT EXISTS media_bytes BYTEA"
             )
 
     def _create_sqlite_schema(self, conn: sqlite3.Connection) -> None:
@@ -305,11 +309,40 @@ class AppFeedRepository:
                 is_active INTEGER NOT NULL,
                 impressions INTEGER NOT NULL DEFAULT 0,
                 clicks INTEGER NOT NULL DEFAULT 0,
-                created_at_ms INTEGER NOT NULL
+                created_at_ms INTEGER NOT NULL,
+                media_bytes BLOB
             )
             """
         )
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(app_ad_banners)").fetchall()}
+        if "media_bytes" not in cols:
+            conn.execute("ALTER TABLE app_ad_banners ADD COLUMN media_bytes BLOB")
         conn.commit()
+
+    def _ensure_pg_conn(self) -> None:
+        import psycopg
+
+        if self._pg_conn is None or self._pg_conn.closed:
+            self._pg_conn = psycopg.connect(self._pg_dsn(), autocommit=True)
+
+    def _run_pg(self, fn: Any) -> Any:
+        """Execute a Postgres operation, reconnecting once if an idle connection dropped."""
+        import psycopg
+
+        for attempt in range(2):
+            self._ensure_pg_conn()
+            assert self._pg_conn is not None
+            try:
+                return fn(self._pg_conn)
+            except (psycopg.OperationalError, psycopg.InterfaceError):
+                try:
+                    if self._pg_conn is not None:
+                        self._pg_conn.close()
+                except Exception:
+                    pass
+                self._pg_conn = None
+                if attempt == 1:
+                    raise
 
     def _seed_defaults(self) -> None:
         now_ms = int(time.time() * 1000)
@@ -318,18 +351,22 @@ class AppFeedRepository:
             "min_supported_version_code": "0",
         }
         with self._lock:
-            for key, val in defaults.items():
-                if self._is_postgres and self._pg_conn is not None:
-                    with self._pg_conn.cursor() as cur:
-                        cur.execute(
-                            """
-                            INSERT INTO app_feed_config (config_key, config_value, updated_at_ms)
-                            VALUES (%s, %s, %s)
-                            ON CONFLICT (config_key) DO NOTHING
-                            """,
-                            (key, val, now_ms),
-                        )
-                elif self._sqlite_conn is not None:
+            if self._is_postgres:
+                def _op(conn: Any) -> None:
+                    with conn.cursor() as cur:
+                        for key, val in defaults.items():
+                            cur.execute(
+                                """
+                                INSERT INTO app_feed_config (config_key, config_value, updated_at_ms)
+                                VALUES (%s, %s, %s)
+                                ON CONFLICT (config_key) DO NOTHING
+                                """,
+                                (key, val, now_ms),
+                            )
+
+                self._run_pg(_op)
+            elif self._sqlite_conn is not None:
+                for key, val in defaults.items():
                     self._sqlite_conn.execute(
                         """
                         INSERT OR IGNORE INTO app_feed_config (config_key, config_value, updated_at_ms)
@@ -337,15 +374,17 @@ class AppFeedRepository:
                         """,
                         (key, val, now_ms),
                     )
-            if self._sqlite_conn is not None and not self._is_postgres:
                 self._sqlite_conn.commit()
 
     def _get_config_map_locked(self) -> dict[str, str]:
         rows: list[tuple[str, str]] = []
-        if self._is_postgres and self._pg_conn is not None:
-            with self._pg_conn.cursor() as cur:
-                cur.execute("SELECT config_key, config_value FROM app_feed_config")
-                rows = cur.fetchall()
+        if self._is_postgres:
+            def _op(conn: Any) -> list[tuple[str, str]]:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT config_key, config_value FROM app_feed_config")
+                    return list(cur.fetchall())
+
+            rows = self._run_pg(_op)
         elif self._sqlite_conn is not None:
             rows = self._sqlite_conn.execute(
                 "SELECT config_key, config_value FROM app_feed_config"
@@ -381,20 +420,24 @@ class AppFeedRepository:
             updates["min_supported_version_code"] = str(max(0, int(min_supported_version_code)))
 
         with self._lock:
-            for key, val in updates.items():
-                if self._is_postgres and self._pg_conn is not None:
-                    with self._pg_conn.cursor() as cur:
-                        cur.execute(
-                            """
-                            INSERT INTO app_feed_config (config_key, config_value, updated_at_ms)
-                            VALUES (%s, %s, %s)
-                            ON CONFLICT (config_key) DO UPDATE SET
-                                config_value = EXCLUDED.config_value,
-                                updated_at_ms = EXCLUDED.updated_at_ms
-                            """,
-                            (key, val, now_ms),
-                        )
-                elif self._sqlite_conn is not None:
+            if self._is_postgres:
+                def _op(conn: Any) -> None:
+                    with conn.cursor() as cur:
+                        for key, val in updates.items():
+                            cur.execute(
+                                """
+                                INSERT INTO app_feed_config (config_key, config_value, updated_at_ms)
+                                VALUES (%s, %s, %s)
+                                ON CONFLICT (config_key) DO UPDATE SET
+                                    config_value = EXCLUDED.config_value,
+                                    updated_at_ms = EXCLUDED.updated_at_ms
+                                """,
+                                (key, val, now_ms),
+                            )
+
+                self._run_pg(_op)
+            elif self._sqlite_conn is not None:
+                for key, val in updates.items():
                     self._sqlite_conn.execute(
                         """
                         INSERT INTO app_feed_config (config_key, config_value, updated_at_ms)
@@ -405,7 +448,6 @@ class AppFeedRepository:
                         """,
                         (key, val, now_ms),
                     )
-            if self._sqlite_conn is not None and not self._is_postgres:
                 self._sqlite_conn.commit()
         return self.get_config()
 
@@ -429,31 +471,34 @@ class AppFeedRepository:
         ann_id = f"ann_{uuid.uuid4().hex[:10]}"
 
         with self._lock:
-            if self._is_postgres and self._pg_conn is not None:
-                with self._pg_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO app_announcements (
-                            id, title, message, severity, action_label, action_route,
-                            starts_at_ms, ends_at_ms, min_version_code, max_version_code,
-                            is_active, created_at_ms
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                        """,
-                        (
-                            ann_id,
-                            title,
-                            message,
-                            severity,
-                            action_label,
-                            action_route,
-                            starts_at_ms,
-                            ends_at_ms,
-                            max(0, item.min_version_code),
-                            max(0, item.max_version_code),
-                            bool(item.is_active),
-                            now_ms,
-                        ),
-                    )
+            if self._is_postgres:
+                def _op(conn: Any) -> None:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            INSERT INTO app_announcements (
+                                id, title, message, severity, action_label, action_route,
+                                starts_at_ms, ends_at_ms, min_version_code, max_version_code,
+                                is_active, created_at_ms
+                            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            """,
+                            (
+                                ann_id,
+                                title,
+                                message,
+                                severity,
+                                action_label,
+                                action_route,
+                                starts_at_ms,
+                                ends_at_ms,
+                                max(0, item.min_version_code),
+                                max(0, item.max_version_code),
+                                bool(item.is_active),
+                                now_ms,
+                            ),
+                        )
+
+                self._run_pg(_op)
             elif self._sqlite_conn is not None:
                 self._sqlite_conn.execute(
                     """
@@ -499,13 +544,16 @@ class AppFeedRepository:
 
     def toggle_announcement(self, ann_id: str, is_active: bool) -> bool:
         with self._lock:
-            if self._is_postgres and self._pg_conn is not None:
-                with self._pg_conn.cursor() as cur:
-                    cur.execute(
-                        "UPDATE app_announcements SET is_active = %s WHERE id = %s",
-                        (bool(is_active), ann_id),
-                    )
-                    return cur.rowcount > 0
+            if self._is_postgres:
+                def _op(conn: Any) -> bool:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE app_announcements SET is_active = %s WHERE id = %s",
+                            (bool(is_active), ann_id),
+                        )
+                        return cur.rowcount > 0
+
+                return bool(self._run_pg(_op))
             if self._sqlite_conn is not None:
                 cur = self._sqlite_conn.execute(
                     "UPDATE app_announcements SET is_active = ? WHERE id = ?",
@@ -517,10 +565,13 @@ class AppFeedRepository:
 
     def delete_announcement(self, ann_id: str) -> bool:
         with self._lock:
-            if self._is_postgres and self._pg_conn is not None:
-                with self._pg_conn.cursor() as cur:
-                    cur.execute("DELETE FROM app_announcements WHERE id = %s", (ann_id,))
-                    return cur.rowcount > 0
+            if self._is_postgres:
+                def _op(conn: Any) -> bool:
+                    with conn.cursor() as cur:
+                        cur.execute("DELETE FROM app_announcements WHERE id = %s", (ann_id,))
+                        return cur.rowcount > 0
+
+                return bool(self._run_pg(_op))
             if self._sqlite_conn is not None:
                 cur = self._sqlite_conn.execute("DELETE FROM app_announcements WHERE id = ?", (ann_id,))
                 self._sqlite_conn.commit()
@@ -539,10 +590,13 @@ class AppFeedRepository:
             "starts_at_ms, ends_at_ms, min_version_code, max_version_code, is_active, created_at_ms "
             "FROM app_announcements ORDER BY created_at_ms DESC"
         )
-        if self._is_postgres and self._pg_conn is not None:
-            with self._pg_conn.cursor() as cur:
-                cur.execute(sql)
-                return list(cur.fetchall())
+        if self._is_postgres:
+            def _op(conn: Any) -> list[tuple[Any, ...]]:
+                with conn.cursor() as cur:
+                    cur.execute(sql)
+                    return list(cur.fetchall())
+
+            return self._run_pg(_op)
         if self._sqlite_conn is not None:
             return list(self._sqlite_conn.execute(sql).fetchall())
         return []
@@ -604,46 +658,58 @@ class AppFeedRepository:
             ads_dir=self._ads_dir,
             ad_id=ad_id,
         )
+        media_bytes = (self._ads_dir / filename).read_bytes()
 
         with self._lock:
-            # Enforce one immediate active ad per slot at a time
-            if is_active and effective_start <= now_ms:
-                self._deactivate_slot_locked(slot)
+            if self._is_postgres:
+                def _op(conn: Any) -> None:
+                    with conn.cursor() as cur:
+                        # Enforce one immediate active ad per slot at a time
+                        if is_active and effective_start <= now_ms:
+                            cur.execute(
+                                "UPDATE app_ad_banners SET is_active = FALSE WHERE slot = %s AND is_active = TRUE",
+                                (slot,),
+                            )
+                        cur.execute(
+                            """
+                            INSERT INTO app_ad_banners (
+                                id, slot, title, target_url, media_filename, media_mime,
+                                width_px, height_px, is_gif, starts_at_ms, ends_at_ms,
+                                is_active, impressions, clicks, created_at_ms, media_bytes
+                            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, %s, %s)
+                            """,
+                            (
+                                ad_id,
+                                slot,
+                                clean_title,
+                                clean_url,
+                                filename,
+                                mime,
+                                width_px,
+                                height_px,
+                                bool(is_gif),
+                                effective_start,
+                                effective_end,
+                                bool(is_active),
+                                now_ms,
+                                media_bytes,
+                            ),
+                        )
 
-            if self._is_postgres and self._pg_conn is not None:
-                with self._pg_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO app_ad_banners (
-                            id, slot, title, target_url, media_filename, media_mime,
-                            width_px, height_px, is_gif, starts_at_ms, ends_at_ms,
-                            is_active, impressions, clicks, created_at_ms
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, %s)
-                        """,
-                        (
-                            ad_id,
-                            slot,
-                            clean_title,
-                            clean_url,
-                            filename,
-                            mime,
-                            width_px,
-                            height_px,
-                            bool(is_gif),
-                            effective_start,
-                            effective_end,
-                            bool(is_active),
-                            now_ms,
-                        ),
-                    )
+                self._run_pg(_op)
             elif self._sqlite_conn is not None:
+                if is_active and effective_start <= now_ms:
+                    self._sqlite_conn.execute(
+                        "UPDATE app_ad_banners SET is_active = 0 WHERE slot = ? AND is_active = 1",
+                        (slot,),
+                    )
                 self._sqlite_conn.execute(
                     """
                     INSERT INTO app_ad_banners (
                         id, slot, title, target_url, media_filename, media_mime,
                         width_px, height_px, is_gif, starts_at_ms, ends_at_ms,
-                        is_active, impressions, clicks, created_at_ms
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+                        is_active, impressions, clicks, created_at_ms, media_bytes
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
                     """,
                     (
                         ad_id,
@@ -659,6 +725,7 @@ class AppFeedRepository:
                         effective_end,
                         1 if is_active else 0,
                         now_ms,
+                        media_bytes,
                     ),
                 )
                 self._sqlite_conn.commit()
@@ -682,37 +749,41 @@ class AppFeedRepository:
         )
         return self._row_to_ad(row, now_ms), aspect_adjusted
 
-    def _deactivate_slot_locked(self, slot: str) -> None:
-        if self._is_postgres and self._pg_conn is not None:
-            with self._pg_conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE app_ad_banners SET is_active = FALSE WHERE slot = %s AND is_active = TRUE",
-                    (slot,),
-                )
-        elif self._sqlite_conn is not None:
-            self._sqlite_conn.execute(
-                "UPDATE app_ad_banners SET is_active = 0 WHERE slot = ? AND is_active = 1",
-                (slot,),
-            )
-
     def toggle_ad_banner(self, ad_id: str, is_active: bool) -> bool:
         with self._lock:
-            rows = self._query_ads_locked()
-            target = next((r for r in rows if str(r[0]) == ad_id), None)
-            if target is None:
-                return False
-            slot = str(target[1])
-            if is_active:
-                self._deactivate_slot_locked(slot)
+            if self._is_postgres:
+                def _op(conn: Any) -> bool:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT slot FROM app_ad_banners WHERE id = %s", (ad_id,))
+                        row = cur.fetchone()
+                        if row is None:
+                            return False
+                        slot = str(row[0])
+                        if is_active:
+                            cur.execute(
+                                "UPDATE app_ad_banners SET is_active = FALSE WHERE slot = %s AND is_active = TRUE",
+                                (slot,),
+                            )
+                        cur.execute(
+                            "UPDATE app_ad_banners SET is_active = %s WHERE id = %s",
+                            (bool(is_active), ad_id),
+                        )
+                        return cur.rowcount > 0
 
-            if self._is_postgres and self._pg_conn is not None:
-                with self._pg_conn.cursor() as cur:
-                    cur.execute(
-                        "UPDATE app_ad_banners SET is_active = %s WHERE id = %s",
-                        (bool(is_active), ad_id),
-                    )
-                    return cur.rowcount > 0
+                return bool(self._run_pg(_op))
             if self._sqlite_conn is not None:
+                row = self._sqlite_conn.execute(
+                    "SELECT slot FROM app_ad_banners WHERE id = ?",
+                    (ad_id,),
+                ).fetchone()
+                if row is None:
+                    return False
+                slot = str(row[0])
+                if is_active:
+                    self._sqlite_conn.execute(
+                        "UPDATE app_ad_banners SET is_active = 0 WHERE slot = ? AND is_active = 1",
+                        (slot,),
+                    )
                 cur = self._sqlite_conn.execute(
                     "UPDATE app_ad_banners SET is_active = ? WHERE id = ?",
                     (1 if is_active else 0, ad_id),
@@ -723,19 +794,28 @@ class AppFeedRepository:
 
     def delete_ad_banner(self, ad_id: str) -> bool:
         filename = ""
+        deleted = False
         with self._lock:
-            rows = self._query_ads_locked()
-            target = next((r for r in rows if str(r[0]) == ad_id), None)
-            if target is None:
-                return False
-            filename = str(target[4])
+            if self._is_postgres:
+                def _op(conn: Any) -> tuple[bool, str]:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT media_filename FROM app_ad_banners WHERE id = %s", (ad_id,))
+                        row = cur.fetchone()
+                        if row is None:
+                            return False, ""
+                        fname = str(row[0])
+                        cur.execute("DELETE FROM app_ad_banners WHERE id = %s", (ad_id,))
+                        return cur.rowcount > 0, fname
 
-            deleted = False
-            if self._is_postgres and self._pg_conn is not None:
-                with self._pg_conn.cursor() as cur:
-                    cur.execute("DELETE FROM app_ad_banners WHERE id = %s", (ad_id,))
-                    deleted = cur.rowcount > 0
+                deleted, filename = self._run_pg(_op)
             elif self._sqlite_conn is not None:
+                row = self._sqlite_conn.execute(
+                    "SELECT media_filename FROM app_ad_banners WHERE id = ?",
+                    (ad_id,),
+                ).fetchone()
+                if row is None:
+                    return False
+                filename = str(row[0])
                 cur = self._sqlite_conn.execute("DELETE FROM app_ad_banners WHERE id = ?", (ad_id,))
                 self._sqlite_conn.commit()
                 deleted = cur.rowcount > 0
@@ -754,13 +834,16 @@ class AppFeedRepository:
         if not col:
             return False
         with self._lock:
-            if self._is_postgres and self._pg_conn is not None:
-                with self._pg_conn.cursor() as cur:
-                    cur.execute(
-                        f"UPDATE app_ad_banners SET {col} = {col} + 1 WHERE id = %s",
-                        (ad_id,),
-                    )
-                    return cur.rowcount > 0
+            if self._is_postgres:
+                def _op(conn: Any) -> bool:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            f"UPDATE app_ad_banners SET {col} = {col} + 1 WHERE id = %s",
+                            (ad_id,),
+                        )
+                        return cur.rowcount > 0
+
+                return bool(self._run_pg(_op))
             if self._sqlite_conn is not None:
                 cur = self._sqlite_conn.execute(
                     f"UPDATE app_ad_banners SET {col} = {col} + 1 WHERE id = ?",
@@ -782,10 +865,13 @@ class AppFeedRepository:
             "width_px, height_px, is_gif, starts_at_ms, ends_at_ms, is_active, "
             "impressions, clicks, created_at_ms FROM app_ad_banners ORDER BY created_at_ms DESC"
         )
-        if self._is_postgres and self._pg_conn is not None:
-            with self._pg_conn.cursor() as cur:
-                cur.execute(sql)
-                return list(cur.fetchall())
+        if self._is_postgres:
+            def _op(conn: Any) -> list[tuple[Any, ...]]:
+                with conn.cursor() as cur:
+                    cur.execute(sql)
+                    return list(cur.fetchall())
+
+            return self._run_pg(_op)
         if self._sqlite_conn is not None:
             return list(self._sqlite_conn.execute(sql).fetchall())
         return []
@@ -850,7 +936,7 @@ class AppFeedRepository:
             ad = self._row_to_ad(row, now_ms)
             if ad["live_status"] != "live":
                 continue
-            if not (self._ads_dir / ad["media_filename"]).is_file():
+            if self.resolve_media_path(ad["media_filename"]) is None:
                 continue
             if ad["slot"] == "home_top" and home_top_ad is None:
                 home_top_ad = ad
@@ -878,11 +964,39 @@ class AppFeedRepository:
     def resolve_media_path(self, filename: str) -> Path | None:
         if not _FILENAME_RE.match(filename):
             return None
-        path = (self._ads_dir / filename).resolve()
         ads_root = self._ads_dir.resolve()
-        if path.parent != ads_root or not path.is_file():
+        path = (self._ads_dir / filename).resolve()
+        if path.parent != ads_root:
             return None
-        return path
+        if path.is_file():
+            return path
+
+        # Restore from DB media_bytes when ephemeral container disk was reset
+        raw_bytes: bytes | None = None
+        with self._lock:
+            if self._is_postgres:
+                def _op(conn: Any) -> bytes | None:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT media_bytes FROM app_ad_banners WHERE media_filename = %s LIMIT 1",
+                            (filename,),
+                        )
+                        row = cur.fetchone()
+                        return bytes(row[0]) if row and row[0] is not None else None
+
+                raw_bytes = self._run_pg(_op)
+            elif self._sqlite_conn is not None:
+                row = self._sqlite_conn.execute(
+                    "SELECT media_bytes FROM app_ad_banners WHERE media_filename = ? LIMIT 1",
+                    (filename,),
+                ).fetchone()
+                raw_bytes = bytes(row[0]) if row and row[0] is not None else None
+
+        if raw_bytes:
+            self._ads_dir.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw_bytes)
+            return path
+        return None
 
     def close(self) -> None:
         with self._lock:

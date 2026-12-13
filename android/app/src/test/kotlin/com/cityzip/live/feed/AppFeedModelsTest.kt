@@ -34,7 +34,7 @@ class AppFeedModelsTest {
                   "target_url": "https://example.com",
                   "media_url": "/api/ads/media/home_top_123.webp",
                   "width_px": 1080,
-                  "height_px": 270,
+                  "height_px": 540,
                   "is_gif": false
                 },
                 "global_bottom": null

@@ -561,6 +561,20 @@
       color: #86efac;
       min-height: 18px;
     }
+    .feed-toast.ok { color: #86efac; }
+    .feed-toast.err { color: #fca5a5; }
+    .slot-pill {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 999px;
+      padding: 2px 9px;
+      margin-left: 6px;
+      vertical-align: middle;
+    }
   </style>
 </head>
 <body>
@@ -773,7 +787,7 @@
   <!-- Notifications, Ads & Live App Settings -->
   <div id="sec-feed" class="section-hdr">
     <h2>In-App Notifications, Ad Banners &amp; Live Config</h2>
-    <span class="kpi-sub">1 active ad per slot &middot; Auto-resized to 1080&times;270 (Home) &amp; 1080&times;150 (Bottom Bar)</span>
+    <span class="kpi-sub">1 active ad per slot &middot; Separate sections for Home Top Banner (1080&times;540) &amp; Bottom Bar (1080&times;150)</span>
   </div>
 
   <section class="card" style="margin-bottom:14px;">
@@ -796,109 +810,140 @@
     </div>
   </section>
 
+  <section class="card" style="margin-bottom:14px;">
+    <h3>
+      <span>Schedule In-App Notification</span>
+      <span class="feed-toast" id="annStatusMsg"></span>
+    </h3>
+    <div class="form-grid">
+      <div class="field">
+        <label for="annTitle">Title</label>
+        <input id="annTitle" type="text" maxlength="120" placeholder="e.g. Yellow Line Update">
+      </div>
+      <div class="field">
+        <label for="annSeverity">Severity</label>
+        <select id="annSeverity">
+          <option value="info">Info</option>
+          <option value="warning">Warning</option>
+          <option value="critical">Critical</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="annRoute">Optional Internal App Link</label>
+        <select id="annRoute">
+          <option value="">None (text only)</option>
+          <option value="HOME">Home Screen</option>
+          <option value="METRO_MAP">Metro Map</option>
+          <option value="METRO_JOURNEY_PLANNER">Metro Navigation Planner</option>
+          <option value="BUS_JOURNEY_PLANNER">Bus Navigation Planner</option>
+          <option value="UPCOMING_BUSES">Upcoming Buses</option>
+          <option value="NEARBY_BUSES">Nearby Buses Map</option>
+          <option value="ROUTE_SEARCH">Route Search</option>
+          <option value="SETTINGS">Settings</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="annActionLabel">Button Label (if link set)</label>
+        <input id="annActionLabel" type="text" maxlength="40" placeholder="e.g. Open Metro">
+      </div>
+    </div>
+    <div class="field" style="margin-bottom:10px;">
+      <label for="annMessage">Message (Shown on App Open)</label>
+      <textarea id="annMessage" maxlength="600" placeholder="Message shown in the dismissible bottom banner and saved to Settings history."></textarea>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="annStartsAt">Start (optional, local time)</label>
+        <input id="annStartsAt" type="datetime-local">
+      </div>
+      <div class="field">
+        <label for="annEndsAt">End (optional, local time)</label>
+        <input id="annEndsAt" type="datetime-local">
+      </div>
+    </div>
+    <button class="btn btn-primary" id="createAnnBtn" type="button">Publish / Schedule Notification</button>
+    <div id="annList" style="margin-top:12px;"></div>
+  </section>
+
   <section class="grid-2">
     <div class="card">
       <h3>
-        <span>Schedule In-App Notification</span>
-        <span class="feed-toast" id="annStatusMsg"></span>
+        <span>Home Top Banner Ad <span class="slot-pill">1080 &times; 540 px &middot; 2:1</span></span>
+        <span class="feed-toast" id="adHomeStatusMsg"></span>
       </h3>
       <div class="form-grid">
         <div class="field">
-          <label for="annTitle">Title</label>
-          <input id="annTitle" type="text" maxlength="120" placeholder="e.g. Yellow Line Update">
+          <label for="adHomeTitle">Campaign Label</label>
+          <input id="adHomeTitle" type="text" maxlength="100" placeholder="e.g. Home Brand Promo">
         </div>
         <div class="field">
-          <label for="annSeverity">Severity</label>
-          <select id="annSeverity">
-            <option value="info">Info</option>
-            <option value="warning">Warning</option>
-            <option value="critical">Critical</option>
-          </select>
-        </div>
-      </div>
-      <div class="field" style="margin-bottom:10px;">
-        <label for="annMessage">Message (Shown on App Open)</label>
-        <textarea id="annMessage" maxlength="600" placeholder="Message shown in the dismissible bottom banner and saved to Settings history."></textarea>
-      </div>
-      <div class="form-grid">
-        <div class="field">
-          <label for="annRoute">Optional Internal App Link</label>
-          <select id="annRoute">
-            <option value="">None (text only)</option>
-            <option value="HOME">Home Screen</option>
-            <option value="METRO_MAP">Metro Map</option>
-            <option value="METRO_JOURNEY_PLANNER">Metro Navigation Planner</option>
-            <option value="BUS_JOURNEY_PLANNER">Bus Navigation Planner</option>
-            <option value="UPCOMING_BUSES">Upcoming Buses</option>
-            <option value="NEARBY_BUSES">Nearby Buses Map</option>
-            <option value="ROUTE_SEARCH">Route Search</option>
-            <option value="SETTINGS">Settings</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="annActionLabel">Button Label (if link set)</label>
-          <input id="annActionLabel" type="text" maxlength="40" placeholder="e.g. Open Metro">
+          <label for="adHomeTargetUrl">Destination URL (https:// or market://)</label>
+          <input id="adHomeTargetUrl" type="url" maxlength="1000" placeholder="https://example.com or market://details?id=...">
         </div>
       </div>
       <div class="form-grid">
         <div class="field">
-          <label for="annStartsAt">Start (optional, local time)</label>
-          <input id="annStartsAt" type="datetime-local">
+          <label for="adHomeFile">Banner Image or Animated GIF (Auto-Resized)</label>
+          <input id="adHomeFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
         </div>
         <div class="field">
-          <label for="annEndsAt">End (optional, local time)</label>
-          <input id="annEndsAt" type="datetime-local">
+          <label>Live Banner Preview (2:1)</label>
+          <img id="adHomePreviewImg" class="ad-thumb" style="display:none;max-height:140px;" alt="Home Banner Preview">
+          <span class="kpi-sub">Shown on Home screen top &middot; Auto-fitted to 1080&times;540 px</span>
         </div>
       </div>
-      <button class="btn btn-primary" id="createAnnBtn" type="button">Publish / Schedule Notification</button>
-      <div id="annList" style="margin-top:12px;"></div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="adHomeStartsAt">Start (optional, local time)</label>
+          <input id="adHomeStartsAt" type="datetime-local">
+        </div>
+        <div class="field">
+          <label for="adHomeEndsAt">End (optional, local time)</label>
+          <input id="adHomeEndsAt" type="datetime-local">
+        </div>
+      </div>
+      <button class="btn btn-primary" id="uploadHomeAdBtn" type="button">Upload &amp; Activate Home Banner</button>
+      <div id="adHomeList" style="margin-top:12px;"></div>
     </div>
 
     <div class="card">
       <h3>
-        <span>Upload &amp; Schedule Ad Banner</span>
-        <span class="feed-toast" id="adStatusMsg"></span>
+        <span>Other Screens Bottom Bar Ad <span class="slot-pill">1080 &times; 150 px</span></span>
+        <span class="feed-toast" id="adBottomStatusMsg"></span>
       </h3>
       <div class="form-grid">
         <div class="field">
-          <label for="adSlot">Placement Slot (Fixed Output Size)</label>
-          <select id="adSlot">
-            <option value="home_top">Home Top Banner (1080 &times; 270 px)</option>
-            <option value="global_bottom">Other Screens Bottom Bar (1080 &times; 150 px)</option>
-          </select>
+          <label for="adBottomTitle">Campaign Label</label>
+          <input id="adBottomTitle" type="text" maxlength="100" placeholder="e.g. Bottom Strip Promo">
         </div>
         <div class="field">
-          <label for="adTitle">Campaign Label</label>
-          <input id="adTitle" type="text" maxlength="100" placeholder="e.g. Brand Promo">
-        </div>
-      </div>
-      <div class="field" style="margin-bottom:10px;">
-        <label for="adTargetUrl">Destination URL (https:// or market://)</label>
-        <input id="adTargetUrl" type="url" maxlength="1000" placeholder="https://example.com or market://details?id=...">
-      </div>
-      <div class="form-grid">
-        <div class="field">
-          <label for="adFile">Image or Animated GIF (Auto-Resized)</label>
-          <input id="adFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
-        </div>
-        <div class="field">
-          <label>Live Aspect Preview</label>
-          <img id="adPreviewImg" class="ad-thumb" style="display:none;max-height:90px;" alt="Ad Preview">
-          <span class="kpi-sub" id="adPreviewHint">Home: 1080&times;270 px (4:1) &middot; Bottom: 1080&times;150 px</span>
+          <label for="adBottomTargetUrl">Destination URL (https:// or market://)</label>
+          <input id="adBottomTargetUrl" type="url" maxlength="1000" placeholder="https://example.com or market://details?id=...">
         </div>
       </div>
       <div class="form-grid">
         <div class="field">
-          <label for="adStartsAt">Start (optional, local time)</label>
-          <input id="adStartsAt" type="datetime-local">
+          <label for="adBottomFile">Bottom Bar Image or Animated GIF (Auto-Resized)</label>
+          <input id="adBottomFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
         </div>
         <div class="field">
-          <label for="adEndsAt">End (optional, local time)</label>
-          <input id="adEndsAt" type="datetime-local">
+          <label>Live Bottom Bar Preview (1080&times;150)</label>
+          <img id="adBottomPreviewImg" class="ad-thumb" style="display:none;max-height:70px;" alt="Bottom Bar Preview">
+          <span class="kpi-sub">Shown at bottom of app screens &middot; Auto-fitted to 1080&times;150 px</span>
         </div>
       </div>
-      <button class="btn btn-primary" id="uploadAdBtn" type="button">Upload &amp; Activate Ad</button>
-      <div id="adList" style="margin-top:12px;"></div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="adBottomStartsAt">Start (optional, local time)</label>
+          <input id="adBottomStartsAt" type="datetime-local">
+        </div>
+        <div class="field">
+          <label for="adBottomEndsAt">End (optional, local time)</label>
+          <input id="adBottomEndsAt" type="datetime-local">
+        </div>
+      </div>
+      <button class="btn btn-primary" id="uploadBottomAdBtn" type="button">Upload &amp; Activate Bottom Bar Ad</button>
+      <div id="adBottomList" style="margin-top:12px;"></div>
     </div>
   </section>
 
@@ -1412,183 +1457,301 @@
     return `<span class="status-chip ${cls}">${esc((st || 'paused').toUpperCase())}</span>`;
   }
 
-  async function loadAppFeedAdmin() {
-    const res = await fetch('/admin/app-feed/overview');
-    if (res.status === 401) { window.location.reload(); return; }
-    if (!res.ok) return;
-    const d = await res.json();
+  function setFeedStatus(elOrId, msg, isError = false) {
+    const el = typeof elOrId === 'string' ? document.getElementById(elOrId) : elOrId;
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = 'feed-toast ' + (isError ? 'err' : 'ok');
+  }
 
-    const cfgEl = document.getElementById('cfgAdvertiseText');
-    if (document.activeElement !== cfgEl) {
-      cfgEl.value = d.config?.advertise_text || '';
+  async function extractApiError(res, fallback) {
+    const raw = await res.text().catch(() => '');
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.detail === 'string' && parsed.detail) return parsed.detail;
+        if (Array.isArray(parsed.detail) && parsed.detail.length) {
+          return parsed.detail.map(d => d.msg || JSON.stringify(d)).join('; ');
+        }
+      } catch {
+        // Not JSON (e.g. HTTP 500 plain text or 413 HTML from proxy)
+      }
     }
-    const minVerEl = document.getElementById('cfgMinVersion');
-    if (document.activeElement !== minVerEl) {
-      minVerEl.value = d.config?.min_supported_version_code ?? 0;
-    }
+    return `${fallback} (HTTP ${res.status})`;
+  }
 
-    const annList = document.getElementById('annList');
-    const anns = d.announcements || [];
-    if (!anns.length) {
-      annList.innerHTML = '<div class="empty">No announcements yet</div>';
-    } else {
-      annList.innerHTML = anns.map(a => `
-        <div class="feed-item">
-          <div class="feed-head">
-            <div>${statusBadgeHtml(a.live_status)} <strong>${esc(a.title)}</strong> <span class="kpi-sub">(${esc(a.severity)})</span></div>
-            <div style="display:flex;gap:6px;">
-              <button class="btn" onclick="toggleAnnouncement('${esc(a.id)}', ${!a.is_active})">${a.is_active ? 'Pause' : 'Activate'}</button>
-              <button class="btn btn-danger" onclick="deleteAnnouncement('${esc(a.id)}')">Delete</button>
-            </div>
-          </div>
-          <div style="font-size:0.84rem;color:#cbd5e1;">${esc(a.message)}</div>
-          <div class="kpi-sub">
-            Start: ${esc(fmtTimeMs(a.starts_at_ms))} &middot; End: ${a.ends_at_ms ? esc(fmtTimeMs(a.ends_at_ms)) : 'No end'}
-            ${a.action_route ? ` &middot; Action: <strong>${esc(a.action_label)}</strong> &rarr; ${esc(a.action_route)}` : ''}
+  function renderAdSlotList(containerId, items, emptyText) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    if (!items.length) {
+      el.innerHTML = `<div class="empty">${esc(emptyText)}</div>`;
+      return;
+    }
+    el.innerHTML = items.map(ad => {
+      const ctr = ad.impressions > 0 ? ((ad.clicks / ad.impressions) * 100).toFixed(1) : '0.0';
+      return `<div class="feed-item">
+        <div class="feed-head">
+          <div>${statusBadgeHtml(ad.live_status)} <strong>${esc(ad.title)}</strong></div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn" onclick="toggleAd('${esc(ad.id)}', ${!ad.is_active})">${ad.is_active ? 'Pause' : 'Activate'}</button>
+            <button class="btn btn-danger" onclick="deleteAd('${esc(ad.id)}')">Delete</button>
           </div>
         </div>
-      `).join('');
-    }
+        <img class="ad-thumb" src="${esc(ad.media_url)}" alt="${esc(ad.title)}">
+        <div class="kpi-sub mono" style="word-break:break-all;">${esc(ad.target_url)}</div>
+        <div class="kpi-sub">
+          Views: <strong>${ad.impressions}</strong> &middot; Clicks: <strong>${ad.clicks}</strong> (${ctr}% CTR) &middot;
+          ${ad.is_gif ? 'Animated GIF' : 'WebP'} ${ad.width_px}&times;${ad.height_px}px
+        </div>
+      </div>`;
+    }).join('');
+  }
 
-    const adList = document.getElementById('adList');
-    const ads = d.ads || [];
-    if (!ads.length) {
-      adList.innerHTML = '<div class="empty">No ad banners uploaded yet</div>';
-    } else {
-      adList.innerHTML = ads.map(ad => {
-        const ctr = ad.impressions > 0 ? ((ad.clicks / ad.impressions) * 100).toFixed(1) : '0.0';
-        const slotLabel = ad.slot === 'home_top' ? 'Home Top (1080×270)' : 'Bottom Bar (1080×150)';
-        return `<div class="feed-item">
-          <div class="feed-head">
-            <div>${statusBadgeHtml(ad.live_status)} <strong>${esc(ad.title)}</strong> <span class="kpi-sub">&middot; ${slotLabel}</span></div>
-            <div style="display:flex;gap:6px;">
-              <button class="btn" onclick="toggleAd('${esc(ad.id)}', ${!ad.is_active})">${ad.is_active ? 'Pause' : 'Activate'}</button>
-              <button class="btn btn-danger" onclick="deleteAd('${esc(ad.id)}')">Delete</button>
+  async function loadAppFeedAdmin() {
+    try {
+      const res = await fetch('/admin/app-feed/overview');
+      if (res.status === 401) { window.location.reload(); return; }
+      if (!res.ok) {
+        const msg = await extractApiError(res, 'Failed to load');
+        const errHtml = `<div class="empty" style="color:#fca5a5;">${esc(msg)}</div>`;
+        document.getElementById('annList').innerHTML = errHtml;
+        document.getElementById('adHomeList').innerHTML = errHtml;
+        document.getElementById('adBottomList').innerHTML = errHtml;
+        return;
+      }
+      const d = await res.json();
+
+      const cfgEl = document.getElementById('cfgAdvertiseText');
+      if (document.activeElement !== cfgEl) {
+        cfgEl.value = d.config?.advertise_text || '';
+      }
+      const minVerEl = document.getElementById('cfgMinVersion');
+      if (document.activeElement !== minVerEl) {
+        minVerEl.value = d.config?.min_supported_version_code ?? 0;
+      }
+
+      const annList = document.getElementById('annList');
+      const anns = d.announcements || [];
+      if (!anns.length) {
+        annList.innerHTML = '<div class="empty">No announcements yet</div>';
+      } else {
+        annList.innerHTML = anns.map(a => `
+          <div class="feed-item">
+            <div class="feed-head">
+              <div>${statusBadgeHtml(a.live_status)} <strong>${esc(a.title)}</strong> <span class="kpi-sub">(${esc(a.severity)})</span></div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn" onclick="toggleAnnouncement('${esc(a.id)}', ${!a.is_active})">${a.is_active ? 'Pause' : 'Activate'}</button>
+                <button class="btn btn-danger" onclick="deleteAnnouncement('${esc(a.id)}')">Delete</button>
+              </div>
+            </div>
+            <div style="font-size:0.84rem;color:#cbd5e1;">${esc(a.message)}</div>
+            <div class="kpi-sub">
+              Start: ${esc(fmtTimeMs(a.starts_at_ms))} &middot; End: ${a.ends_at_ms ? esc(fmtTimeMs(a.ends_at_ms)) : 'No end'}
+              ${a.action_route ? ` &middot; Action: <strong>${esc(a.action_label)}</strong> &rarr; ${esc(a.action_route)}` : ''}
             </div>
           </div>
-          <img class="ad-thumb" src="${esc(ad.media_url)}" alt="${esc(ad.title)}">
-          <div class="kpi-sub mono" style="word-break:break-all;">${esc(ad.target_url)}</div>
-          <div class="kpi-sub">
-            Views: <strong>${ad.impressions}</strong> &middot; Clicks: <strong>${ad.clicks}</strong> (${ctr}% CTR) &middot;
-            ${ad.is_gif ? 'Animated GIF' : 'WebP'} ${ad.width_px}&times;${ad.height_px}px
-          </div>
-        </div>`;
-      }).join('');
+        `).join('');
+      }
+
+      const ads = d.ads || [];
+      renderAdSlotList('adHomeList', ads.filter(a => a.slot === 'home_top'), 'No Home Top Banner uploaded yet');
+      renderAdSlotList('adBottomList', ads.filter(a => a.slot === 'global_bottom'), 'No Bottom Bar ad uploaded yet');
+    } catch (err) {
+      const errHtml = `<div class="empty" style="color:#fca5a5;">${esc(err?.message || 'Network error')}</div>`;
+      document.getElementById('annList').innerHTML = errHtml;
+      document.getElementById('adHomeList').innerHTML = errHtml;
+      document.getElementById('adBottomList').innerHTML = errHtml;
     }
   }
 
   document.getElementById('saveAppConfigBtn').addEventListener('click', async () => {
     const statusEl = document.getElementById('cfgStatusMsg');
-    statusEl.textContent = 'Saving...';
-    const res = await fetch('/admin/app-config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        advertise_text: document.getElementById('cfgAdvertiseText').value,
-        min_supported_version_code: parseInt(document.getElementById('cfgMinVersion').value || '0', 10) || 0,
-      })
-    });
-    statusEl.textContent = res.ok ? 'Saved live' : 'Error saving';
-    await loadAppFeedAdmin();
+    setFeedStatus(statusEl, 'Saving...');
+    try {
+      const res = await fetch('/admin/app-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          advertise_text: document.getElementById('cfgAdvertiseText').value,
+          min_supported_version_code: parseInt(document.getElementById('cfgMinVersion').value || '0', 10) || 0,
+        })
+      });
+      if (res.status === 401) { window.location.reload(); return; }
+      if (res.ok) {
+        setFeedStatus(statusEl, 'Saved live');
+        await loadAppFeedAdmin();
+      } else {
+        setFeedStatus(statusEl, await extractApiError(res, 'Error saving'), true);
+      }
+    } catch (err) {
+      setFeedStatus(statusEl, err?.message || 'Network error', true);
+    }
   });
 
   document.getElementById('createAnnBtn').addEventListener('click', async () => {
     const statusEl = document.getElementById('annStatusMsg');
-    statusEl.textContent = 'Saving...';
-    const res = await fetch('/admin/announcements', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: document.getElementById('annTitle').value,
-        message: document.getElementById('annMessage').value,
-        severity: document.getElementById('annSeverity').value,
-        action_route: document.getElementById('annRoute').value,
-        action_label: document.getElementById('annActionLabel').value,
-        starts_at_ms: dtInputToMs('annStartsAt'),
-        ends_at_ms: dtInputToMs('annEndsAt'),
-        is_active: true,
-      })
-    });
-    if (res.ok) {
-      document.getElementById('annTitle').value = '';
-      document.getElementById('annMessage').value = '';
-      document.getElementById('annActionLabel').value = '';
-      statusEl.textContent = 'Saved';
-      await loadAppFeedAdmin();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      statusEl.textContent = err.detail || 'Error';
-    }
-  });
-
-  document.getElementById('adFile').addEventListener('change', (e) => {
-    const file = e.target.files && e.target.files[0];
-    const img = document.getElementById('adPreviewImg');
-    const slot = document.getElementById('adSlot').value;
-    if (!file) { img.style.display = 'none'; return; }
-    img.src = URL.createObjectURL(file);
-    img.style.aspectRatio = slot === 'home_top' ? '4 / 1' : '1080 / 150';
-    img.style.display = 'block';
-  });
-
-  document.getElementById('uploadAdBtn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('adStatusMsg');
-    const fileInput = document.getElementById('adFile');
-    if (!fileInput.files || !fileInput.files[0]) {
-      statusEl.textContent = 'Select image/GIF first';
+    const btn = document.getElementById('createAnnBtn');
+    const title = document.getElementById('annTitle').value.trim();
+    const message = document.getElementById('annMessage').value.trim();
+    if (!title || !message) {
+      setFeedStatus(statusEl, 'Title and message are required', true);
       return;
     }
-    statusEl.textContent = 'Resizing & uploading...';
-    const fd = new FormData();
-    fd.append('slot', document.getElementById('adSlot').value);
-    fd.append('title', document.getElementById('adTitle').value);
-    fd.append('target_url', document.getElementById('adTargetUrl').value);
-    fd.append('starts_at_ms', String(dtInputToMs('adStartsAt')));
-    fd.append('ends_at_ms', String(dtInputToMs('adEndsAt')));
-    fd.append('is_active', 'true');
-    fd.append('media', fileInput.files[0]);
-
-    const res = await fetch('/admin/ads', { method: 'POST', body: fd });
-    if (res.ok) {
-      const out = await res.json();
-      document.getElementById('adTitle').value = '';
-      document.getElementById('adTargetUrl').value = '';
-      fileInput.value = '';
-      document.getElementById('adPreviewImg').style.display = 'none';
-      statusEl.textContent = out.aspect_adjusted ? 'Uploaded (auto-cropped to fit)' : 'Uploaded & active';
-      await loadAppFeedAdmin();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      statusEl.textContent = err.detail || 'Upload failed';
+    btn.disabled = true;
+    setFeedStatus(statusEl, 'Saving...');
+    try {
+      const res = await fetch('/admin/announcements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          message,
+          severity: document.getElementById('annSeverity').value,
+          action_route: document.getElementById('annRoute').value,
+          action_label: document.getElementById('annActionLabel').value,
+          starts_at_ms: dtInputToMs('annStartsAt'),
+          ends_at_ms: dtInputToMs('annEndsAt'),
+          is_active: true,
+        })
+      });
+      if (res.status === 401) { window.location.reload(); return; }
+      if (res.ok) {
+        document.getElementById('annTitle').value = '';
+        document.getElementById('annMessage').value = '';
+        document.getElementById('annActionLabel').value = '';
+        setFeedStatus(statusEl, 'Published');
+        await loadAppFeedAdmin();
+      } else {
+        setFeedStatus(statusEl, await extractApiError(res, 'Error publishing'), true);
+      }
+    } catch (err) {
+      setFeedStatus(statusEl, err?.message || 'Network error', true);
+    } finally {
+      btn.disabled = false;
     }
   });
 
-  async function toggleAnnouncement(id, active) {
-    await fetch(`/admin/announcements/${encodeURIComponent(id)}/toggle`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_active: active })
+  function bindAdSlotUploader(cfg) {
+    const fileInput = document.getElementById(cfg.fileId);
+    const previewImg = document.getElementById(cfg.previewId);
+    const statusEl = document.getElementById(cfg.statusId);
+    const btn = document.getElementById(cfg.btnId);
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) { previewImg.style.display = 'none'; return; }
+      previewImg.src = URL.createObjectURL(file);
+      previewImg.style.aspectRatio = cfg.aspectRatio;
+      previewImg.style.display = 'block';
     });
-    await loadAppFeedAdmin();
+
+    btn.addEventListener('click', async () => {
+      const title = document.getElementById(cfg.titleId).value.trim();
+      const targetUrl = document.getElementById(cfg.urlId).value.trim();
+      if (!title) {
+        setFeedStatus(statusEl, 'Campaign label is required', true);
+        return;
+      }
+      if (!/^(https?:\/\/|market:\/\/)/i.test(targetUrl)) {
+        setFeedStatus(statusEl, 'Destination URL must start with https://, http://, or market://', true);
+        return;
+      }
+      if (!fileInput.files || !fileInput.files[0]) {
+        setFeedStatus(statusEl, 'Select an image or GIF first', true);
+        return;
+      }
+      btn.disabled = true;
+      setFeedStatus(statusEl, 'Resizing & uploading...');
+      try {
+        const fd = new FormData();
+        fd.append('slot', cfg.slot);
+        fd.append('title', title);
+        fd.append('target_url', targetUrl);
+        fd.append('starts_at_ms', String(dtInputToMs(cfg.startsId)));
+        fd.append('ends_at_ms', String(dtInputToMs(cfg.endsId)));
+        fd.append('is_active', 'true');
+        fd.append('media', fileInput.files[0]);
+
+        const res = await fetch('/admin/ads', { method: 'POST', body: fd });
+        if (res.status === 401) { window.location.reload(); return; }
+        if (res.ok) {
+          const out = await res.json();
+          document.getElementById(cfg.titleId).value = '';
+          document.getElementById(cfg.urlId).value = '';
+          fileInput.value = '';
+          previewImg.style.display = 'none';
+          setFeedStatus(statusEl, out.aspect_adjusted ? 'Uploaded (auto-cropped to fit)' : 'Uploaded & active');
+          await loadAppFeedAdmin();
+        } else {
+          setFeedStatus(statusEl, await extractApiError(res, 'Upload failed'), true);
+        }
+      } catch (err) {
+        setFeedStatus(statusEl, err?.message || 'Network error', true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  bindAdSlotUploader({
+    slot: 'home_top',
+    aspectRatio: '2 / 1',
+    titleId: 'adHomeTitle',
+    urlId: 'adHomeTargetUrl',
+    fileId: 'adHomeFile',
+    previewId: 'adHomePreviewImg',
+    startsId: 'adHomeStartsAt',
+    endsId: 'adHomeEndsAt',
+    btnId: 'uploadHomeAdBtn',
+    statusId: 'adHomeStatusMsg',
+  });
+
+  bindAdSlotUploader({
+    slot: 'global_bottom',
+    aspectRatio: '1080 / 150',
+    titleId: 'adBottomTitle',
+    urlId: 'adBottomTargetUrl',
+    fileId: 'adBottomFile',
+    previewId: 'adBottomPreviewImg',
+    startsId: 'adBottomStartsAt',
+    endsId: 'adBottomEndsAt',
+    btnId: 'uploadBottomAdBtn',
+    statusId: 'adBottomStatusMsg',
+  });
+
+  async function postFeedAction(url, body, statusId) {
+    try {
+      const opts = { method: 'POST' };
+      if (body !== undefined) {
+        opts.headers = { 'Content-Type': 'application/json' };
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(url, opts);
+      if (res.status === 401) { window.location.reload(); return; }
+      if (!res.ok) {
+        setFeedStatus(statusId, await extractApiError(res, 'Action failed'), true);
+        return;
+      }
+      await loadAppFeedAdmin();
+    } catch (err) {
+      setFeedStatus(statusId, err?.message || 'Network error', true);
+    }
+  }
+
+  async function toggleAnnouncement(id, active) {
+    await postFeedAction(`/admin/announcements/${encodeURIComponent(id)}/toggle`, { is_active: active }, 'annStatusMsg');
   }
 
   async function deleteAnnouncement(id) {
-    await fetch(`/admin/announcements/${encodeURIComponent(id)}/delete`, { method: 'POST' });
-    await loadAppFeedAdmin();
+    await postFeedAction(`/admin/announcements/${encodeURIComponent(id)}/delete`, undefined, 'annStatusMsg');
   }
 
   async function toggleAd(id, active) {
-    await fetch(`/admin/ads/${encodeURIComponent(id)}/toggle`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_active: active })
-    });
-    await loadAppFeedAdmin();
+    await postFeedAction(`/admin/ads/${encodeURIComponent(id)}/toggle`, { is_active: active }, 'adHomeStatusMsg');
   }
 
   async function deleteAd(id) {
-    await fetch(`/admin/ads/${encodeURIComponent(id)}/delete`, { method: 'POST' });
-    await loadAppFeedAdmin();
+    await postFeedAction(`/admin/ads/${encodeURIComponent(id)}/delete`, undefined, 'adHomeStatusMsg');
   }
 
   loadData();

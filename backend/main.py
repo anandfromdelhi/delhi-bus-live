@@ -1272,8 +1272,8 @@ async def admin_delete_announcement(request: Request, ann_id: str) -> JSONRespon
 async def admin_create_ad(
     request: Request,
     slot: str = Form(...),
-    title: str = Form(...),
-    target_url: str = Form(...),
+    title: str = Form(""),
+    target_url: str = Form(""),
     starts_at_ms: int = Form(0),
     ends_at_ms: int = Form(0),
     is_active: bool = Form(True),

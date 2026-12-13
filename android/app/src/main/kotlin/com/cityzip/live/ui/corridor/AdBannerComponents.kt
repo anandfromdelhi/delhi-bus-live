@@ -126,7 +126,8 @@ private fun AdsLabelChip(modifier: Modifier = Modifier) {
 }
 
 /**
- * Full-width Home banner slot placed directly below the Home top bar (`1080x270` 4:1 creative).
+ * Full-width Home banner slot placed directly below the Home top bar (`1080x540` 2:1 creative,
+ * or dynamically matched to server-reported `widthPx / heightPx`).
  */
 @Composable
 fun HomeTopAdBanner(
@@ -152,6 +153,12 @@ fun HomeTopAdBanner(
         )
     }
 
+    val bannerAspect = if (ad.widthPx > 0 && ad.heightPx > 0) {
+        (ad.widthPx.toFloat() / ad.heightPx.toFloat()).coerceIn(1.2f, 6f)
+    } else {
+        1080f / 540f
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -164,7 +171,7 @@ fun HomeTopAdBanner(
             shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1080f / 270f)
+                .aspectRatio(bannerAspect)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable { pendingConfirm = true },
         ) {
