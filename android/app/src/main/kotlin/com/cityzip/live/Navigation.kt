@@ -6,6 +6,16 @@ import com.cityzip.live.ui.corridor.CorridorRoute
 import com.cityzip.live.ui.corridor.CorridorViewModel
 
 @Composable
-fun MainNavigation(viewModel: CorridorViewModel = viewModel()) {
-    CorridorRoute(viewModel = viewModel)
+fun MainNavigation(
+    viewModel: CorridorViewModel = viewModel(),
+    playUpdateReadyToInstall: Boolean = false,
+    onRestartToInstallUpdate: () -> Unit = {},
+    onDismissPlayUpdateBanner: () -> Unit = {},
+) {
+    CorridorRoute(
+        viewModel = viewModel,
+        playUpdateReadyToInstall = playUpdateReadyToInstall,
+        onRestartToInstallUpdate = onRestartToInstallUpdate,
+        onDismissPlayUpdateBanner = onDismissPlayUpdateBanner,
+    )
 }

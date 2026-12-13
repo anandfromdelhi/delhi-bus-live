@@ -18,12 +18,13 @@ CityZip ("the App") is an independent public transit companion for Delhi-NCR bus
 
 ## 2. Third-Party Services & External App Links
 - **Map Tiles:** Interactive maps are rendered using MapLibre with vector map tiles provided by OpenFreeMap (based on OpenStreetMap data). Standard HTTPS requests for map tiles may expose your IP address to the tile CDN.
+- **In-App Announcements, Play Store Updates & Sponsored Banners:** On app launch, CityZip fetches active transit announcements, optional promotional banners labeled **Ads**, and live business contact text from our backend (`/api/app-feed`), and checks Google Play's In-App Updates API when installed via Google Play. Sponsored banners record only anonymous, aggregate per-banner view/click totals (no device identifiers or user profiles). Tapping an ad banner always displays a confirmation prompt before leaving CityZip to an external website or third-party app listing.
 - **Ride-Hailing & Navigation Handoffs (Optional User-Initiated Actions):** On the post-journey End Screen, tapping **Rapido**, **Uber**, **Ola**, or **Navigate to Exit Gate** checks package visibility for the selected ride-hailing app (`com.rapido.passenger`, `com.ubercab`, `com.olacabs.customer` declared in `<queries>`) or Google Maps and opens a standard deep link passing your destination / selected exit-gate coordinates only when you tap that button. CityZip receives no account, payment, or trip data back from those third-party apps.
 
 ## 3. Information We Do Not Collect
 - No user accounts, logins, sign-ups, names, phone numbers, email addresses, or contacts.
 - No storage or server upload of microphone recordings or camera images.
-- No third-party advertising SDKs, ad IDs, or behavioral ad tracking.
+- No third-party advertising SDKs, Google Advertising IDs, or cross-app behavioral ad tracking.
 - No sale or sharing of personal data with advertisers or data brokers.
 
 ## 4. Data Retention & User Controls

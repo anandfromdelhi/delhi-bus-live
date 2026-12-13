@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -30,20 +31,31 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cityzip.live.feed.AppFeedManager
+import com.cityzip.live.feed.InAppUpdateHelper
 import com.cityzip.live.notifications.JourneyNotifier
 import com.cityzip.live.telemetry.TelemetryManager
 import com.cityzip.live.telemetry.TelemetrySyncWorker
 import com.cityzip.live.ui.corridor.CorridorViewModel
 import com.cityzip.live.ui.corridor.DEFAULT_SERVER_URL
 import com.cityzip.live.ui.corridor.DelhiRoadSplashScreen
+import com.cityzip.live.ui.corridor.ServerRequiredUpdateDialog
 import com.cityzip.live.ui.theme.AppThemeMode
 import com.cityzip.live.ui.theme.CityZipTheme
 
 class MainActivity : ComponentActivity() {
   private var openJourneyToken by mutableStateOf(0)
+  private lateinit var inAppUpdateHelper: InAppUpdateHelper
+
+  private val inAppUpdateLauncher = registerForActivityResult(
+    ActivityResultContracts.StartIntentSenderForResult(),
+  ) { }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    inAppUpdateHelper = InAppUpdateHelper(this, inAppUpdateLauncher)
+    AppFeedManager.ensureLoaded(applicationContext, DEFAULT_SERVER_URL)
+    AppFeedManager.refreshIfStaleAsync(applicationContext, DEFAULT_SERVER_URL, force = true)
     if (intent?.getBooleanExtra(JourneyNotifier.EXTRA_OPEN_JOURNEY, false) == true) {
       openJourneyToken++
     }
@@ -52,6 +64,12 @@ class MainActivity : ComponentActivity() {
     setContent {
       val corridorViewModel: CorridorViewModel = viewModel()
       val state by corridorViewModel.uiState.collectAsStateWithLifecycle()
+      val appFeedState by AppFeedManager.state.collectAsStateWithLifecycle()
+      val playUpdateState by inAppUpdateHelper.uiState.collectAsStateWithLifecycle()
+
+      LaunchedEffect(appFeedState.minSupportedVersionCode) {
+        inAppUpdateHelper.checkForUpdate(appFeedState.minSupportedVersionCode)
+      }
 
       LaunchedEffect(openJourneyToken) {
         if (openJourneyToken > 0) {
@@ -128,7 +146,18 @@ class MainActivity : ComponentActivity() {
             color = MaterialTheme.colorScheme.background,
           ) {
             Box(modifier = Modifier.fillMaxSize()) {
-              MainNavigation(viewModel = corridorViewModel)
+              MainNavigation(
+                viewModel = corridorViewModel,
+                playUpdateReadyToInstall = playUpdateState.updateDownloadedReadyToInstall,
+                onRestartToInstallUpdate = { inAppUpdateHelper.completeFlexibleUpdate() },
+                onDismissPlayUpdateBanner = { inAppUpdateHelper.dismissDownloadedPrompt() },
+              )
+              if (playUpdateState.forcePlayUpdatePrompt) {
+                ServerRequiredUpdateDialog(
+                  onOpenPlayStore = { InAppUpdateHelper.openPlayStoreListing(this@MainActivity) },
+                  onDismiss = { inAppUpdateHelper.dismissServerUpdatePrompt() },
+                )
+              }
               AnimatedVisibility(
                 visible = showSplash,
                 exit = fadeOut(animationSpec = tween(durationMillis = 120)),
@@ -150,6 +179,12 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    AppFeedManager.refreshIfStaleAsync(applicationContext, DEFAULT_SERVER_URL)
+    inAppUpdateHelper.onResume(AppFeedManager.state.value.minSupportedVersionCode)
+  }
+
   override fun onStop() {
     super.onStop()
     TelemetryManager.flushAsync(DEFAULT_SERVER_URL)
@@ -158,5 +193,12 @@ class MainActivity : ComponentActivity() {
         TelemetrySyncWorker.enqueueFlushWhenConnected(applicationContext)
       }
     }
+  }
+
+  override fun onDestroy() {
+    if (::inAppUpdateHelper.isInitialized) {
+      inAppUpdateHelper.dispose()
+    }
+    super.onDestroy()
   }
 }

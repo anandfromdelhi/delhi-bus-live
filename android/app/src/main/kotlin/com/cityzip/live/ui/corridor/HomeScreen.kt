@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cityzip.live.R
+import com.cityzip.live.feed.AppAdBannerDto
 import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.model.TransitMode
 import com.cityzip.live.ui.scanner.OcrScanMode
@@ -107,6 +108,10 @@ fun HomeScreen(
     onResumeJourney: () -> Unit,
     onOpenSettings: () -> Unit,
     onScanBusResult: (String) -> Unit = {},
+    homeTopAd: AppAdBannerDto? = null,
+    resolveAdMediaUrl: (String) -> String = { it },
+    onAdImpression: (String) -> Unit = {},
+    onAdOpenConfirmed: (AppAdBannerDto) -> Unit = {},
 ) {
     var showRouteNavChooser by remember { mutableStateOf(false) }
 
@@ -325,6 +330,15 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                if (homeTopAd != null) {
+                    HomeTopAdBanner(
+                        ad = homeTopAd,
+                        mediaUrl = resolveAdMediaUrl(homeTopAd.mediaUrl),
+                        onImpression = onAdImpression,
+                        onOpenConfirmed = onAdOpenConfirmed,
+                    )
+                }
+
                 // 3x2 Tile Grid (Upcoming, Nearby, Route Search, Journey Tracker, Metro Map, Route Navigation)
                 for (rowIndex in 0 until 3) {
                     Row(

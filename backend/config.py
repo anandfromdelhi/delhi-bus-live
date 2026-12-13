@@ -31,6 +31,8 @@ class Settings:
     cell_db_path: Path = BASE_DIR / "data" / "cell_towers.db"
     metro_obs_db_path: Path = BASE_DIR / "data" / "metro_observations.db"
     telemetry_db_path: Path = BASE_DIR / "data" / "telemetry.db"
+    app_feed_db_path: Path = BASE_DIR / "data" / "app_feed.db"
+    ads_media_dir: Path = BASE_DIR / "data" / "ads"
     metro_gtfs_dir: Path = BASE_DIR / "data" / "metro" / "dmrc_static_gtfs_v1"
     metro_gates_xlsx_path: Path = BASE_DIR / "data" / "metro" / "dmrc_station_and_gate_locations.xlsx"
     metro_pathways_dir: Path = BASE_DIR / "data" / "metro" / "pathways"
@@ -47,6 +49,8 @@ def load_settings() -> Settings:
     cell_db_raw = os.getenv("CELL_DB_PATH", "").strip()
     metro_obs_db_raw = os.getenv("METRO_OBS_DB_PATH", "").strip()
     telemetry_db_raw = os.getenv("TELEMETRY_DB_PATH", "").strip()
+    app_feed_db_raw = os.getenv("APP_FEED_DB_PATH", "").strip()
+    ads_media_raw = os.getenv("ADS_MEDIA_DIR", "").strip()
     metro_gtfs_raw = os.getenv("METRO_GTFS_DIR", "").strip()
     metro_gates_raw = os.getenv("METRO_GATES_XLSX_PATH", "").strip()
     metro_pathways_raw = os.getenv("METRO_PATHWAYS_DIR", "").strip()
@@ -72,6 +76,12 @@ def load_settings() -> Settings:
         ),
         telemetry_db_path=(
             Path(telemetry_db_raw) if telemetry_db_raw else (BASE_DIR / "data" / "telemetry.db")
+        ),
+        app_feed_db_path=(
+            Path(app_feed_db_raw) if app_feed_db_raw else (BASE_DIR / "data" / "app_feed.db")
+        ),
+        ads_media_dir=(
+            Path(ads_media_raw) if ads_media_raw else (BASE_DIR / "data" / "ads")
         ),
         metro_gtfs_dir=(
             Path(metro_gtfs_raw)

@@ -12,9 +12,9 @@ import time
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from backend.admin_auth import (
@@ -27,6 +27,12 @@ from backend.admin_auth import (
     is_https_request,
     require_admin_access,
     sign_admin_token,
+)
+from backend.app_feed import (
+    AD_SLOT_DIMENSIONS,
+    ALLOWED_INTERNAL_ROUTES,
+    AnnouncementCreateIn,
+    AppFeedRepository,
 )
 from backend.cell_towers import CellTowerPayload, CellTowerRepository, parse_cell_key
 from backend.config import load_settings
@@ -66,6 +72,7 @@ class AppState:
     cell_repo: CellTowerRepository | None = None
     metro_obs_repo: MetroObservationRepository | None = None
     telemetry_repo: TelemetryRepository | None = None
+    app_feed_repo: AppFeedRepository | None = None
     admin_dashboard_key: str = ""
     login_limiter: LoginRateLimiter = LoginRateLimiter()
     server_metrics: ServerMetricsCollector = ServerMetricsCollector(Path(__file__).resolve().parent.parent)
@@ -86,6 +93,17 @@ def _ensure_telemetry_ready() -> tuple[TelemetryRepository, str]:
         state.telemetry_repo = TelemetryRepository(settings.database_url, settings.telemetry_db_path)
     state.admin_dashboard_key = settings.admin_dashboard_key
     return state.telemetry_repo, state.admin_dashboard_key
+
+
+def _ensure_app_feed_ready() -> AppFeedRepository:
+    if state.app_feed_repo is None:
+        settings = load_settings()
+        state.app_feed_repo = AppFeedRepository(
+            settings.database_url,
+            settings.app_feed_db_path,
+            settings.ads_media_dir,
+        )
+    return state.app_feed_repo
 
 
 def _ensure_cell_repo_ready() -> CellTowerRepository:
@@ -198,6 +216,12 @@ async def lifespan(app: FastAPI):
     state.telemetry_repo = await asyncio.to_thread(
         TelemetryRepository, settings.database_url, settings.telemetry_db_path
     )
+    state.app_feed_repo = await asyncio.to_thread(
+        AppFeedRepository,
+        settings.database_url,
+        settings.app_feed_db_path,
+        settings.ads_media_dir,
+    )
     state.admin_dashboard_key = settings.admin_dashboard_key
     state.login_limiter = LoginRateLimiter()
     state.init_error = None
@@ -220,6 +244,8 @@ async def lifespan(app: FastAPI):
             state.metro_obs_repo.close()
         if state.telemetry_repo is not None:
             state.telemetry_repo.close()
+        if state.app_feed_repo is not None:
+            state.app_feed_repo.close()
 
 
 app = FastAPI(
@@ -1094,3 +1120,209 @@ async def admin_resolve_issue(
     require_admin_access(request, admin_key)
     await asyncio.to_thread(repo.set_issue_resolved, fingerprint, body.resolved)
     return JSONResponse({"ok": True, "fingerprint": fingerprint, "resolved": body.resolved}, headers=ADMIN_SECURITY_HEADERS)
+
+
+class AdEventRequest(BaseModel):
+    ad_id: str = Field(..., min_length=3, max_length=64)
+    event_type: str = Field(..., pattern="^(impression|click)$")
+
+
+class AnnouncementCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    message: str = Field(..., min_length=1, max_length=600)
+    severity: str = Field("info", max_length=16)
+    action_label: str = Field("", max_length=40)
+    action_route: str = Field("", max_length=64)
+    starts_at_ms: int = 0
+    ends_at_ms: int = 0
+    min_version_code: int = 0
+    max_version_code: int = 0
+    is_active: bool = True
+
+
+class ToggleActiveRequest(BaseModel):
+    is_active: bool
+
+
+class AppConfigUpdateRequest(BaseModel):
+    advertise_text: str | None = Field(None, max_length=4000)
+    min_supported_version_code: int | None = Field(None, ge=0, le=99999999)
+
+
+@app.get("/api/app-feed")
+async def get_public_app_feed(
+    version_code: int = Query(0, ge=0),
+) -> JSONResponse:
+    repo = _ensure_app_feed_ready()
+    feed = await asyncio.to_thread(repo.get_public_feed, version_code)
+    return JSONResponse(feed, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/app-feed/ad-event")
+async def post_ad_event(body: AdEventRequest) -> dict[str, Any]:
+    repo = _ensure_app_feed_ready()
+    updated = await asyncio.to_thread(repo.record_ad_event, body.ad_id, body.event_type)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Ad not found")
+    return {"ok": True}
+
+
+@app.get("/api/ads/media/{filename}")
+async def get_ad_media(filename: str) -> Response:
+    repo = _ensure_app_feed_ready()
+    media_path = await asyncio.to_thread(repo.resolve_media_path, filename)
+    if media_path is None:
+        raise HTTPException(status_code=404, detail="Media not found")
+    media_type = "image/gif" if media_path.suffix.lower() == ".gif" else "image/webp"
+    return FileResponse(
+        path=str(media_path),
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/admin/app-feed/overview")
+async def admin_app_feed_overview(request: Request) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feed_ready()
+    cfg = await asyncio.to_thread(repo.get_config)
+    announcements = await asyncio.to_thread(repo.list_announcements)
+    ads = await asyncio.to_thread(repo.list_ads)
+    return JSONResponse(
+        {
+            "config": cfg,
+            "announcements": announcements,
+            "ads": ads,
+            "slot_dimensions": {
+                k: {"width": v[0], "height": v[1]} for k, v in AD_SLOT_DIMENSIONS.items()
+            },
+            "allowed_routes": list(ALLOWED_INTERNAL_ROUTES),
+        },
+        headers=ADMIN_SECURITY_HEADERS,
+    )
+
+
+@app.post("/admin/app-config")
+async def admin_update_app_config(request: Request, body: AppConfigUpdateRequest) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feed_ready()
+    cfg = await asyncio.to_thread(
+        repo.update_config,
+        advertise_text=body.advertise_text,
+        min_supported_version_code=body.min_supported_version_code,
+    )
+    return JSONResponse({"ok": True, "config": cfg}, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.post("/admin/announcements")
+async def admin_create_announcement(request: Request, body: AnnouncementCreateRequest) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feed_ready()
+    try:
+        item = await asyncio.to_thread(
+            repo.create_announcement,
+            AnnouncementCreateIn(
+                title=body.title,
+                message=body.message,
+                severity=body.severity,
+                action_label=body.action_label,
+                action_route=body.action_route,
+                starts_at_ms=body.starts_at_ms,
+                ends_at_ms=body.ends_at_ms,
+                min_version_code=body.min_version_code,
+                max_version_code=body.max_version_code,
+                is_active=body.is_active,
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse({"ok": True, "announcement": item}, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.post("/admin/announcements/{ann_id}/toggle")
+async def admin_toggle_announcement(
+    request: Request,
+    ann_id: str,
+    body: ToggleActiveRequest,
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feed_ready()
+    ok = await asyncio.to_thread(repo.toggle_announcement, ann_id, body.is_active)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Announcement not found")
+    return JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.post("/admin/announcements/{ann_id}/delete")
+async def admin_delete_announcement(request: Request, ann_id: str) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feed_ready()
+    ok = await asyncio.to_thread(repo.delete_announcement, ann_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Announcement not found")
+    return JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.post("/admin/ads")
+async def admin_create_ad(
+    request: Request,
+    slot: str = Form(...),
+    title: str = Form(...),
+    target_url: str = Form(...),
+    starts_at_ms: int = Form(0),
+    ends_at_ms: int = Form(0),
+    is_active: bool = Form(True),
+    media: UploadFile = File(...),
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feed_ready()
+    raw_bytes = await media.read()
+    try:
+        ad, aspect_adjusted = await asyncio.to_thread(
+            repo.create_ad_banner,
+            slot=slot.strip(),
+            title=title,
+            target_url=target_url,
+            raw_media_bytes=raw_bytes,
+            starts_at_ms=starts_at_ms,
+            ends_at_ms=ends_at_ms,
+            is_active=is_active,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(
+        {"ok": True, "ad": ad, "aspect_adjusted": aspect_adjusted},
+        headers=ADMIN_SECURITY_HEADERS,
+    )
+
+
+@app.post("/admin/ads/{ad_id}/toggle")
+async def admin_toggle_ad(
+    request: Request,
+    ad_id: str,
+    body: ToggleActiveRequest,
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feed_ready()
+    ok = await asyncio.to_thread(repo.toggle_ad_banner, ad_id, body.is_active)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Ad not found")
+    return JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.post("/admin/ads/{ad_id}/delete")
+async def admin_delete_ad(request: Request, ad_id: str) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feed_ready()
+    ok = await asyncio.to_thread(repo.delete_ad_banner, ad_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Ad not found")
+    return JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)

@@ -573,4 +573,27 @@
     <string name="mic_disclosure_body">CityZip can listen strictly in RAM (never recorded or uploaded) using an on-device speech model to detect upcoming Metro stations, door-opening side (left/right), and delays—even inside tunnels without GPS.</string>
     <string name="btn_enable_mic">Allow Mic</string>
     <string name="btn_skip_mic">Not Now</string>
+
+    <!-- In-App Updates, Announcements, Ads & Advertise Info -->
+    <string name="ad_label_badge">Ads</string>
+    <string name="external_ad_dialog_title">Leaving CityZip</string>
+    <string name="external_ad_dialog_body">You are about to leave CityZip and open an external website or third-party app. CityZip has no control over and is not responsible for the content, availability, or privacy practices of external destinations.</string>
+    <string name="external_ad_continue">Continue</string>
+    <string name="cancel">Cancel</string>
+    <string name="cd_dismiss">Dismiss</string>
+    <string name="ok_action">OK</string>
+    <string name="open_action">Open</string>
+    <string name="later_action">Later</string>
+    <string name="update_downloaded_prompt">Update downloaded — restart to install</string>
+    <string name="update_restart_btn">Restart</string>
+    <string name="update_available_title">Update Available</string>
+    <string name="update_available_body">A newer version of CityZip is available on Google Play. Please update to continue using the latest transit features.</string>
+    <string name="update_now_btn">Update on Play Store</string>
+    <string name="settings_advertise_section">Business &amp; Ads</string>
+    <string name="settings_advertise_title">Advertise on this app</string>
+    <string name="settings_advertise_sub">Reach Delhi bus &amp; metro commuters</string>
+    <string name="settings_notifications_title">Notification History</string>
+    <string name="settings_notifications_sub">View previous server notices and updates</string>
+    <string name="notifications_history_empty">No announcements received yet.</string>
+    <string name="advertise_screen_title">Advertise on this app</string>
 </resources>

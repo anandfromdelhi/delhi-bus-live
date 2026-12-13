@@ -499,6 +499,68 @@
       .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
       header { position: static; }
     }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label {
+      font-size: 0.74rem;
+      color: var(--muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .field input, .field select, .field textarea {
+      background: var(--card-3);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.84rem;
+      font-family: inherit;
+    }
+    .field textarea { min-height: 74px; resize: vertical; }
+    .btn-primary {
+      background: var(--accent);
+      color: #061322;
+      border-color: transparent;
+      font-weight: 700;
+    }
+    .btn-primary:hover { background: #7dd3fc; color: #061322; }
+    .feed-item {
+      border: 1px solid var(--border);
+      background: rgba(8, 15, 29, 0.72);
+      border-radius: 10px;
+      padding: 11px 13px;
+      margin-top: 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .feed-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .ad-thumb {
+      width: 100%;
+      max-width: 420px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      object-fit: cover;
+      background: #060b14;
+      display: block;
+    }
+    .feed-toast {
+      font-size: 0.8rem;
+      color: #86efac;
+      min-height: 18px;
+    }
   </style>
 </head>
 <body>
@@ -526,6 +588,7 @@
   <nav class="section-nav">
     <a class="nav-pill" href="#sec-live">Live &amp; Overview</a>
     <a class="nav-pill" href="#sec-server">Server Usage &amp; Limits</a>
+    <a class="nav-pill" href="#sec-feed">Notifications &amp; Ads</a>
     <a class="nav-pill" href="#sec-analytics">Users &amp; Transit Analytics</a>
     <a class="nav-pill" href="#sec-issues">Crash &amp; Bug Scanner</a>
   </nav>
@@ -704,6 +767,138 @@
         </thead>
         <tbody id="endpointsBody"></tbody>
       </table>
+    </div>
+  </section>
+
+  <!-- Notifications, Ads & Live App Settings -->
+  <div id="sec-feed" class="section-hdr">
+    <h2>In-App Notifications, Ad Banners &amp; Live Config</h2>
+    <span class="kpi-sub">1 active ad per slot &middot; Auto-resized to 1080&times;270 (Home) &amp; 1080&times;150 (Bottom Bar)</span>
+  </div>
+
+  <section class="card" style="margin-bottom:14px;">
+    <h3>
+      <span>Live App Config &amp; &ldquo;Advertise on this app&rdquo; Screen</span>
+      <span class="feed-toast" id="cfgStatusMsg"></span>
+    </h3>
+    <div class="form-grid">
+      <div class="field" style="grid-column: span 2;">
+        <label for="cfgAdvertiseText">&ldquo;Advertise on this app&rdquo; Screen Text (Plain Text, Live)</label>
+        <textarea id="cfgAdvertiseText" placeholder="email us at mahalaxmiagencydelhi@gmail.com for quotes"></textarea>
+      </div>
+      <div class="field">
+        <label for="cfgMinVersion">Min Supported Version Code (0 = optional)</label>
+        <input id="cfgMinVersion" type="number" min="0" value="0">
+        <div style="margin-top:8px;">
+          <button class="btn btn-primary" id="saveAppConfigBtn" type="button">Save Live Config</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h3>
+        <span>Schedule In-App Notification</span>
+        <span class="feed-toast" id="annStatusMsg"></span>
+      </h3>
+      <div class="form-grid">
+        <div class="field">
+          <label for="annTitle">Title</label>
+          <input id="annTitle" type="text" maxlength="120" placeholder="e.g. Yellow Line Update">
+        </div>
+        <div class="field">
+          <label for="annSeverity">Severity</label>
+          <select id="annSeverity">
+            <option value="info">Info</option>
+            <option value="warning">Warning</option>
+            <option value="critical">Critical</option>
+          </select>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label for="annMessage">Message (Shown on App Open)</label>
+        <textarea id="annMessage" maxlength="600" placeholder="Message shown in the dismissible bottom banner and saved to Settings history."></textarea>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="annRoute">Optional Internal App Link</label>
+          <select id="annRoute">
+            <option value="">None (text only)</option>
+            <option value="HOME">Home Screen</option>
+            <option value="METRO_MAP">Metro Map</option>
+            <option value="METRO_JOURNEY_PLANNER">Metro Navigation Planner</option>
+            <option value="BUS_JOURNEY_PLANNER">Bus Navigation Planner</option>
+            <option value="UPCOMING_BUSES">Upcoming Buses</option>
+            <option value="NEARBY_BUSES">Nearby Buses Map</option>
+            <option value="ROUTE_SEARCH">Route Search</option>
+            <option value="SETTINGS">Settings</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="annActionLabel">Button Label (if link set)</label>
+          <input id="annActionLabel" type="text" maxlength="40" placeholder="e.g. Open Metro">
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="annStartsAt">Start (optional, local time)</label>
+          <input id="annStartsAt" type="datetime-local">
+        </div>
+        <div class="field">
+          <label for="annEndsAt">End (optional, local time)</label>
+          <input id="annEndsAt" type="datetime-local">
+        </div>
+      </div>
+      <button class="btn btn-primary" id="createAnnBtn" type="button">Publish / Schedule Notification</button>
+      <div id="annList" style="margin-top:12px;"></div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <span>Upload &amp; Schedule Ad Banner</span>
+        <span class="feed-toast" id="adStatusMsg"></span>
+      </h3>
+      <div class="form-grid">
+        <div class="field">
+          <label for="adSlot">Placement Slot (Fixed Output Size)</label>
+          <select id="adSlot">
+            <option value="home_top">Home Top Banner (1080 &times; 270 px)</option>
+            <option value="global_bottom">Other Screens Bottom Bar (1080 &times; 150 px)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="adTitle">Campaign Label</label>
+          <input id="adTitle" type="text" maxlength="100" placeholder="e.g. Brand Promo">
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label for="adTargetUrl">Destination URL (https:// or market://)</label>
+        <input id="adTargetUrl" type="url" maxlength="1000" placeholder="https://example.com or market://details?id=...">
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="adFile">Image or Animated GIF (Auto-Resized)</label>
+          <input id="adFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+        </div>
+        <div class="field">
+          <label>Live Aspect Preview</label>
+          <img id="adPreviewImg" class="ad-thumb" style="display:none;max-height:90px;" alt="Ad Preview">
+          <span class="kpi-sub" id="adPreviewHint">Home: 1080&times;270 px (4:1) &middot; Bottom: 1080&times;150 px</span>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="adStartsAt">Start (optional, local time)</label>
+          <input id="adStartsAt" type="datetime-local">
+        </div>
+        <div class="field">
+          <label for="adEndsAt">End (optional, local time)</label>
+          <input id="adEndsAt" type="datetime-local">
+        </div>
+      </div>
+      <button class="btn btn-primary" id="uploadAdBtn" type="button">Upload &amp; Activate Ad</button>
+      <div id="adList" style="margin-top:12px;"></div>
     </div>
   </section>
 
@@ -1191,13 +1386,213 @@
     if (lastData) renderIssues(lastData.issues);
   });
 
-  document.getElementById('refreshBtn').addEventListener('click', loadData);
+  document.getElementById('refreshBtn').addEventListener('click', () => {
+    loadData();
+    loadAppFeedAdmin();
+  });
   document.getElementById('logoutBtn').addEventListener('click', async () => {
     await fetch('/admin/telemetry/logout', { method: 'POST' });
     window.location.reload();
   });
 
+  function dtInputToMs(id) {
+    const val = document.getElementById(id).value;
+    if (!val) return 0;
+    const ms = Date.parse(val);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function fmtTimeMs(ms) {
+    if (!ms) return 'Always';
+    try { return new Date(ms).toLocaleString(); } catch { return String(ms); }
+  }
+
+  function statusBadgeHtml(st) {
+    const cls = st === 'live' ? 'status-healthy' : (st === 'scheduled' ? 'status-warning' : 'badge-bug');
+    return `<span class="status-chip ${cls}">${esc((st || 'paused').toUpperCase())}</span>`;
+  }
+
+  async function loadAppFeedAdmin() {
+    const res = await fetch('/admin/app-feed/overview');
+    if (res.status === 401) { window.location.reload(); return; }
+    if (!res.ok) return;
+    const d = await res.json();
+
+    const cfgEl = document.getElementById('cfgAdvertiseText');
+    if (document.activeElement !== cfgEl) {
+      cfgEl.value = d.config?.advertise_text || '';
+    }
+    const minVerEl = document.getElementById('cfgMinVersion');
+    if (document.activeElement !== minVerEl) {
+      minVerEl.value = d.config?.min_supported_version_code ?? 0;
+    }
+
+    const annList = document.getElementById('annList');
+    const anns = d.announcements || [];
+    if (!anns.length) {
+      annList.innerHTML = '<div class="empty">No announcements yet</div>';
+    } else {
+      annList.innerHTML = anns.map(a => `
+        <div class="feed-item">
+          <div class="feed-head">
+            <div>${statusBadgeHtml(a.live_status)} <strong>${esc(a.title)}</strong> <span class="kpi-sub">(${esc(a.severity)})</span></div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn" onclick="toggleAnnouncement('${esc(a.id)}', ${!a.is_active})">${a.is_active ? 'Pause' : 'Activate'}</button>
+              <button class="btn btn-danger" onclick="deleteAnnouncement('${esc(a.id)}')">Delete</button>
+            </div>
+          </div>
+          <div style="font-size:0.84rem;color:#cbd5e1;">${esc(a.message)}</div>
+          <div class="kpi-sub">
+            Start: ${esc(fmtTimeMs(a.starts_at_ms))} &middot; End: ${a.ends_at_ms ? esc(fmtTimeMs(a.ends_at_ms)) : 'No end'}
+            ${a.action_route ? ` &middot; Action: <strong>${esc(a.action_label)}</strong> &rarr; ${esc(a.action_route)}` : ''}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    const adList = document.getElementById('adList');
+    const ads = d.ads || [];
+    if (!ads.length) {
+      adList.innerHTML = '<div class="empty">No ad banners uploaded yet</div>';
+    } else {
+      adList.innerHTML = ads.map(ad => {
+        const ctr = ad.impressions > 0 ? ((ad.clicks / ad.impressions) * 100).toFixed(1) : '0.0';
+        const slotLabel = ad.slot === 'home_top' ? 'Home Top (1080×270)' : 'Bottom Bar (1080×150)';
+        return `<div class="feed-item">
+          <div class="feed-head">
+            <div>${statusBadgeHtml(ad.live_status)} <strong>${esc(ad.title)}</strong> <span class="kpi-sub">&middot; ${slotLabel}</span></div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn" onclick="toggleAd('${esc(ad.id)}', ${!ad.is_active})">${ad.is_active ? 'Pause' : 'Activate'}</button>
+              <button class="btn btn-danger" onclick="deleteAd('${esc(ad.id)}')">Delete</button>
+            </div>
+          </div>
+          <img class="ad-thumb" src="${esc(ad.media_url)}" alt="${esc(ad.title)}">
+          <div class="kpi-sub mono" style="word-break:break-all;">${esc(ad.target_url)}</div>
+          <div class="kpi-sub">
+            Views: <strong>${ad.impressions}</strong> &middot; Clicks: <strong>${ad.clicks}</strong> (${ctr}% CTR) &middot;
+            ${ad.is_gif ? 'Animated GIF' : 'WebP'} ${ad.width_px}&times;${ad.height_px}px
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+
+  document.getElementById('saveAppConfigBtn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('cfgStatusMsg');
+    statusEl.textContent = 'Saving...';
+    const res = await fetch('/admin/app-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        advertise_text: document.getElementById('cfgAdvertiseText').value,
+        min_supported_version_code: parseInt(document.getElementById('cfgMinVersion').value || '0', 10) || 0,
+      })
+    });
+    statusEl.textContent = res.ok ? 'Saved live' : 'Error saving';
+    await loadAppFeedAdmin();
+  });
+
+  document.getElementById('createAnnBtn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('annStatusMsg');
+    statusEl.textContent = 'Saving...';
+    const res = await fetch('/admin/announcements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: document.getElementById('annTitle').value,
+        message: document.getElementById('annMessage').value,
+        severity: document.getElementById('annSeverity').value,
+        action_route: document.getElementById('annRoute').value,
+        action_label: document.getElementById('annActionLabel').value,
+        starts_at_ms: dtInputToMs('annStartsAt'),
+        ends_at_ms: dtInputToMs('annEndsAt'),
+        is_active: true,
+      })
+    });
+    if (res.ok) {
+      document.getElementById('annTitle').value = '';
+      document.getElementById('annMessage').value = '';
+      document.getElementById('annActionLabel').value = '';
+      statusEl.textContent = 'Saved';
+      await loadAppFeedAdmin();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      statusEl.textContent = err.detail || 'Error';
+    }
+  });
+
+  document.getElementById('adFile').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    const img = document.getElementById('adPreviewImg');
+    const slot = document.getElementById('adSlot').value;
+    if (!file) { img.style.display = 'none'; return; }
+    img.src = URL.createObjectURL(file);
+    img.style.aspectRatio = slot === 'home_top' ? '4 / 1' : '1080 / 150';
+    img.style.display = 'block';
+  });
+
+  document.getElementById('uploadAdBtn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('adStatusMsg');
+    const fileInput = document.getElementById('adFile');
+    if (!fileInput.files || !fileInput.files[0]) {
+      statusEl.textContent = 'Select image/GIF first';
+      return;
+    }
+    statusEl.textContent = 'Resizing & uploading...';
+    const fd = new FormData();
+    fd.append('slot', document.getElementById('adSlot').value);
+    fd.append('title', document.getElementById('adTitle').value);
+    fd.append('target_url', document.getElementById('adTargetUrl').value);
+    fd.append('starts_at_ms', String(dtInputToMs('adStartsAt')));
+    fd.append('ends_at_ms', String(dtInputToMs('adEndsAt')));
+    fd.append('is_active', 'true');
+    fd.append('media', fileInput.files[0]);
+
+    const res = await fetch('/admin/ads', { method: 'POST', body: fd });
+    if (res.ok) {
+      const out = await res.json();
+      document.getElementById('adTitle').value = '';
+      document.getElementById('adTargetUrl').value = '';
+      fileInput.value = '';
+      document.getElementById('adPreviewImg').style.display = 'none';
+      statusEl.textContent = out.aspect_adjusted ? 'Uploaded (auto-cropped to fit)' : 'Uploaded & active';
+      await loadAppFeedAdmin();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      statusEl.textContent = err.detail || 'Upload failed';
+    }
+  });
+
+  async function toggleAnnouncement(id, active) {
+    await fetch(`/admin/announcements/${encodeURIComponent(id)}/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: active })
+    });
+    await loadAppFeedAdmin();
+  }
+
+  async function deleteAnnouncement(id) {
+    await fetch(`/admin/announcements/${encodeURIComponent(id)}/delete`, { method: 'POST' });
+    await loadAppFeedAdmin();
+  }
+
+  async function toggleAd(id, active) {
+    await fetch(`/admin/ads/${encodeURIComponent(id)}/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: active })
+    });
+    await loadAppFeedAdmin();
+  }
+
+  async function deleteAd(id) {
+    await fetch(`/admin/ads/${encodeURIComponent(id)}/delete`, { method: 'POST' });
+    await loadAppFeedAdmin();
+  }
+
   loadData();
+  loadAppFeedAdmin();
   setInterval(() => {
     if (!document.hidden) loadData();
   }, 15000);

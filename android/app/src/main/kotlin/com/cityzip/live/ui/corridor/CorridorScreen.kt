@@ -25,10 +25,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -110,6 +117,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -126,6 +134,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cityzip.live.APP_PREFS_NAME
 import com.cityzip.live.R
+import com.cityzip.live.feed.AppAdBannerDto
+import com.cityzip.live.feed.AppFeedManager
+import com.cityzip.live.feed.AppFeedUiState
 import com.cityzip.live.localizedBusTypeLabel
 import com.cityzip.live.localizedFuelLabel
 import com.cityzip.live.localizedTowardsLabel
@@ -149,6 +160,7 @@ import com.cityzip.live.model.RouteStopDetailDto
 import com.cityzip.live.model.SampleCorridorData
 import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.model.StopDto
+import com.cityzip.live.model.TransitMode
 import com.cityzip.live.model.WatchedBusAlarm
 import com.cityzip.live.ui.journey.JourneyEndScreen
 import com.cityzip.live.ui.journey.JourneyTrackScreen
@@ -184,10 +196,14 @@ import kotlinx.coroutines.launch
 fun CorridorRoute(
     viewModel: CorridorViewModel = viewModel(),
     metroViewModel: MetroViewModel = viewModel(),
+    playUpdateReadyToInstall: Boolean = false,
+    onRestartToInstallUpdate: () -> Unit = {},
+    onDismissPlayUpdateBanner: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val metroState by metroViewModel.uiState.collectAsStateWithLifecycle()
+    val appFeedState by AppFeedManager.state.collectAsStateWithLifecycle()
     var pendingGpsUserTap by remember { mutableStateOf(false) }
     var pendingNearbyGpsTap by remember { mutableStateOf(false) }
     var pendingMetroGpsTap by remember { mutableStateOf(false) }
@@ -300,6 +316,7 @@ fun CorridorRoute(
         if (state.hasLocationPermission) {
             viewModel.fetchViaGps(autoSelectIfEmpty = true, showResults = false)
         }
+        AppFeedManager.refreshIfStaleAsync(context, state.serverUrl)
     }
 
     if (!state.showSettingsScreen && !state.showAboutScreen) {
@@ -584,6 +601,17 @@ fun CorridorRoute(
                 }
             }
         },
+        appFeedState = appFeedState,
+        onRefreshAppFeed = { AppFeedManager.refreshIfStaleAsync(context, state.serverUrl, force = true) },
+        onDismissAnnouncement = { annId -> AppFeedManager.dismissAnnouncement(context, annId) },
+        onAdImpression = { adId -> AppFeedManager.recordAdImpression(state.serverUrl, adId) },
+        onAdOpenConfirmed = { ad ->
+            AppFeedManager.recordAdClick(state.serverUrl, ad.id)
+            AppFeedManager.openExternalDestination(context, ad.targetUrl)
+        },
+        playUpdateReadyToInstall = playUpdateReadyToInstall,
+        onRestartToInstallUpdate = onRestartToInstallUpdate,
+        onDismissPlayUpdateBanner = onDismissPlayUpdateBanner,
     )
 
     val disclosureAction = pendingDisclosureAction
@@ -794,7 +822,62 @@ fun CorridorScreen(
     onBackFromRouteDetails: () -> Unit = {},
     onBackFromRouteMap: () -> Unit = {},
     onLaunchJourneyFromPlanner: () -> Unit = {},
+    appFeedState: AppFeedUiState = AppFeedUiState(),
+    onRefreshAppFeed: () -> Unit = {},
+    onDismissAnnouncement: (String) -> Unit = {},
+    onAdImpression: (String) -> Unit = {},
+    onAdOpenConfirmed: (AppAdBannerDto) -> Unit = {},
+    playUpdateReadyToInstall: Boolean = false,
+    onRestartToInstallUpdate: () -> Unit = {},
+    onDismissPlayUpdateBanner: () -> Unit = {},
 ) {
+    val navigateInternalRoute: (String) -> Unit = { route ->
+        onCloseAbout()
+        onCloseSettings()
+        when (route) {
+            "HOME" -> onOpenHome()
+            "UPCOMING_BUSES" -> onOpenTile1()
+            "NEARBY_BUSES" -> onOpenTile2()
+            "ROUTE_SEARCH" -> onOpenTile3()
+            "BUS_JOURNEY_PLANNER" -> onOpenTile4()
+            "METRO_MAP" -> onOpenTile5()
+            "METRO_JOURNEY_PLANNER" -> onOpenTile6MetroNav()
+            "SETTINGS" -> onOpenSettings()
+            else -> onOpenHome()
+        }
+    }
+
+    val density = LocalDensity.current
+    val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
+    val isLiveNavScreen = state.step == AppStep.JOURNEY_TRACK ||
+        (state.step == AppStep.METRO_JOURNEY_RESULT &&
+            state.activeJourneySession?.transitMode == TransitMode.METRO)
+    val showBottomAdBar = appFeedState.globalBottomAd != null &&
+        !isKeyboardOpen &&
+        !state.showAboutScreen &&
+        state.step != AppStep.HOME &&
+        !isLiveNavScreen &&
+        state.step != AppStep.JOURNEY_END &&
+        state.activeSetupField == null &&
+        metroState.activePlannerField == null
+    val activeAnnouncement = appFeedState.activeAnnouncement
+    val hasBottomDock = playUpdateReadyToInstall || activeAnnouncement != null || showBottomAdBar
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(
+                    if (hasBottomDock) {
+                        Modifier.consumeWindowInsets(
+                            WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
     when {
         state.showAboutScreen -> {
             AboutAppScreen(onBack = onCloseAbout)
@@ -812,6 +895,11 @@ fun CorridorScreen(
                 defaultMetroViewMode = state.defaultMetroViewMode,
                 defaultDelhiMap3dNav = state.defaultDelhiMap3dNav,
                 preArrivalAlertLeadSec = state.preArrivalAlertLeadSec,
+                advertiseText = appFeedState.advertiseText,
+                isFeedLoading = appFeedState.isLoading,
+                announcementHistory = appFeedState.announcementHistory,
+                onRefreshFeed = onRefreshAppFeed,
+                onAnnouncementAction = navigateInternalRoute,
                 onSelectThemeMode = onSelectThemeMode,
                 onSelectAppLanguage = onSelectAppLanguage,
                 onSelectJourneyAlertMode = onSelectJourneyAlertMode,
@@ -859,6 +947,10 @@ fun CorridorScreen(
                     onOpenTile3()
                     onRouteSearchQueryChanged(scanned)
                 },
+                homeTopAd = appFeedState.homeTopAd,
+                resolveAdMediaUrl = appFeedState::resolveMediaUrl,
+                onAdImpression = onAdImpression,
+                onAdOpenConfirmed = onAdOpenConfirmed,
             )
         }
         state.step == AppStep.ROUTE_SETUP -> {
@@ -1071,6 +1163,40 @@ fun CorridorScreen(
                 )
             } else {
                 onMetroOpenJourneyPlanner()
+            }
+        }
+    }
+        }
+
+        if (hasBottomDock) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .navigationBarsPadding(),
+            ) {
+                if (playUpdateReadyToInstall) {
+                    PlayUpdateReadyBanner(
+                        onRestartToInstall = onRestartToInstallUpdate,
+                        onDismiss = onDismissPlayUpdateBanner,
+                    )
+                }
+                if (activeAnnouncement != null) {
+                    BottomAnnouncementBanner(
+                        announcement = activeAnnouncement,
+                        onDismiss = onDismissAnnouncement,
+                        onInternalAction = navigateInternalRoute,
+                    )
+                }
+                val bottomAd = appFeedState.globalBottomAd
+                if (showBottomAdBar && bottomAd != null) {
+                    BottomCompactAdBar(
+                        ad = bottomAd,
+                        mediaUrl = appFeedState.resolveMediaUrl(bottomAd.mediaUrl),
+                        onImpression = onAdImpression,
+                        onOpenConfirmed = onAdOpenConfirmed,
+                    )
+                }
             }
         }
     }

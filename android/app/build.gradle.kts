@@ -136,4 +136,12 @@ dependencies {
 
   // Bundled Offline Bilingual (EN + HI) ASR via Sherpa-ONNX
   implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+
+  // Play Store In-App Updates (Flexible/Immediate)
+  implementation(libs.play.app.update.ktx)
+
+  // Async image & animated GIF banners
+  implementation(libs.coil.compose)
+  implementation(libs.coil.gif)
+  implementation(libs.coil.network.okhttp)
 }
