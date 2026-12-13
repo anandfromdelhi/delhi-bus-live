@@ -1,5 +1,6 @@
 package com.cityzip.live.ui.corridor
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -58,6 +60,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import com.cityzip.live.ui.scanner.OcrScanMode
+import com.cityzip.live.ui.scanner.OcrScannerDialog
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -84,6 +89,26 @@ fun RouteSearchScreen(
     onSelectRoute: (RouteSearchItemDto) -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val uiPrefs = remember { context.getSharedPreferences("cityzip_ui_prefs", Context.MODE_PRIVATE) }
+    var showScanTip by remember { mutableStateOf(!uiPrefs.getBoolean("seen_scan_bus_tip", false)) }
+    var showScanner by remember { mutableStateOf(false) }
+
+    if (showScanner) {
+        OcrScannerDialog(
+            mode = OcrScanMode.BUS_ROUTE,
+            onResultSelected = { scanned ->
+                showScanner = false
+                if (showScanTip) {
+                    showScanTip = false
+                    uiPrefs.edit().putBoolean("seen_scan_bus_tip", true).apply()
+                }
+                onQueryChanged(scanned)
+            },
+            onDismiss = { showScanner = false },
+        )
+    }
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -114,9 +139,26 @@ fun RouteSearchScreen(
                     placeholder = { Text(stringResource(R.string.route_search_hint)) },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
-                        if (state.routeSearchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onQueryChanged("") }) {
-                                Icon(Icons.Filled.Close, contentDescription = null)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (state.routeSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onQueryChanged("") }) {
+                                    Icon(Icons.Filled.Close, contentDescription = null)
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (showScanTip) {
+                                        showScanTip = false
+                                        uiPrefs.edit().putBoolean("seen_scan_bus_tip", true).apply()
+                                    }
+                                    showScanner = true
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DocumentScanner,
+                                    contentDescription = stringResource(R.string.cd_scan_bus_board),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                     },
@@ -126,6 +168,44 @@ fun RouteSearchScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                 )
+                if (showScanTip) {
+                    Surface(
+                        onClick = {
+                            showScanTip = false
+                            uiPrefs.edit().putBoolean("seen_scan_bus_tip", true).apply()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DocumentScanner,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.scan_tip_bus_board),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.cd_close),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
                 if (state.isSearchingRoutes) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }

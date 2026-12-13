@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsSubway
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.SwapVert
@@ -43,7 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cityzip.live.R
 import com.cityzip.live.model.MetroSchematicStationDto
+import com.cityzip.live.ui.scanner.OcrScanMode
+import com.cityzip.live.ui.scanner.OcrScannerDialog
 
 @Composable
 fun MetroJourneyPlannerScreen(
@@ -71,6 +77,39 @@ fun MetroJourneyPlannerScreen(
     onBack: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
+    var scanTargetField by remember { mutableStateOf<MetroPlannerField?>(null) }
+
+    if (scanTargetField != null) {
+        val target = scanTargetField!!
+        val allStations = state.schematic?.stations.orEmpty()
+        OcrScannerDialog(
+            mode = OcrScanMode.METRO_STATION,
+            metroStations = allStations,
+            onResultSelected = { scanned ->
+                scanTargetField = null
+                val exactStation = allStations.firstOrNull { it.name.equals(scanned, ignoreCase = true) }
+                when (target) {
+                    MetroPlannerField.FROM -> {
+                        if (exactStation != null) {
+                            onSelectFromStation(exactStation)
+                        } else {
+                            onFromQueryChanged(scanned)
+                            onSetActiveField(MetroPlannerField.FROM)
+                        }
+                    }
+                    MetroPlannerField.TO -> {
+                        if (exactStation != null) {
+                            onSelectToStation(exactStation)
+                        } else {
+                            onToQueryChanged(scanned)
+                            onSetActiveField(MetroPlannerField.TO)
+                        }
+                    }
+                }
+            },
+            onDismiss = { scanTargetField = null },
+        )
+    }
 
     BackHandler(enabled = state.activePlannerField != null) {
         focusManager.clearFocus()
@@ -154,9 +193,18 @@ fun MetroJourneyPlannerScreen(
                                 )
                             },
                             trailingIcon = {
-                                if (state.fromQuery.isNotEmpty()) {
-                                    IconButton(onClick = { onFromQueryChanged("") }) {
-                                        Icon(Icons.Filled.Close, contentDescription = null)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (state.fromQuery.isNotEmpty()) {
+                                        IconButton(onClick = { onFromQueryChanged("") }) {
+                                            Icon(Icons.Filled.Close, contentDescription = null)
+                                        }
+                                    }
+                                    IconButton(onClick = { scanTargetField = MetroPlannerField.FROM }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DocumentScanner,
+                                            contentDescription = stringResource(R.string.cd_scan_metro_sign),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
                                 }
                             },
@@ -208,9 +256,18 @@ fun MetroJourneyPlannerScreen(
                             )
                         },
                         trailingIcon = {
-                            if (state.toQuery.isNotEmpty()) {
-                                IconButton(onClick = { onToQueryChanged("") }) {
-                                    Icon(Icons.Filled.Close, contentDescription = null)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (state.toQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onToQueryChanged("") }) {
+                                        Icon(Icons.Filled.Close, contentDescription = null)
+                                    }
+                                }
+                                IconButton(onClick = { scanTargetField = MetroPlannerField.TO }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DocumentScanner,
+                                        contentDescription = stringResource(R.string.cd_scan_metro_sign),
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                    )
                                 }
                             }
                         },

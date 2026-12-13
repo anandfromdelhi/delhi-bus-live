@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Settings
@@ -68,6 +69,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cityzip.live.R
+import com.cityzip.live.ui.scanner.OcrScanMode
+import com.cityzip.live.ui.scanner.OcrScannerDialog
 import com.cityzip.live.model.SavedTripPair
 import com.cityzip.live.ui.theme.Celadon
 import com.cityzip.live.ui.theme.DeepGreenAccent
@@ -96,6 +99,7 @@ fun HomeScreen(
     onLaunchTripPair: (SavedTripPair) -> Unit,
     onResumeJourney: () -> Unit,
     onOpenSettings: () -> Unit,
+    onScanBusResult: (String) -> Unit = {},
 ) {
     val tiles = listOf(
         HomeTileSpec(
@@ -137,8 +141,20 @@ fun HomeScreen(
 
     var expandedTile by remember { mutableStateOf<HomeTileSpec?>(null) }
     var displayedTile by remember { mutableStateOf<HomeTileSpec?>(null) }
+    var showBusScanner by remember { mutableStateOf(false) }
     if (expandedTile != null) {
         displayedTile = expandedTile
+    }
+
+    if (showBusScanner) {
+        OcrScannerDialog(
+            mode = OcrScanMode.BUS_ROUTE,
+            onResultSelected = { scanned ->
+                showBusScanner = false
+                onScanBusResult(scanned)
+            },
+            onDismiss = { showBusScanner = false },
+        )
     }
 
     BackHandler(enabled = expandedTile != null) {
@@ -177,11 +193,44 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(
-                                imageVector = Icons.Filled.Settings,
-                                contentDescription = stringResource(R.string.cd_settings),
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Surface(
+                                onClick = { showBusScanner = true },
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                                ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DocumentScanner,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.scan_bus_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = onOpenSettings) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = stringResource(R.string.cd_settings),
+                                )
+                            }
                         }
                     }
 

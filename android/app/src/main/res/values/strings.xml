@@ -128,6 +128,12 @@
     <string name="label_last_stop">Last stop: </string>
     <string name="alarm_active_btn">Alarm active • alerts 1 stop earlier (even locked)</string>
     <string name="alarm_set_btn">Alert me 1 stop before my stop (works if locked)</string>
+    <string name="btn_map_short">Map</string>
+    <string name="btn_alert_short">Stop Alert</string>
+    <string name="btn_alert_active_short">Alert On</string>
+    <string name="eta_approx_min">~%1$d min</string>
+    <string name="arriving_now_short">Arriving now</string>
+    <string name="eta_clock_dist_fmt">%1$s • %2$s km</string>
     <string name="btn_buy_ticket_whatsapp">Buy Ticket on WhatsApp</string>
     <string name="header_full_route">Full Route (%1$s stops)</string>
     <string name="badge_bus_here">BUS HERE</string>
@@ -376,7 +382,7 @@
 
     <!-- Tile 3: Bus Route Search & Details -->
     <string name="route_search_title">Search Bus Route</string>
-    <string name="route_search_hint">Type route number (e.g. 502, 741, OMS)</string>
+    <string name="route_search_hint">Route number, stop, or scan bus</string>
     <string name="route_search_popular">Popular Routes</string>
     <string name="route_search_empty">Type any Delhi bus route number above to inspect its stops, timings, and live buses.</string>
     <string name="route_search_no_match">No bus routes found matching \"%1$s\".</string>
@@ -426,8 +432,8 @@
     <string name="metro_set_as_start">Start From Here</string>
     <string name="metro_set_as_dest">Go Here</string>
     <string name="metro_journey_planner_title">Plan Metro Journey</string>
-    <string name="metro_from_hint">Starting station</string>
-    <string name="metro_to_hint">Destination station</string>
+    <string name="metro_from_hint">Starting station or scan sign</string>
+    <string name="metro_to_hint">Destination station or scan sign</string>
     <string name="metro_nearest_gps">Nearest Metro (GPS)</string>
     <string name="metro_submit_journey">Find Metro Routes</string>
     <string name="metro_view_track">Track</string>
@@ -441,4 +447,18 @@
     <string name="metro_changes_fmt">%1$d change(s)</string>
     <string name="metro_dest_exits_header">Exit Gates at %1$s</string>
     <string name="metro_entry_gates_header">Entry Gates at %1$s</string>
+
+    <!-- Offline OCR Scanner -->
+    <string name="scan_bus_label">Scan Bus</string>
+    <string name="scan_prompt_bus_board">Point at a bus route board or stop sign</string>
+    <string name="scan_prompt_metro_sign">Point at a metro station sign</string>
+    <string name="scan_tip_bus_board">Tip: Tap the scan icon to read a bus board or stop sign offline</string>
+    <string name="scan_camera_permission_msg">Camera access is needed to scan bus boards and station signs offline.</string>
+    <string name="scan_grant_camera">Allow Camera</string>
+    <string name="scan_detected_matches">Tap a match to select:</string>
+    <string name="scan_scanning_hint">Align text inside the frame…</string>
+    <string name="cd_scan_bus_board">Scan bus board</string>
+    <string name="cd_scan_metro_sign">Scan metro station sign</string>
+    <string name="cd_toggle_flash">Toggle flashlight</string>
+    <string name="cd_close">Close</string>
 </resources>

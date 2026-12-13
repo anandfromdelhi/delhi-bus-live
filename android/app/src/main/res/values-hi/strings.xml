@@ -128,6 +128,12 @@
     <string name="label_last_stop">आखिरी स्टॉप: </string>
     <string name="alarm_active_btn">अलार्म चालू • 1 स्टॉप पहले अलर्ट (लॉक पर भी)</string>
     <string name="alarm_set_btn">मेरे स्टॉप से 1 स्टॉप पहले अलर्ट करें (लॉक पर भी)</string>
+    <string name="btn_map_short">मैप</string>
+    <string name="btn_alert_short">अलर्ट</string>
+    <string name="btn_alert_active_short">अलर्ट चालू</string>
+    <string name="eta_approx_min">~%1$d मिनट</string>
+    <string name="arriving_now_short">अभी पहुँच रही है</string>
+    <string name="eta_clock_dist_fmt">%1$s • %2$s किमी</string>
     <string name="btn_buy_ticket_whatsapp">WhatsApp पर टिकट खरीदें</string>
     <string name="header_full_route">पूरा रूट (%1$s स्टॉप)</string>
     <string name="badge_bus_here">बस यहाँ</string>
@@ -376,7 +382,7 @@
 
     <!-- Tile 3: Bus Route Search & Details -->
     <string name="route_search_title">बस रूट खोजें</string>
-    <string name="route_search_hint">रूट नंबर लिखें (जैसे 502, 741, OMS)</string>
+    <string name="route_search_hint">रूट नंबर, स्टॉप लिखें या बस स्कैन करें</string>
     <string name="route_search_popular">लोकप्रिय रूट</string>
     <string name="route_search_empty">स्टॉप, समय और लाइव बसें देखने के लिए ऊपर कोई भी बस रूट नंबर लिखें।</string>
     <string name="route_search_no_match">\"%1$s\" से मिलता कोई बस रूट नहीं मिला।</string>
@@ -426,8 +432,8 @@
     <string name="metro_set_as_start">यहाँ से शुरू करें</string>
     <string name="metro_set_as_dest">यहाँ जाएँ</string>
     <string name="metro_journey_planner_title">मेट्रो यात्रा प्लान करें</string>
-    <string name="metro_from_hint">शुरुआती स्टेशन</string>
-    <string name="metro_to_hint">गंतव्य स्टेशन</string>
+    <string name="metro_from_hint">शुरुआती स्टेशन या साइन स्कैन करें</string>
+    <string name="metro_to_hint">गंतव्य स्टेशन या साइन स्कैन करें</string>
     <string name="metro_nearest_gps">नज़दीकी मेट्रो (GPS)</string>
     <string name="metro_submit_journey">मेट्रो रूट खोजें</string>
     <string name="metro_view_track">ट्रैक</string>
@@ -441,4 +447,18 @@
     <string name="metro_changes_fmt">%1$d बदलाव</string>
     <string name="metro_dest_exits_header">%1$s के एग्ज़िट गेट</string>
     <string name="metro_entry_gates_header">%1$s के एंट्री गेट</string>
+
+    <!-- Offline OCR Scanner -->
+    <string name="scan_bus_label">बस स्कैन</string>
+    <string name="scan_prompt_bus_board">बस के रूट बोर्ड या स्टॉप साइन की ओर कैमरा रखें</string>
+    <string name="scan_prompt_metro_sign">मेट्रो स्टेशन के बोर्ड की ओर कैमरा रखें</string>
+    <string name="scan_tip_bus_board">टिप: बस बोर्ड या स्टॉप साइन ऑफ़लाइन पढ़ने के लिए स्कैन आइकन दबाएँ</string>
+    <string name="scan_camera_permission_msg">बस बोर्ड और स्टेशन साइन ऑफ़लाइन स्कैन करने के लिए कैमरा अनुमति आवश्यक है।</string>
+    <string name="scan_grant_camera">कैमरा अनुमति दें</string>
+    <string name="scan_detected_matches">चुनने के लिए परिणाम पर टैप करें:</string>
+    <string name="scan_scanning_hint">टेक्स्ट को फ्रेम के अंदर रखें…</string>
+    <string name="cd_scan_bus_board">बस बोर्ड स्कैन करें</string>
+    <string name="cd_scan_metro_sign">मेट्रो स्टेशन साइन स्कैन करें</string>
+    <string name="cd_toggle_flash">फ्लैशलाइट चालू/बंद करें</string>
+    <string name="cd_close">बंद करें</string>
 </resources>

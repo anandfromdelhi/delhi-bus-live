@@ -573,6 +573,10 @@ fun CorridorScreen(
                 onLaunchTripPair = onLaunchTripPair,
                 onResumeJourney = onResumeJourney,
                 onOpenSettings = onOpenSettings,
+                onScanBusResult = { scanned ->
+                    onOpenTile3()
+                    onRouteSearchQueryChanged(scanned)
+                },
             )
         }
         state.step == AppStep.ROUTE_SETUP -> {
@@ -3176,106 +3180,100 @@ internal fun BusDetailsSheetContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "banner") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(150.dp)
-                    .clip(RoundedCornerShape(16.dp)),
+        item(key = "compact_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Image(
                     painter = painterResource(id = drawableRes),
                     contentDescription = busTypeLabel,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .size(width = 64.dp, height = 46.dp)
+                        .clip(RoundedCornerShape(10.dp)),
                 )
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isAc) SkyBlueLight else PinkOrchid,
-                    ) {
-                        Text(
-                            text = acLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = DeepInk,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (rawFuelType.equals("Electric", ignoreCase = true)) Celadon else Periwinkle,
-                    ) {
-                        Text(
-                            text = fuelType,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = DeepInk,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = DeepInk.copy(alpha = 0.78f),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp),
-                ) {
-                    Text(
-                        text = "$busTypeLabel • ${bus.vehicleId}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
-
-        item(key = "route_header") {
-            // Route number + Last Stop in full
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = when (busType) {
-                        "blue_electric" -> ElectricAqua
-                        "green_devi" -> Celadon
-                        "orange_cluster" -> PinkOrchid
-                        else -> SoftCyan
-                    },
-                ) {
-                    Text(
-                        text = bus.routeNumber,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = DeepInk,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.route_header_fmt, bus.routeNumber, lastStopFull),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                Column(
                     modifier = Modifier.weight(1f),
-                )
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = when (busType) {
+                                "blue_electric" -> ElectricAqua
+                                "green_devi" -> Celadon
+                                "orange_cluster" -> PinkOrchid
+                                else -> SoftCyan
+                            },
+                        ) {
+                            Text(
+                                text = bus.routeNumber,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DeepInk,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        Text(
+                            text = "→ $lastStopFull",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = "$busTypeLabel • ${bus.vehicleId}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isAc) SkyBlueLight else PinkOrchid,
+                        ) {
+                            Text(
+                                text = acLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepInk,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (rawFuelType.equals("Electric", ignoreCase = true)) Celadon else Periwinkle,
+                        ) {
+                            Text(
+                                text = fuelType,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepInk,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
 
         item(key = "live_info") {
-            // Key live info + Arrival Alarm toggle
+            // Hero ETA strip + concise live location + single-row action bar
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -3283,151 +3281,208 @@ internal fun BusDetailsSheetContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val enRoute = stringResource(R.string.label_en_route)
-                    val stopsAwaySuffix = if (stopsAway != null) {
-                        stringResource(R.string.fmt_stops_away, stopsAway)
-                    } else {
-                        ""
-                    }
-                    InfoLineRow(
-                        icon = Icons.Filled.DirectionsBus,
-                        iconTint = MaterialTheme.colorScheme.primary,
-                        label = stringResource(
-                            if (useExpectedBusLocation) R.string.label_expected_near else R.string.label_last_seen_near
-                        ),
-                        value = currentNearStop.ifBlank { enRoute } + stopsAwaySuffix,
-                    )
-                    if (showEtaToStop) {
-                        InfoLineRow(
-                            icon = Icons.Filled.AccessTime,
-                            iconTint = DeepGreenAccent,
-                            label = stringResource(R.string.label_time_to_stop),
-                            value = if (etaMin == 0) {
-                                stringResource(R.string.val_arriving_now, distKm.toString())
-                            } else {
-                                stringResource(R.string.val_eta_clock, etaMin, arrivalClock, distKm.toString())
-                            },
-                        )
-                    }
-                    InfoLineRow(
-                        icon = Icons.Filled.Update,
-                        iconTint = DeepBlueAccent,
-                        label = stringResource(R.string.label_location_updated),
-                        value = locationUpdatedText,
-                    )
-                    InfoLineRow(
-                        icon = Icons.Filled.Flag,
-                        iconTint = DeepOrchidAccent,
-                        label = stringResource(R.string.label_last_stop),
-                        value = lastStopFull,
-                    )
-
-                    if (onOpenMapView != null) {
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenMapView()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp),
-                        ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        if (showEtaToStop) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (etaMin == 0) {
+                                        stringResource(R.string.arriving_now_short)
+                                    } else {
+                                        stringResource(R.string.eta_approx_min, etaMin)
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = DeepGreenAccent,
+                                )
+                                Text(
+                                    text = stringResource(R.string.eta_clock_dist_fmt, arrivalClock, distKm.toString()),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Map,
+                                    imageVector = Icons.Filled.DirectionsBus,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
-                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(R.string.btn_map_view),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = currentNearStop.ifBlank { enRoute },
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (stopsAway != null) {
+                                Text(
+                                    text = stringResource(R.string.watch_stops_away, stopsAway),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Update,
+                                    contentDescription = null,
+                                    tint = DeepBlueAccent,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = locationUpdatedText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
 
-                    if (showAlarmButton) {
+                    if (showEtaToStop) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                        InfoLineRow(
+                            icon = Icons.Filled.DirectionsBus,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            label = stringResource(
+                                if (useExpectedBusLocation) R.string.label_expected_near else R.string.label_last_seen_near
+                            ),
+                            value = currentNearStop.ifBlank { enRoute },
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (onOpenMapView != null) {
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenMapView()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Map,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.btn_map_short),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (showAlarmButton) {
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleAlarm()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isWatched) Celadon else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isWatched) DeepGreenAccent else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (isWatched) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                        contentDescription = null,
+                                        tint = if (isWatched) DeepGreenAccent else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(
+                                            if (isWatched) R.string.btn_alert_active_short else R.string.btn_alert_short
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isWatched) DeepInk else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleAlarm()
+                                showWhatsAppTicketDialog = true
                             },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isWatched) Celadon else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isWatched) DeepGreenAccent else MaterialTheme.colorScheme.outlineVariant,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp),
+                            color = SoftCyan.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.55f)),
+                            modifier = Modifier.weight(1f),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
                                 Icon(
-                                    imageVector = if (isWatched) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                    imageVector = Icons.Filled.ConfirmationNumber,
                                     contentDescription = null,
-                                    tint = if (isWatched) DeepGreenAccent else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(17.dp),
+                                    tint = DeepGreenAccent,
+                                    modifier = Modifier.size(15.dp),
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = stringResource(
-                                        if (isWatched) R.string.alarm_active_btn else R.string.alarm_set_btn
-                                    ),
+                                    text = stringResource(R.string.btn_ticket),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isWatched) DeepInk else MaterialTheme.colorScheme.onSurface,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-                    }
-
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showWhatsAppTicketDialog = true
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = SoftCyan.copy(alpha = 0.35f),
-                        border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ConfirmationNumber,
-                                contentDescription = null,
-                                tint = DeepGreenAccent,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.btn_buy_ticket_whatsapp),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
                         }
                     }
                 }
