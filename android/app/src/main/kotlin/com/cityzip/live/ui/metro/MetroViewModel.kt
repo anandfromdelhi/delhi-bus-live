@@ -90,10 +90,11 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // 2. Refresh silently from backend when connected
+            // 2. Refresh silently from backend when connected (don't downgrade a newer bundled schematic)
             runCatching { api.getMetroSchematic(serverUrl) }
                 .onSuccess { remote ->
-                    if (remote.stations.isNotEmpty()) {
+                    val currentCount = _uiState.value.schematic?.stations?.size ?: 0
+                    if (remote.stations.isNotEmpty() && remote.stations.size >= currentCount) {
                         _uiState.update {
                             it.copy(
                                 schematic = remote,
