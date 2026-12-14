@@ -141,7 +141,7 @@ fun SettingsScreen(
     autoStartBubbleOnJourney: Boolean = true,
     metroMicListenerEnabled: Boolean = true,
     defaultMetroViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
-    defaultDelhiMap3dNav: Boolean = false,
+    defaultDelhiMap3dNav: Boolean = true,
     preArrivalAlertLeadSec: Int = 35,
     advertiseText: String = DEFAULT_ADVERTISE_TEXT,
     isFeedLoading: Boolean = false,

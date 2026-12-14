@@ -142,7 +142,7 @@ fun JourneyTrackScreen(
     session: ActiveJourneySession?,
     destPreAlertEnabled: Boolean = false,
     defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
-    defaultDelhiMap3dNav: Boolean = false,
+    defaultDelhiMap3dNav: Boolean = true,
     isChangeStopSheetOpen: Boolean = false,
     changeStopQuery: String = "",
     changeStopSearchResults: List<StopDto> = emptyList(),

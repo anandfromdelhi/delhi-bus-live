@@ -126,7 +126,7 @@ fun MetroJourneyResultScreen(
     selectedRouteIndex: Int,
     viewMode: MetroJourneyViewMode,
     activeSession: ActiveJourneySession? = null,
-    defaultDelhiMap3dNav: Boolean = false,
+    defaultDelhiMap3dNav: Boolean = true,
     micListenerEnabled: Boolean = true,
     onSelectRouteOption: (Int) -> Unit,
     onSelectViewMode: (MetroJourneyViewMode) -> Unit,
@@ -147,6 +147,13 @@ fun MetroJourneyResultScreen(
         metroSession.metroToStation?.stopId == response.toStation.stopId &&
         (activeRoute == null || metroSession.metroRoute?.routeId == activeRoute.routeId)
     var is3dNavigation by remember(defaultDelhiMap3dNav) { mutableStateOf(defaultDelhiMap3dNav) }
+    var wasLiveNav by remember { mutableStateOf(isLiveNav) }
+    LaunchedEffect(isLiveNav) {
+        if (isLiveNav && !wasLiveNav && defaultDelhiMap3dNav) {
+            is3dNavigation = true
+        }
+        wasLiveNav = isLiveNav
+    }
 
     val passedStationIds = remember(metroSession?.estimate?.currentStopIndex, metroSession?.route) {
         val sess = metroSession ?: return@remember emptySet()
@@ -504,8 +511,6 @@ fun MetroJourneyResultScreen(
                         toStation = response.toStation,
                         currentStationId = if (isLiveNav) currentStationId else null,
                         passedStationIds = if (isLiveNav) passedStationIds else emptySet(),
-                        showStartNavButton = !isLiveNav,
-                        onStartNavigation = { onStartNavigation(activeRoute) },
                         onStationTap = onStationTap,
                     )
                 }
@@ -590,8 +595,6 @@ private fun MetroVerticalTrackView(
     toStation: MetroStationDetailsResponse,
     currentStationId: String? = null,
     passedStationIds: Set<String> = emptySet(),
-    showStartNavButton: Boolean = false,
-    onStartNavigation: () -> Unit = {},
     onStationTap: (String) -> Unit,
 ) {
     LazyColumn(
@@ -599,29 +602,6 @@ private fun MetroVerticalTrackView(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (showStartNavButton) {
-            item {
-                Button(
-                    onClick = onStartNavigation,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DeepGreenAccent,
-                        contentColor = Color.White,
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.metro_start_navigation),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
-            }
-        }
         // Fare & Trip Summary Card
         item {
             Card(

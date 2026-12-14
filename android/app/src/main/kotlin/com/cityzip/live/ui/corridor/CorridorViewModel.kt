@@ -67,6 +67,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 enum class AppStep {
     HOME,
@@ -144,7 +146,7 @@ data class CorridorUiState(
     val autoStartBubbleOnJourney: Boolean = true,
     val metroMicListenerEnabled: Boolean = true,
     val defaultMetroViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
-    val defaultDelhiMap3dNav: Boolean = false,
+    val defaultDelhiMap3dNav: Boolean = true,
     val preArrivalAlertLeadSec: Int = 35,
     val showSettingsScreen: Boolean = false,
     val showAboutScreen: Boolean = false,
@@ -359,7 +361,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             autoStartBubbleOnJourney = prefs.getBoolean(KEY_AUTO_START_BUBBLE, true),
             metroMicListenerEnabled = prefs.getBoolean(KEY_METRO_MIC_LISTENER, true),
             defaultMetroViewMode = resolveDefaultMetroViewMode(),
-            defaultDelhiMap3dNav = prefs.getBoolean(KEY_DEFAULT_DELHI_MAP_3D, false),
+            defaultDelhiMap3dNav = prefs.getBoolean(KEY_DEFAULT_DELHI_MAP_3D, true),
             preArrivalAlertLeadSec = prefs.getInt(KEY_PRE_ARRIVAL_ALERT_LEAD_SEC, 35).coerceIn(15, 90),
         )
     }
@@ -369,6 +371,16 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         val msg = exc.message.orEmpty()
         if (msg.startsWith("HTTP 4")) return false
         return true
+    }
+
+    private fun extractHttpErrorDetail(exc: Throwable): String? {
+        val msg = exc.message.orEmpty()
+        if (!msg.startsWith("HTTP 4")) return null
+        val body = msg.substringAfter(": ", "").trim()
+        if (body.isEmpty()) return null
+        return runCatching {
+            json.parseToJsonElement(body).jsonObject["detail"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: body.takeIf { !it.startsWith("{") }
     }
 
     fun checkServerConnectivity() {
@@ -636,14 +648,16 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectOriginStop(stop: StopDto, advanceToDestination: Boolean = false) {
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val originChanged = state.corridors?.origin?.stopId != stop.stopId
+            state.copy(
                 selectedOriginStop = stop,
                 originInputQuery = stop.name,
                 originSearchResults = emptyList(),
                 isOriginGpsResultsVisible = false,
                 isOriginSearching = false,
                 reachableDestStops = emptyList(),
+                corridors = if (originChanged) null else state.corridors,
                 activeSetupField = if (advanceToDestination) SetupField.DESTINATION else null,
                 activeDestIndex = 0,
                 errorMessage = null,
@@ -1450,7 +1464,11 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     ) {
         clearWatchedAlarm()
         val state = _uiState.value
-        val origin = state.corridors?.origin ?: state.selectedOriginStop
+        val origin = if (returnStep == AppStep.JOURNEY_PLANNER) {
+            state.selectedOriginStop
+        } else {
+            state.corridors?.origin ?: state.selectedOriginStop
+        }
         val matchedTargets = if (targetStop != null) {
             listOf(DestinationInput(query = targetStop.name, selectedStop = targetStop))
         } else {
@@ -1529,11 +1547,18 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 val fallbackDest = matchedTargets.first().query
                 launchJourneyService(chosen, origin.name, chosen.stops.lastOrNull()?.name ?: fallbackDest)
             } catch (e: Exception) {
+                val httpDetail = extractHttpErrorDetail(e)
                 _uiState.update {
                     it.copy(
                         isLoadingJourneyRoute = false,
                         isServerUnavailable = if (isConnectivityFailure(e)) true else it.isServerUnavailable,
-                        journeyError = if (isConnectivityFailure(e)) null else lCtx().getString(R.string.err_could_not_load_journey),
+                        journeyError = when {
+                            isConnectivityFailure(e) -> null
+                            !httpDetail.isNullOrBlank() -> httpDetail
+                            e.message?.startsWith("HTTP 404") == true ->
+                                lCtx().getString(R.string.err_no_route_stops_journey)
+                            else -> lCtx().getString(R.string.err_could_not_load_journey)
+                        },
                     )
                 }
             }
@@ -2213,6 +2238,12 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         val st = _uiState.value
         if (st.hasLocationPermission && st.selectedOriginStop == null && st.originGpsStops.isEmpty()) {
             fetchViaGps(autoSelectIfEmpty = true, showResults = false)
+        } else {
+            st.selectedOriginStop?.let { orig ->
+                if (st.reachableDestStops.isEmpty() && !st.isLoadingReachableDests) {
+                    fetchReachableDestinationsFor(orig.stopId)
+                }
+            }
         }
     }
 
@@ -2220,11 +2251,36 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         pollingJob?.cancel()
         routeMapPollingJob?.cancel()
         loadMetroNetworkIfNeeded()
+        val ctx = getApplication<Application>()
+        val gpsAvailable = LocationHelper.hasLocationPermission(ctx) &&
+            LocationHelper.isSystemLocationEnabled(ctx)
         val st = _uiState.value
-        val initLat = st.nearbyCenterLat ?: st.gpsFix?.lat ?: st.selectedOriginStop?.lat
-        val initLon = st.nearbyCenterLon ?: st.gpsFix?.lon ?: st.selectedOriginStop?.lon
-        val initLabel = st.nearbyCenterLabel.ifBlank {
-            st.selectedOriginStop?.name ?: lCtx().getString(R.string.nearby_center_gps)
+        val defaultLabel = lCtx().getString(R.string.nearby_center_default)
+
+        if (!gpsAvailable) {
+            _uiState.update {
+                it.copy(
+                    step = AppStep.NEARBY_BUSES_MAP,
+                    nearbyCenterLat = 28.6329,
+                    nearbyCenterLon = 77.2196,
+                    nearbyCenterLabel = defaultLabel,
+                    nearbyBusesError = null,
+                    selectedNearbyBus = null,
+                    selectedNearbyBusDetails = null,
+                )
+            }
+            TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "nearby_buses"))
+            restartNearbyBusesPolling()
+            return
+        }
+
+        val shouldFetchGps = st.nearbyCenterLat == null || st.nearbyCenterLabel == defaultLabel
+        val initLat = if (shouldFetchGps) st.gpsFix?.lat else st.nearbyCenterLat
+        val initLon = if (shouldFetchGps) st.gpsFix?.lon else st.nearbyCenterLon
+        val initLabel = if (shouldFetchGps) {
+            if (st.gpsFix != null) lCtx().getString(R.string.nearby_center_gps) else defaultLabel
+        } else {
+            st.nearbyCenterLabel.ifBlank { lCtx().getString(R.string.nearby_center_gps) }
         }
         _uiState.update {
             it.copy(
@@ -2238,13 +2294,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             )
         }
         TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "nearby_buses"))
-        if (st.hasLocationPermission && st.nearbyCenterLat == null) {
+        if (shouldFetchGps) {
             fetchGpsAndLoadNearbyBuses()
-        } else if (st.nearbyCenterLat == null) {
-            viewModelScope.launch {
-                applyNearbyLocationFallback()
-                restartNearbyBusesPolling()
-            }
         } else {
             restartNearbyBusesPolling()
         }
@@ -2292,8 +2343,21 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun fetchGpsAndLoadNearbyBuses() {
         viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            if (!LocationHelper.hasLocationPermission(ctx) || !LocationHelper.isSystemLocationEnabled(ctx)) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingNearbyBuses = false,
+                        nearbyCenterLat = 28.6329,
+                        nearbyCenterLon = 77.2196,
+                        nearbyCenterLabel = lCtx().getString(R.string.nearby_center_default),
+                    )
+                }
+                restartNearbyBusesPolling()
+                return@launch
+            }
             _uiState.update { it.copy(isLoadingNearbyBuses = true, nearbyBusesError = null) }
-            val fix = LocationHelper.fetchCurrentLocation(getApplication())
+            val fix = LocationHelper.fetchCurrentLocation(ctx)
             if (fix != null) {
                 saveLastNearbyGps(fix.lat, fix.lon)
                 _uiState.update {
@@ -2635,6 +2699,12 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         val st = _uiState.value
         if (st.hasLocationPermission && st.selectedOriginStop == null && st.originGpsStops.isEmpty()) {
             fetchViaGps(autoSelectIfEmpty = true, showResults = false)
+        } else {
+            st.selectedOriginStop?.let { orig ->
+                if (st.reachableDestStops.isEmpty() && !st.isLoadingReachableDests) {
+                    fetchReachableDestinationsFor(orig.stopId)
+                }
+            }
         }
     }
 

@@ -150,6 +150,7 @@ import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.LastMileFeederDto
 import com.cityzip.live.model.LiveTrackViewMode
+import com.cityzip.live.model.MetroJourneyResponse
 import com.cityzip.live.model.MetroJourneyRouteOptionDto
 import com.cityzip.live.model.MetroJourneyViewMode
 import com.cityzip.live.model.MetroStationDto
@@ -216,6 +217,14 @@ fun CorridorRoute(
         context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    fun launchMetroNavigation(
+        metroRoute: MetroJourneyRouteOptionDto,
+        jRes: MetroJourneyResponse,
+    ) {
+        metroViewModel.setJourneyViewMode(MetroJourneyViewMode.DELHI_MAP)
+        viewModel.startMetroJourney(metroRoute, jRes.fromStation, jRes.toStation)
+    }
+
     fun hasMicPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
@@ -233,7 +242,7 @@ fun CorridorRoute(
         pendingStartMetroNav = null
         val jRes = metroState.journeyResponse
         if (pendingMetro != null && jRes != null) {
-            viewModel.startMetroJourney(pendingMetro, jRes.fromStation, jRes.toStation)
+            launchMetroNavigation(pendingMetro, jRes)
         }
     }
 
@@ -303,7 +312,7 @@ fun CorridorRoute(
                 }
             } else {
                 pendingStartMetroNav = null
-                viewModel.startMetroJourney(pendingMetro, jRes.fromStation, jRes.toStation)
+                launchMetroNavigation(pendingMetro, jRes)
             }
         }
     }
@@ -497,7 +506,7 @@ fun CorridorRoute(
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     } else {
-                        viewModel.startMetroJourney(metroRoute, jRes.fromStation, jRes.toStation)
+                        launchMetroNavigation(metroRoute, jRes)
                     }
                 } else if (!LocationHelper.hasLocationPermission(context)) {
                     runWithLocationDisclosure {
@@ -680,7 +689,7 @@ fun CorridorRoute(
                 pendingStartMetroNav = null
                 val jRes = metroState.journeyResponse
                 if (pendingMetro != null && jRes != null) {
-                    viewModel.startMetroJourney(pendingMetro, jRes.fromStation, jRes.toStation)
+                    launchMetroNavigation(pendingMetro, jRes)
                 }
             },
             icon = {
@@ -724,7 +733,7 @@ fun CorridorRoute(
                         pendingStartMetroNav = null
                         val jRes = metroState.journeyResponse
                         if (pendingMetro != null && jRes != null) {
-                            viewModel.startMetroJourney(pendingMetro, jRes.fromStation, jRes.toStation)
+                            launchMetroNavigation(pendingMetro, jRes)
                         }
                     },
                 ) {
