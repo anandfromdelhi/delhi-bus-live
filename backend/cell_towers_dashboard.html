@@ -365,7 +365,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function ratBadge(rat) {
@@ -539,7 +540,7 @@
         <td class="mono">${t.mean_lat.toFixed(5)}, ${t.mean_lon.toFixed(5)}</td>
         <td>${stopChips}</td>
         <td>${esc(t.last_seen_ist)}</td>
-        <td><button class="btn" type="button" onclick="focusTower('${esc(t.key)}')">Locate</button></td>
+        <td><button class="btn" type="button" data-focus-key="${esc(t.key)}">Locate</button></td>
       </tr>`;
     }).join('');
   }
@@ -588,6 +589,12 @@
 
     applyFilters(fitBounds);
   }
+
+  document.getElementById('towersBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-focus-key]');
+    if (!btn) return;
+    focusTower(btn.dataset.focusKey);
+  });
 
   document.getElementById('ratTabs').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-rat]');

@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -199,7 +201,7 @@ object AppFeedManager {
         if (base.isEmpty() || adId.isBlank()) return
         scope.launch {
             runCatching {
-                val payload = """{"ad_id":"${adId.replace("\"", "")}","event_type":"$eventType"}"""
+                val payload = json.encodeToString(AdEventPayload(adId = adId, eventType = eventType))
                 val req = Request.Builder()
                     .url("$base/api/app-feed/ad-event")
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -208,6 +210,12 @@ object AppFeedManager {
             }
         }
     }
+
+    @Serializable
+    private data class AdEventPayload(
+        @SerialName("ad_id") val adId: String,
+        @SerialName("event_type") val eventType: String,
+    )
 
     fun openExternalDestination(context: Context, rawUrl: String): Boolean {
         val clean = rawUrl.trim()
@@ -233,10 +241,14 @@ object AppFeedManager {
         isLoading: Boolean,
     ): AppFeedUiState {
         val activeUnseen = feed?.announcements?.firstOrNull { it.id !in dismissedIds }
+        val overrideUrl = feed?.serverUrl?.trim()?.trimEnd('/')
+            ?.takeIf { it.startsWith("https://") }
+            .orEmpty()
         return AppFeedUiState(
             isLoading = isLoading,
             advertiseText = feed?.advertiseText?.takeIf { it.isNotBlank() } ?: DEFAULT_ADVERTISE_TEXT,
             minSupportedVersionCode = feed?.minSupportedVersionCode ?: 0,
+            serverUrlOverride = overrideUrl,
             activeAnnouncement = activeUnseen,
             announcementHistory = history,
             homeTopAd = feed?.ads?.homeTop,

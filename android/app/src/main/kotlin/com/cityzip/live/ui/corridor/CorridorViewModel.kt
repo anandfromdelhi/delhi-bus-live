@@ -302,12 +302,25 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun resolveInitialServerUrl(): String {
+        val migratedOci = prefs.getBoolean(KEY_MIGRATED_OCI, false)
+        val saved = prefs.getString(KEY_SERVER_URL, null)?.trim()?.trimEnd('/').orEmpty()
+        if (migratedOci && saved.startsWith("https://")) {
+            return saved
+        }
         prefs.edit()
             .putBoolean(KEY_MIGRATED_RENDER, true)
             .putBoolean(KEY_MIGRATED_OCI, true)
             .putString(KEY_SERVER_URL, DEFAULT_SERVER_URL)
             .apply()
         return DEFAULT_SERVER_URL
+    }
+
+    fun applyRemoteServerUrlOverride(rawUrl: String) {
+        val clean = rawUrl.trim().trimEnd('/')
+        if (!clean.startsWith("https://") || clean == _uiState.value.serverUrl) return
+        prefs.edit().putString(KEY_SERVER_URL, clean).apply()
+        _uiState.update { it.copy(serverUrl = clean) }
+        checkServerConnectivity()
     }
 
     private fun resolveThemeMode(): AppThemeMode {
@@ -1349,7 +1362,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         pollingJob = viewModelScope.launch {
             while (isActive) {
                 fetchCorridorsOnce()
-                delay(POLL_INTERVAL_MS)
+                delay(api.adaptivePollIntervalMs)
             }
         }
     }
@@ -2406,7 +2419,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         nearbyBusesJob = viewModelScope.launch {
             while (isActive && _uiState.value.step == AppStep.NEARBY_BUSES_MAP) {
                 fetchNearbyBusesOnce()
-                delay(POLL_INTERVAL_MS)
+                delay(api.adaptivePollIntervalMs)
             }
         }
     }
@@ -2649,7 +2662,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
-                delay(POLL_INTERVAL_MS)
+                delay(api.adaptivePollIntervalMs)
             }
         }
     }

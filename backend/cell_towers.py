@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import logging
 from pathlib import Path
+import re
 import sqlite3
 import threading
 import time
@@ -13,6 +14,7 @@ from backend.geo import approx_dist_m
 logger = logging.getLogger(__name__)
 
 _VALID_KEY_PREFIXES = ("LTE:", "NR:", "WCDMA:", "GSM:")
+_CELL_KEY_RE = re.compile(r"^(?:LTE|NR|WCDMA|GSM):[0-9]{1,4}-[0-9]{1,4}-[0-9]{1,12}-[0-9]{1,16}$")
 # Delhi NCR bounding box to reject corrupted/out-of-region coordinates
 _MIN_LAT, _MAX_LAT = 28.20, 29.05
 _MIN_LON, _MAX_LON = 76.75, 77.65
@@ -166,7 +168,7 @@ def _normalize_cell_source(raw: str | None) -> str:
 
 
 def _is_valid_cell_record(rec: CellTowerPayload) -> bool:
-    if not rec.key or len(rec.key) > 64 or not rec.key.startswith(_VALID_KEY_PREFIXES):
+    if not rec.key or len(rec.key) > 64 or not _CELL_KEY_RE.match(rec.key):
         return False
     if not (_MIN_LAT <= rec.mean_lat <= _MAX_LAT and _MIN_LON <= rec.mean_lon <= _MAX_LON):
         return False

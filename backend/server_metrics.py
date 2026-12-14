@@ -154,6 +154,8 @@ class ServerMetricsCollector:
         self._peak_in_flight = 0
         self._last_cpu_ticks = _read_proc_cpu_ticks()
         self._last_cpu_pct = 0.0
+        self._last_ram_pct = 0.0
+        self._last_ram_check_ts = 0.0
         self._last_sample_ts = 0.0
 
     def begin_request(self) -> None:
@@ -235,6 +237,67 @@ class ServerMetricsCollector:
             "hours_to_limit": round(hours_left, 2) if hours_left is not None else None,
         }
 
+    def _quick_ram_pct(self) -> float:
+        now = time.time()
+        if (now - self._last_ram_check_ts) < 5.0 and self._last_ram_check_ts > 0.0:
+            return self._last_ram_pct
+        mem = _read_meminfo_kb()
+        host_total = mem.get("MemTotal", 0) * 1024
+        host_avail = mem.get("MemAvailable", mem.get("MemFree", 0)) * 1024
+        host_used = max(0, host_total - host_avail)
+        cg_used, cg_limit = _read_cgroup_memory_bytes()
+        if cg_limit is not None and (host_total == 0 or cg_limit < host_total):
+            limit_b = cg_limit
+            used_b = cg_used if cg_used is not None else min(host_used, cg_limit)
+        else:
+            limit_b = host_total
+            used_b = host_used
+        pct = round((used_b / limit_b) * 100.0, 1) if limit_b > 0 else 0.0
+        self._last_ram_pct = pct
+        self._last_ram_check_ts = now
+        return pct
+
+    def _current_load_snapshot(self) -> tuple[int, float, float, float]:
+        now = time.time()
+        cutoff_1m = now - 60.0
+        with self._lock:
+            in_flight = self._in_flight
+            rpm_1m = float(sum(1 for s in self._req_samples if s.ts >= cutoff_1m))
+            cpu_pct = self._last_cpu_pct
+        ram_pct = self._quick_ram_pct()
+        return in_flight, rpm_1m, cpu_pct, ram_pct
+
+    def recommended_poll_ms(self) -> int:
+        """Return adaptive Android polling interval (8s normal -> 12s/16s under load)."""
+        in_flight, rpm_1m, cpu_pct, ram_pct = self._current_load_snapshot()
+        if rpm_1m >= 400 or in_flight >= 20 or cpu_pct >= 75.0 or ram_pct >= 80.0:
+            return 16_000
+        if rpm_1m >= 150 or in_flight >= 8 or cpu_pct >= 55.0:
+            return 12_000
+        return 8_000
+
+    def adaptive_cache_ttl_sec(self) -> float:
+        """Return 0s normally; activates 5s/10s TTL caching automatically during spikes."""
+        in_flight, rpm_1m, cpu_pct, ram_pct = self._current_load_snapshot()
+        if ram_pct >= 85.0:
+            return 0.0
+        if rpm_1m >= 400 or in_flight >= 20 or cpu_pct >= 75.0:
+            return 10.0
+        if rpm_1m >= 120 or in_flight >= 6 or cpu_pct >= 50.0:
+            return 5.0
+        return 0.0
+
+    def is_ram_pressure(self) -> bool:
+        return self._quick_ram_pct() >= 80.0
+
+    def adaptive_mode_label(self) -> str:
+        poll_ms = self.recommended_poll_ms()
+        if poll_ms >= 16_000:
+            return "spike"
+        if poll_ms >= 12_000 or self.adaptive_cache_ttl_sec() > 0:
+            return "elevated"
+        return "normal"
+
     def snapshot(
         self,
         *,
@@ -269,6 +332,8 @@ class ServerMetricsCollector:
         ram_used_mb = round(ram_used_bytes / (1024.0 * 1024.0), 1)
         ram_limit_mb = round(ram_limit_bytes / (1024.0 * 1024.0), 1)
         ram_pct = round((ram_used_bytes / ram_limit_bytes) * 100.0, 1) if ram_limit_bytes > 0 else 0.0
+        self._last_ram_pct = ram_pct
+        self._last_ram_check_ts = now
         proc_rss_mb = _read_process_rss_mb()
 
         disk = shutil.disk_usage(self._base_dir)
@@ -392,6 +457,11 @@ class ServerMetricsCollector:
             "uptime_human": _format_uptime(now - self._started_at),
             "python_version": platform.python_version(),
             "platform": f"{platform.system()} {platform.machine()}",
+            "adaptive": {
+                "mode": self.adaptive_mode_label(),
+                "recommended_poll_ms": self.recommended_poll_ms(),
+                "cache_ttl_sec": self.adaptive_cache_ttl_sec(),
+            },
             "overall": {
                 "status": overall_status,
                 "label": overall_label,

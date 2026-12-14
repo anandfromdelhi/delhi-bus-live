@@ -803,6 +803,10 @@
       <div class="field">
         <label for="cfgMinVersion">Min Supported Version Code (0 = optional)</label>
         <input id="cfgMinVersion" type="number" min="0" value="0">
+      </div>
+      <div class="field" style="grid-column: span 2;">
+        <label for="cfgServerUrl">Remote Server URL Override (optional, https:// only — blank = default)</label>
+        <input id="cfgServerUrl" type="url" maxlength="256" placeholder="https://130-210-17-147.sslip.io (leave blank unless migrating)">
         <div style="margin-top:8px;">
           <button class="btn btn-primary" id="saveAppConfigBtn" type="button">Save Live Config</button>
         </div>
@@ -1070,7 +1074,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function statusColor(status) {
@@ -1103,8 +1108,10 @@
       : 'OTD Feed: initializing';
     document.getElementById('serverEnvMeta').textContent =
       `Uptime: ${srv.uptime_human} · Python ${srv.python_version} · ${srv.platform}`;
+    const ad = srv.adaptive || {};
+    const adMode = ad.mode ? ` · Adaptive: ${String(ad.mode).toUpperCase()} (poll ${Math.round((ad.recommended_poll_ms || 8000)/1000)}s, cache ${ad.cache_ttl_sec || 0}s)` : '';
     document.getElementById('serverHealthSub').textContent =
-      `${rtText} · Peak concurrent: ${srv.traffic?.peak_in_flight ?? 0} reqs · Warning >= 75%, Critical >= 90%`;
+      `${rtText} · Peak concurrent: ${srv.traffic?.peak_in_flight ?? 0} reqs${adMode} · Warning >= 75%, Critical >= 90%`;
     document.getElementById('serverBottleneckVal').textContent =
       `${ov.bottleneck_name || '-'} (${ov.bottleneck_pct ?? 0}% · ${ov.bottleneck_eta || '-'})`;
 
@@ -1325,7 +1332,7 @@
         <div class="issue-head">
           <div>${badge} <strong>${esc(it.error_type)}</strong> &middot; <span style="color:var(--muted)">${esc(it.screen)}</span></div>
           <div>
-            <button class="btn" onclick="toggleResolve('${esc(it.fingerprint)}', ${!it.resolved})">
+            <button class="btn" type="button" data-action="resolve" data-fp="${esc(it.fingerprint)}" data-next="${!it.resolved}">
               ${it.resolved ? 'Reopen' : 'Mark Resolved'}
             </button>
           </div>
@@ -1493,8 +1500,8 @@
         <div class="feed-head">
           <div>${statusBadgeHtml(ad.live_status)} <strong>${esc(ad.title)}</strong></div>
           <div style="display:flex;gap:6px;">
-            <button class="btn" onclick="toggleAd('${esc(ad.id)}', ${!ad.is_active})">${ad.is_active ? 'Pause' : 'Activate'}</button>
-            <button class="btn btn-danger" onclick="deleteAd('${esc(ad.id)}')">Delete</button>
+            <button class="btn" type="button" data-action="toggle-ad" data-id="${esc(ad.id)}" data-next="${!ad.is_active}">${ad.is_active ? 'Pause' : 'Activate'}</button>
+            <button class="btn btn-danger" type="button" data-action="delete-ad" data-id="${esc(ad.id)}">Delete</button>
           </div>
         </div>
         <img class="ad-thumb" src="${esc(ad.media_url)}" alt="${esc(ad.title)}">
@@ -1529,6 +1536,10 @@
       if (document.activeElement !== minVerEl) {
         minVerEl.value = d.config?.min_supported_version_code ?? 0;
       }
+      const srvUrlEl = document.getElementById('cfgServerUrl');
+      if (srvUrlEl && document.activeElement !== srvUrlEl) {
+        srvUrlEl.value = d.config?.server_url || '';
+      }
 
       const annList = document.getElementById('annList');
       const anns = d.announcements || [];
@@ -1540,8 +1551,8 @@
             <div class="feed-head">
               <div>${statusBadgeHtml(a.live_status)} <strong>${esc(a.title)}</strong> <span class="kpi-sub">(${esc(a.severity)})</span></div>
               <div style="display:flex;gap:6px;">
-                <button class="btn" onclick="toggleAnnouncement('${esc(a.id)}', ${!a.is_active})">${a.is_active ? 'Pause' : 'Activate'}</button>
-                <button class="btn btn-danger" onclick="deleteAnnouncement('${esc(a.id)}')">Delete</button>
+                <button class="btn" type="button" data-action="toggle-ann" data-id="${esc(a.id)}" data-next="${!a.is_active}">${a.is_active ? 'Pause' : 'Activate'}</button>
+                <button class="btn btn-danger" type="button" data-action="delete-ann" data-id="${esc(a.id)}">Delete</button>
               </div>
             </div>
             <div style="font-size:0.84rem;color:#cbd5e1;">${esc(a.message)}</div>
@@ -1574,6 +1585,7 @@
         body: JSON.stringify({
           advertise_text: document.getElementById('cfgAdvertiseText').value,
           min_supported_version_code: parseInt(document.getElementById('cfgMinVersion').value || '0', 10) || 0,
+          server_url: (document.getElementById('cfgServerUrl')?.value || '').trim(),
         })
       });
       if (res.status === 401) { window.location.reload(); return; }
@@ -1753,6 +1765,23 @@
   async function deleteAd(id) {
     await postFeedAction(`/admin/ads/${encodeURIComponent(id)}/delete`, undefined, 'adHomeStatusMsg');
   }
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === 'resolve') {
+      toggleResolve(btn.dataset.fp, btn.dataset.next === 'true');
+    } else if (action === 'toggle-ad') {
+      toggleAd(btn.dataset.id, btn.dataset.next === 'true');
+    } else if (action === 'delete-ad') {
+      deleteAd(btn.dataset.id);
+    } else if (action === 'toggle-ann') {
+      toggleAnnouncement(btn.dataset.id, btn.dataset.next === 'true');
+    } else if (action === 'delete-ann') {
+      deleteAnnouncement(btn.dataset.id);
+    }
+  });
 
   loadData();
   loadAppFeedAdmin();

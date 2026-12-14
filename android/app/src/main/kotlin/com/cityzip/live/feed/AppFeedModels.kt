@@ -43,6 +43,7 @@ data class AppFeedResponseDto(
     @SerialName("generated_at_ms") val generatedAtMs: Long = 0L,
     @SerialName("min_supported_version_code") val minSupportedVersionCode: Int = 0,
     @SerialName("advertise_text") val advertiseText: String = DEFAULT_ADVERTISE_TEXT,
+    @SerialName("server_url") val serverUrl: String = "",
     val announcements: List<AppAnnouncementDto> = emptyList(),
     val ads: AppAdSlotsDto = AppAdSlotsDto(),
 )
@@ -63,6 +64,7 @@ data class AppFeedUiState(
     val isLoading: Boolean = false,
     val advertiseText: String = DEFAULT_ADVERTISE_TEXT,
     val minSupportedVersionCode: Int = 0,
+    val serverUrlOverride: String = "",
     val activeAnnouncement: AppAnnouncementDto? = null,
     val announcementHistory: List<StoredAnnouncementRecord> = emptyList(),
     val homeTopAd: AppAdBannerDto? = null,

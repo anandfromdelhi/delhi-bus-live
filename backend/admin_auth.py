@@ -23,17 +23,45 @@ ADMIN_SECURITY_HEADERS: dict[str, str] = {
     "X-Robots-Tag": "noindex, nofollow",
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; "
+        "style-src 'self' 'unsafe-inline' https://unpkg.com; "
+        "img-src 'self' data: https://*.basemaps.cartocdn.com https://*.tile.openstreetmap.org; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    ),
 }
 
 
 class LoginRateLimiter:
     """In-memory per-IP sliding-window brute-force guard for admin login."""
 
-    def __init__(self, max_fails: int = _MAX_FAILS, window_sec: float = _WINDOW_SEC) -> None:
+    def __init__(
+        self,
+        max_fails: int = _MAX_FAILS,
+        window_sec: float = _WINDOW_SEC,
+        max_tracked_ips: int = 2000,
+    ) -> None:
         self._max_fails = max_fails
         self._window_sec = window_sec
+        self._max_tracked_ips = max(64, max_tracked_ips)
         self._fails: dict[str, list[float]] = defaultdict(list)
         self._lock = threading.Lock()
+
+    def _prune_locked(self, cutoff: float) -> None:
+        stale = [ip for ip, times in self._fails.items() if not times or times[-1] < cutoff]
+        for ip in stale:
+            self._fails.pop(ip, None)
+        if len(self._fails) >= self._max_tracked_ips:
+            # Evict oldest entries by most recent failure timestamp to keep memory bounded
+            overflow = len(self._fails) - self._max_tracked_ips + 1
+            oldest = sorted(self._fails.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)[:overflow]
+            for ip, _ in oldest:
+                self._fails.pop(ip, None)
 
     def is_blocked(self, client_ip: str) -> bool:
         now = time.monotonic()
@@ -50,6 +78,8 @@ class LoginRateLimiter:
         now = time.monotonic()
         cutoff = now - self._window_sec
         with self._lock:
+            if client_ip not in self._fails and len(self._fails) >= self._max_tracked_ips:
+                self._prune_locked(cutoff)
             recent = [ts for ts in self._fails.get(client_ip, []) if ts >= cutoff]
             recent.append(now)
             self._fails[client_ip] = recent
@@ -99,11 +129,19 @@ def is_https_request(request: Request) -> bool:
     return proto == "https" or request.url.scheme == "https"
 
 
+_TRUSTED_PROXY_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
 def client_ip_from_request(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if forwarded:
-        return forwarded
-    return request.client.host if request.client else "unknown"
+    peer = request.client.host if request.client else "unknown"
+    if peer in _TRUSTED_PROXY_HOSTS:
+        real_ip = request.headers.get("x-real-ip", "").strip()
+        if real_ip:
+            return real_ip
+        forwarded_parts = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+        if forwarded_parts:
+            return forwarded_parts[-1]
+    return peer
 
 
 def is_admin_authenticated(request: Request, admin_key: str) -> bool:

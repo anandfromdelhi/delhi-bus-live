@@ -925,6 +925,7 @@ fun CorridorScreen(
             )
         }
         state.isServerUnavailable &&
+            state.step != AppStep.HOME &&
             !(state.step == AppStep.MAIN_TRACK && state.corridors != null) &&
             !(state.step == AppStep.JOURNEY_TRACK && state.activeJourneySession != null) &&
             state.step != AppStep.METRO_MAP &&
@@ -952,6 +953,7 @@ fun CorridorScreen(
                 onLaunchTripPair = onLaunchTripPair,
                 onResumeJourney = onResumeJourney,
                 onOpenSettings = onOpenSettings,
+                onRetryConnection = onRetryConnection,
                 onScanBusResult = { scanned ->
                     onOpenTile3()
                     onRouteSearchQueryChanged(scanned)

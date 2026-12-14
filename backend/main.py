@@ -1,13 +1,16 @@
 """FastAPI server exposing Delhi stop search and swipeable vertical bus corridors."""
 
 import asyncio
-from collections import Counter
+from collections import Counter, OrderedDict, defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime
+import gc
 import hmac
 import logging
+import os
 from pathlib import Path
+import threading
 import time
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -31,6 +34,7 @@ from backend.admin_auth import (
 from backend.app_feed import (
     AD_SLOT_DIMENSIONS,
     ALLOWED_INTERNAL_ROUTES,
+    MAX_UPLOAD_BYTES,
     AnnouncementCreateIn,
     AppFeedRepository,
 )
@@ -248,10 +252,105 @@ async def lifespan(app: FastAPI):
             state.app_feed_repo.close()
 
 
+class _EndpointRateLimiter:
+    """Bounded in-memory per-IP sliding-window rate limiter for public endpoints."""
+
+    def __init__(self, max_requests: int, window_sec: float = 60.0, max_tracked_ips: int = 5000) -> None:
+        self._max_requests = max_requests
+        self._window_sec = window_sec
+        self._max_tracked_ips = max_tracked_ips
+        self._buckets: dict[str, list[float]] = defaultdict(list)
+        self._lock = threading.Lock()
+
+    def allow(self, client_ip: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - self._window_sec
+        with self._lock:
+            if client_ip not in self._buckets and len(self._buckets) >= self._max_tracked_ips:
+                stale = [k for k, ts in self._buckets.items() if not ts or ts[-1] < cutoff]
+                for k in stale:
+                    self._buckets.pop(k, None)
+                if len(self._buckets) >= self._max_tracked_ips:
+                    oldest = sorted(self._buckets.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)[:500]
+                    for k, _ in oldest:
+                        self._buckets.pop(k, None)
+            recent = [t for t in self._buckets.get(client_ip, []) if t >= cutoff]
+            if len(recent) >= self._max_requests:
+                self._buckets[client_ip] = recent
+                return False
+            recent.append(now)
+            self._buckets[client_ip] = recent
+            return True
+
+    def clear(self) -> None:
+        with self._lock:
+            self._buckets.clear()
+
+
+class _AdaptiveTtlCache:
+    """Bounded LRU+TTL response cache activated automatically during high server load."""
+
+    def __init__(self, max_entries: int = 400) -> None:
+        self._max_entries = max_entries
+        self._entries: OrderedDict[tuple[Any, ...], tuple[float, Any]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple[Any, ...], ttl_sec: float) -> Any | None:
+        if ttl_sec <= 0.0:
+            return None
+        now = time.monotonic()
+        with self._lock:
+            item = self._entries.get(key)
+            if item is None:
+                return None
+            stored_at, payload = item
+            if (now - stored_at) > ttl_sec:
+                self._entries.pop(key, None)
+                return None
+            self._entries.move_to_end(key)
+            return payload
+
+    def set(self, key: tuple[Any, ...], payload: Any) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._entries[key] = (now, payload)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max_entries:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_PUBLIC_WRITE_PATHS = frozenset({
+    "/api/telemetry/batch",
+    "/api/cell-towers/upload",
+    "/api/metro/observations/upload",
+    "/api/app-feed/ad-event",
+})
+_HEAVY_READ_PATHS = frozenset({
+    "/api/corridors",
+    "/api/buses/nearby",
+    "/api/journey-route",
+    "/api/interchanges/suggest",
+    "/api/metro/journey",
+})
+_write_rate_limiter = _EndpointRateLimiter(max_requests=60, window_sec=60.0)
+_read_rate_limiter = _EndpointRateLimiter(max_requests=240, window_sec=60.0)
+_adaptive_cache = _AdaptiveTtlCache(max_entries=400)
+_last_ram_gc_ts = 0.0
+
+
+_enable_api_docs = os.getenv("ENABLE_API_DOCS", "").strip().lower() in ("1", "true", "yes")
+
 app = FastAPI(
     title="CityZip Corridor API",
     version="0.1.0",
     lifespan=lifespan,
+    docs_url="/docs" if _enable_api_docs else None,
+    redoc_url="/redoc" if _enable_api_docs else None,
+    openapi_url="/openapi.json" if _enable_api_docs else None,
 )
 
 app.add_middleware(
@@ -264,6 +363,22 @@ app.add_middleware(
 
 @app.middleware("http")
 async def _track_server_metrics(request: Request, call_next: Any) -> Response:
+    global _last_ram_gc_ts
+    path = request.url.path
+    if request.method == "POST" and path in _PUBLIC_WRITE_PATHS:
+        if not _write_rate_limiter.allow(client_ip_from_request(request)):
+            return JSONResponse({"detail": "Rate limit exceeded. Please slow down."}, status_code=429)
+    elif request.method == "GET" and path in _HEAVY_READ_PATHS:
+        if not _read_rate_limiter.allow(client_ip_from_request(request)):
+            return JSONResponse({"detail": "Too many requests. Please wait a moment."}, status_code=429)
+
+    if state.server_metrics.is_ram_pressure():
+        now = time.monotonic()
+        if (now - _last_ram_gc_ts) >= 60.0:
+            _last_ram_gc_ts = now
+            _adaptive_cache.clear()
+            gc.collect()
+
     state.server_metrics.begin_request()
     t0 = time.perf_counter()
     status_code = 500
@@ -321,7 +436,7 @@ def health() -> dict:
             "unknown_route_ids_count": state.tracker.unknown_route_ids_count,
             "unknown_route_ids_sample": state.tracker.unknown_route_ids_sample,
             "feed_timestamp": state.tracker.feed_timestamp,
-            "last_error": state.tracker.last_error,
+            "feed_ok": state.tracker.last_error is None,
         },
     }
 
@@ -355,16 +470,26 @@ async def get_nearby_buses(
     lon: float = Query(..., ge=-180.0, le=180.0),
     radius_m: float = Query(1000.0, ge=200.0, le=5000.0),
     limit: int = Query(45, ge=1, le=80),
-) -> dict:
+) -> JSONResponse:
     index, tracker = await _require_ready()
-    return await asyncio.to_thread(
-        build_nearby_buses_response,
-        index=index,
-        vehicles_by_route=tracker.vehicles_by_route,
-        lat=lat,
-        lon=lon,
-        radius_m=radius_m,
-        limit=limit,
+    ttl = state.server_metrics.adaptive_cache_ttl_sec()
+    cache_key = ("nearby", round(lat, 3), round(lon, 3), round(radius_m, 0), limit)
+    cached = _adaptive_cache.get(cache_key, ttl)
+    if cached is None:
+        cached = await asyncio.to_thread(
+            build_nearby_buses_response,
+            index=index,
+            vehicles_by_route=tracker.vehicles_by_route,
+            lat=lat,
+            lon=lon,
+            radius_m=radius_m,
+            limit=limit,
+        )
+        if ttl > 0.0:
+            _adaptive_cache.set(cache_key, cached)
+    return JSONResponse(
+        cached,
+        headers={"X-Poll-Interval-Ms": str(state.server_metrics.recommended_poll_ms())},
     )
 
 
@@ -450,7 +575,7 @@ async def get_corridors(
     max_km: float = Query(5.0, ge=0.5, le=20.0),
     via_stop_id: str | None = Query(None, description="Optional intermediate interchange stop_id"),
     x_install_id: str | None = Header(default=None),
-) -> dict:
+) -> JSONResponse:
     if origin_stop_id is None and (lat is None or lon is None):
         raise HTTPException(
             status_code=400,
@@ -459,18 +584,36 @@ async def get_corridors(
     if state.telemetry_repo is not None and x_install_id:
         state.telemetry_repo.touch_live_presence(x_install_id, in_journey=False)
     index, tracker = await _require_ready()
-    return await asyncio.to_thread(
-        build_corridors_response,
-        index=index,
-        vehicles_by_route=tracker.vehicles_by_route,
-        dest_query=dest_q,
-        origin_stop_id=origin_stop_id,
-        user_lat=lat,
-        user_lon=lon,
-        max_km=max_km,
-        via_stop_id=via_stop_id,
-        metro_index=state.metro_index,
-        shared_mobility_index=state.shared_mobility_index,
+    ttl = state.server_metrics.adaptive_cache_ttl_sec()
+    cache_key = (
+        "corridors",
+        dest_q.strip().lower(),
+        origin_stop_id or "",
+        round(lat, 3) if lat is not None else None,
+        round(lon, 3) if lon is not None else None,
+        round(max_km, 1),
+        via_stop_id or "",
+    )
+    cached = _adaptive_cache.get(cache_key, ttl)
+    if cached is None:
+        cached = await asyncio.to_thread(
+            build_corridors_response,
+            index=index,
+            vehicles_by_route=tracker.vehicles_by_route,
+            dest_query=dest_q,
+            origin_stop_id=origin_stop_id,
+            user_lat=lat,
+            user_lon=lon,
+            max_km=max_km,
+            via_stop_id=via_stop_id,
+            metro_index=state.metro_index,
+            shared_mobility_index=state.shared_mobility_index,
+        )
+        if ttl > 0.0:
+            _adaptive_cache.set(cache_key, cached)
+    return JSONResponse(
+        cached,
+        headers={"X-Poll-Interval-Ms": str(state.server_metrics.recommended_poll_ms())},
     )
 
 
@@ -1147,6 +1290,7 @@ class ToggleActiveRequest(BaseModel):
 class AppConfigUpdateRequest(BaseModel):
     advertise_text: str | None = Field(None, max_length=4000)
     min_supported_version_code: int | None = Field(None, ge=0, le=99999999)
+    server_url: str | None = Field(None, max_length=256)
 
 
 @app.get("/api/app-feed")
@@ -1208,11 +1352,15 @@ async def admin_update_app_config(request: Request, body: AppConfigUpdateRequest
     _, admin_key = _ensure_telemetry_ready()
     require_admin_access(request, admin_key)
     repo = _ensure_app_feed_ready()
-    cfg = await asyncio.to_thread(
-        repo.update_config,
-        advertise_text=body.advertise_text,
-        min_supported_version_code=body.min_supported_version_code,
-    )
+    try:
+        cfg = await asyncio.to_thread(
+            repo.update_config,
+            advertise_text=body.advertise_text,
+            min_supported_version_code=body.min_supported_version_code,
+            server_url=body.server_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return JSONResponse({"ok": True, "config": cfg}, headers=ADMIN_SECURITY_HEADERS)
 
 
@@ -1282,7 +1430,17 @@ async def admin_create_ad(
     _, admin_key = _ensure_telemetry_ready()
     require_admin_access(request, admin_key)
     repo = _ensure_app_feed_ready()
-    raw_bytes = await media.read()
+    chunks: list[bytes] = []
+    total_read = 0
+    while True:
+        chunk = await media.read(65_536)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Uploaded image exceeds 6 MB limit")
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
     try:
         ad, aspect_adjusted = await asyncio.to_thread(
             repo.create_ad_banner,

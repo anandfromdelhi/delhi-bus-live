@@ -37,7 +37,9 @@ ALLOWED_INTERNAL_ROUTES: tuple[str, ...] = (
 ALLOWED_SEVERITIES: tuple[str, ...] = ("info", "warning", "critical")
 
 DEFAULT_ADVERTISE_TEXT = "email us at mahalaxmiagencydelhi@gmail.com for quotes"
-MAX_UPLOAD_BYTES = 12 * 1024 * 1024
+MAX_UPLOAD_BYTES = 6 * 1024 * 1024
+MAX_GIF_FRAMES = 120
+Image.MAX_IMAGE_PIXELS = 25_000_000
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9_-]+\.(?:gif|webp|png|jpg)$")
 
 
@@ -56,6 +58,18 @@ def validate_external_url(url: str) -> str:
     if not (lower.startswith("https://") or lower.startswith("http://") or lower.startswith("market://")):
         raise ValueError("Ad URL must start with https://, http://, or market://")
     return clean
+
+
+def validate_server_url_override(url: str | None) -> str:
+    if url is None:
+        return ""
+    clean = _clean_text(url, max_len=256)
+    if not clean:
+        return ""
+    lower = clean.lower()
+    if not lower.startswith("https://"):
+        raise ValueError("Server URL override must start with https://")
+    return clean.rstrip("/")
 
 
 def process_and_save_ad_media(
@@ -90,6 +104,8 @@ def process_and_save_ad_media(
 
             is_gif = (img.format or "").upper() == "GIF" and getattr(img, "is_animated", False) and img.n_frames > 1
             if is_gif:
+                if img.n_frames > MAX_GIF_FRAMES:
+                    raise ValueError(f"Animated GIF exceeds {MAX_GIF_FRAMES} frames limit")
                 frames: list[Image.Image] = []
                 durations: list[int] = []
                 loop = int(img.info.get("loop", 0) or 0)
@@ -349,6 +365,7 @@ class AppFeedRepository:
         defaults = {
             "advertise_text": DEFAULT_ADVERTISE_TEXT,
             "min_supported_version_code": "0",
+            "server_url": "",
         }
         with self._lock:
             if self._is_postgres:
@@ -392,6 +409,7 @@ class AppFeedRepository:
         result = {str(k): str(v) for k, v in rows}
         result.setdefault("advertise_text", DEFAULT_ADVERTISE_TEXT)
         result.setdefault("min_supported_version_code", "0")
+        result.setdefault("server_url", "")
         return result
 
     def get_config(self) -> dict[str, Any]:
@@ -404,12 +422,14 @@ class AppFeedRepository:
         return {
             "advertise_text": cfg.get("advertise_text", DEFAULT_ADVERTISE_TEXT) or DEFAULT_ADVERTISE_TEXT,
             "min_supported_version_code": min_ver,
+            "server_url": cfg.get("server_url", "") or "",
         }
 
     def update_config(
         self,
         advertise_text: str | None = None,
         min_supported_version_code: int | None = None,
+        server_url: str | None = None,
     ) -> dict[str, Any]:
         now_ms = int(time.time() * 1000)
         updates: dict[str, str] = {}
@@ -418,6 +438,8 @@ class AppFeedRepository:
             updates["advertise_text"] = clean or DEFAULT_ADVERTISE_TEXT
         if min_supported_version_code is not None:
             updates["min_supported_version_code"] = str(max(0, int(min_supported_version_code)))
+        if server_url is not None:
+            updates["server_url"] = validate_server_url_override(server_url)
 
         with self._lock:
             if self._is_postgres:
@@ -954,6 +976,7 @@ class AppFeedRepository:
             "generated_at_ms": now_ms,
             "min_supported_version_code": min_ver,
             "advertise_text": cfg.get("advertise_text", DEFAULT_ADVERTISE_TEXT) or DEFAULT_ADVERTISE_TEXT,
+            "server_url": (cfg.get("server_url", "") or "").strip(),
             "announcements": active_announcements,
             "ads": {
                 "home_top": home_top_ad,

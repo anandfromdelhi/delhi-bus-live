@@ -48,6 +48,10 @@ class CityZipApiClient {
         isLenient = true
     }
 
+    @Volatile
+    var adaptivePollIntervalMs: Long = 8_000L
+        private set
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -429,6 +433,9 @@ class CityZipApiClient {
                             )
                         }
                         throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
+                    }
+                    resp.header("X-Poll-Interval-Ms")?.toLongOrNull()?.let { suggested ->
+                        adaptivePollIntervalMs = suggested.coerceIn(8_000L, 25_000L)
                     }
                     json.decodeFromString<T>(bodyStr)
                 }

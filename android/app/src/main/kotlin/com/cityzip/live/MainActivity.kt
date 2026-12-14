@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     inAppUpdateHelper = InAppUpdateHelper(this, inAppUpdateLauncher)
     AppFeedManager.ensureLoaded(applicationContext, DEFAULT_SERVER_URL)
-    AppFeedManager.refreshIfStaleAsync(applicationContext, DEFAULT_SERVER_URL, force = true)
+    AppFeedManager.refreshIfStaleAsync(applicationContext, activeServerUrlOrDefault(), force = true)
     if (intent?.getBooleanExtra(JourneyNotifier.EXTRA_OPEN_JOURNEY, false) == true) {
       openJourneyToken++
     }
@@ -69,6 +69,11 @@ class MainActivity : ComponentActivity() {
 
       LaunchedEffect(appFeedState.minSupportedVersionCode) {
         inAppUpdateHelper.checkForUpdate(appFeedState.minSupportedVersionCode)
+      }
+      LaunchedEffect(appFeedState.serverUrlOverride) {
+        if (appFeedState.serverUrlOverride.isNotBlank()) {
+          corridorViewModel.applyRemoteServerUrlOverride(appFeedState.serverUrlOverride)
+        }
       }
 
       LaunchedEffect(openJourneyToken) {
@@ -181,18 +186,24 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
-    AppFeedManager.refreshIfStaleAsync(applicationContext, DEFAULT_SERVER_URL)
+    AppFeedManager.refreshIfStaleAsync(applicationContext, activeServerUrlOrDefault())
     inAppUpdateHelper.onResume(AppFeedManager.state.value.minSupportedVersionCode)
   }
 
   override fun onStop() {
     super.onStop()
-    TelemetryManager.flushAsync(DEFAULT_SERVER_URL)
+    TelemetryManager.flushAsync(activeServerUrlOrDefault())
     runCatching {
       if (TelemetryManager.hasPendingData(applicationContext)) {
         TelemetrySyncWorker.enqueueFlushWhenConnected(applicationContext)
       }
     }
+  }
+
+  private fun activeServerUrlOrDefault(): String {
+    return AppFeedManager.state.value.baseServerUrl
+      .takeIf { it.startsWith("https://") }
+      ?: DEFAULT_SERVER_URL
   }
 
   override fun onDestroy() {

@@ -47,6 +47,7 @@
     <string name="server_disconnected_body">Unable to reach the bus service right now. Check your internet connection or mobile data and try again.</string>
     <string name="btn_connecting">Connecting…</string>
     <string name="btn_retry_connection">Retry Connection</string>
+    <string name="home_offline_banner">Offline mode — Metro map works offline</string>
     <string name="btn_back_to_route_selection">Back to Route Selection</string>
 
     <!-- Route Setup Screen -->

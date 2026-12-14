@@ -16,6 +16,7 @@ class AppFeedModelsTest {
               "generated_at_ms": 1700000000000,
               "min_supported_version_code": 4,
               "advertise_text": "email us at mahalaxmiagencydelhi@gmail.com for quotes",
+              "server_url": "https://new-api.example.com",
               "announcements": [
                 {
                   "id": "ann_1",
@@ -44,6 +45,7 @@ class AppFeedModelsTest {
 
         val dto = json.decodeFromString<AppFeedResponseDto>(raw)
         assertEquals(4, dto.minSupportedVersionCode)
+        assertEquals("https://new-api.example.com", dto.serverUrl)
         assertEquals("email us at mahalaxmiagencydelhi@gmail.com for quotes", dto.advertiseText)
         assertEquals(1, dto.announcements.size)
         assertEquals("METRO_MAP", dto.announcements.first().actionRoute)

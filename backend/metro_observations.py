@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 _VALID_DOOR_SIDES = ("LEFT", "RIGHT")
 _VALID_OBS_SOURCES = ("audio_announcement", "manual", "gps")
 _MAX_DELAY_AGE_SEC = 1800  # 30 minutes
+_DELAY_RETENTION_MS = 24 * 60 * 60 * 1000
+_DELAY_PRUNE_INTERVAL_MS = 30 * 60 * 1000
 
 
 def normalize_headsign(raw: str | None) -> str:
@@ -48,6 +50,7 @@ class MetroObservationRepository:
         self._lock = threading.Lock()
         self._pg_conn = None
         self._sqlite_conn: sqlite3.Connection | None = None
+        self._last_prune_ms = 0
         self._init_storage()
 
     @property
@@ -260,7 +263,29 @@ class MetroObservationRepository:
                     )
                 self._sqlite_conn.commit()
 
+            if delay_rows and (now_ms - self._last_prune_ms) >= _DELAY_PRUNE_INTERVAL_MS:
+                self._last_prune_ms = now_ms
+                self._prune_old_delays_locked(now_ms)
+
         return accepted, rejected
+
+    def _prune_old_delays_locked(self, now_ms: int) -> None:
+        cutoff_ms = now_ms - _DELAY_RETENTION_MS
+        try:
+            if self._is_postgres:
+                def _prune(conn: Any) -> None:
+                    with conn.cursor() as cur:
+                        cur.execute("DELETE FROM metro_delay_reports WHERE reported_at < %s", (cutoff_ms,))
+
+                self._run_pg(_prune)
+            elif self._sqlite_conn is not None:
+                self._sqlite_conn.execute(
+                    "DELETE FROM metro_delay_reports WHERE reported_at < ?",
+                    (cutoff_ms,),
+                )
+                self._sqlite_conn.commit()
+        except Exception:
+            logger.exception("Failed pruning old Metro delay reports")
 
     def get_door_side_lookup(self) -> dict[tuple[str, str, str], dict[str, Any]]:
         """Aggregate door-side votes into a fast lookup keyed by (station_id, line_key, norm_headsign)."""
