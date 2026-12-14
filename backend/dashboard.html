@@ -993,6 +993,11 @@
       <div class="kpi-val" id="kpiMetroLocks">-</div>
       <div class="kpi-sub" id="kpiMetroStations">View station locks &rarr;</div>
     </a>
+    <div class="card">
+      <div class="kpi-label">Scheduled Bus Alerts</div>
+      <div class="kpi-val" id="kpiSchedAlerts">-</div>
+      <div class="kpi-sub" id="kpiSchedAlertsSub">- devices &middot; - sent today</div>
+    </div>
   </section>
 
   <section class="grid-2">
@@ -1403,6 +1408,9 @@
     document.getElementById('kpiMetroLocks').textContent = o.metro_locks_total ?? '-';
     document.getElementById('kpiMetroStations').textContent =
       o.metro_stations_locked != null ? `${o.metro_stations_locked} stations · View locks →` : 'View locks →';
+    document.getElementById('kpiSchedAlerts').textContent = o.scheduled_alerts_active ?? '-';
+    document.getElementById('kpiSchedAlertsSub').textContent =
+      `${o.push_devices_total ?? 0} devices · ${o.alerts_sent_today ?? 0} sent today`;
 
     renderTrend(d.timeseries, d.range);
     renderBars('osList', d.platforms.os_versions, '#38bdf8');

@@ -21,8 +21,15 @@ import com.cityzip.live.model.MetroStationDetailsResponse
 import com.cityzip.live.model.MetroStationSearchResponse
 import com.cityzip.live.model.NearbyBusesResponse
 import com.cityzip.live.model.NearbyStopsResponse
+import com.cityzip.live.model.PushTokenRegisterRequest
 import com.cityzip.live.model.ReachableStopsResponse
 import com.cityzip.live.model.RouteSearchResponse
+import com.cityzip.live.model.ScheduledBusAlertCreateRequest
+import com.cityzip.live.model.ScheduledBusAlertCreateResponse
+import com.cityzip.live.model.ScheduledBusAlertDismissRequest
+import com.cityzip.live.model.ScheduledBusAlertToggleRequest
+import com.cityzip.live.model.ScheduledBusAlertsResponse
+import com.cityzip.live.model.SimpleOkResponse
 import com.cityzip.live.model.StopEndContextResponse
 import com.cityzip.live.model.StopSearchResponse
 import com.cityzip.live.telemetry.TelemetryBatchRequest
@@ -66,6 +73,66 @@ class CityZipApiClient {
         client.newCall(req).execute().use { resp ->
             resp.isSuccessful
         }
+    }
+
+    suspend fun registerPushToken(
+        baseUrl: String,
+        userId: String,
+        fcmToken: String,
+    ): SimpleOkResponse {
+        val url = buildUrl(baseUrl, "api/push-token") {}
+        val bodyJson = json.encodeToString(PushTokenRegisterRequest(userId = userId, fcmToken = fcmToken))
+        return executePost(url, bodyJson, reportErrors = false)
+    }
+
+    suspend fun getBusAlerts(
+        baseUrl: String,
+        userId: String,
+    ): ScheduledBusAlertsResponse {
+        val url = buildUrl(baseUrl, "api/bus-alerts") {
+            addQueryParameter("user_id", userId)
+        }
+        return executeGet(url)
+    }
+
+    suspend fun createBusAlert(
+        baseUrl: String,
+        request: ScheduledBusAlertCreateRequest,
+    ): ScheduledBusAlertCreateResponse {
+        val url = buildUrl(baseUrl, "api/bus-alerts") {}
+        return executePost(url, json.encodeToString(request))
+    }
+
+    suspend fun toggleBusAlert(
+        baseUrl: String,
+        alertId: Long,
+        userId: String,
+        isActive: Boolean,
+    ): SimpleOkResponse {
+        val url = buildUrl(baseUrl, "api/bus-alerts/$alertId") {}
+        val bodyJson = json.encodeToString(ScheduledBusAlertToggleRequest(userId = userId, isActive = isActive))
+        return executeMethod(url, "PATCH", bodyJson)
+    }
+
+    suspend fun dismissBusAlertToday(
+        baseUrl: String,
+        alertId: Long,
+        userId: String = "",
+    ): SimpleOkResponse {
+        val url = buildUrl(baseUrl, "api/bus-alerts/$alertId/dismiss-today") {}
+        val bodyJson = json.encodeToString(ScheduledBusAlertDismissRequest(userId = userId))
+        return executePost(url, bodyJson, reportErrors = false)
+    }
+
+    suspend fun deleteBusAlert(
+        baseUrl: String,
+        alertId: Long,
+        userId: String,
+    ): SimpleOkResponse {
+        val url = buildUrl(baseUrl, "api/bus-alerts/$alertId") {
+            addQueryParameter("user_id", userId)
+        }
+        return executeMethod(url, "DELETE", null)
     }
 
     suspend fun searchStops(
@@ -502,6 +569,27 @@ class CityZipApiClient {
                     )
                 }
                 throw e
+            }
+        }
+
+    private suspend inline fun <reified T> executeMethod(
+        url: String,
+        method: String,
+        jsonBody: String?,
+    ): T =
+        withContext(Dispatchers.IO) {
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            val body = jsonBody?.toRequestBody(mediaType)
+            val req = Request.Builder()
+                .url(url)
+                .method(method, body)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
+                }
+                json.decodeFromString<T>(bodyStr)
             }
         }
 }

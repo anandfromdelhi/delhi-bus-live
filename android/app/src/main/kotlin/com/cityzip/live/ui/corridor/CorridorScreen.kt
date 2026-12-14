@@ -344,6 +344,7 @@ fun CorridorRoute(
             AppStep.METRO_STATION_DETAILS -> BackHandler { viewModel.backFromMetroStationDetails() }
             AppStep.METRO_JOURNEY_PLANNER -> BackHandler(enabled = metroState.activePlannerField == null) { viewModel.backToMetroMap() }
             AppStep.METRO_JOURNEY_RESULT -> BackHandler { viewModel.openMetroJourneyPlannerStep() }
+            AppStep.SCHEDULE_BUS_ALERT -> BackHandler { viewModel.backFromScheduleBusAlert() }
         }
     }
 
@@ -578,6 +579,14 @@ fun CorridorRoute(
         onRefreshRouteMap = viewModel::refreshRouteMapNow,
         onBackFromRouteDetails = viewModel::backFromRouteDetails,
         onBackFromRouteMap = viewModel::backFromRouteMap,
+        onOpenScheduleBusAlert = { routeId, stopId ->
+            viewModel.openScheduleBusAlert(routeId, preselectedStopId = stopId)
+        },
+        onFlipScheduleAlertDirection = viewModel::flipScheduleAlertDirection,
+        onSaveScheduledBusAlert = viewModel::createScheduledBusAlert,
+        onToggleScheduledBusAlert = viewModel::toggleScheduledBusAlert,
+        onDeleteScheduledBusAlert = viewModel::deleteScheduledBusAlert,
+        onBackFromScheduleBusAlert = viewModel::backFromScheduleBusAlert,
         onLaunchJourneyFromPlanner = {
             val missingPermissions = buildList {
                 if (!LocationHelper.hasLocationPermission(context)) {
@@ -832,6 +841,12 @@ fun CorridorScreen(
     onRefreshRouteMap: () -> Unit = {},
     onBackFromRouteDetails: () -> Unit = {},
     onBackFromRouteMap: () -> Unit = {},
+    onOpenScheduleBusAlert: (String, String?) -> Unit = { _, _ -> },
+    onFlipScheduleAlertDirection: () -> Unit = {},
+    onSaveScheduledBusAlert: (String, String, String, Int, Int, Int, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
+    onToggleScheduledBusAlert: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeleteScheduledBusAlert: (Long) -> Unit = {},
+    onBackFromScheduleBusAlert: () -> Unit = {},
     onLaunchJourneyFromPlanner: () -> Unit = {},
     appFeedState: AppFeedUiState = AppFeedUiState(),
     onRefreshAppFeed: () -> Unit = {},
@@ -1011,6 +1026,12 @@ fun CorridorScreen(
                 state = state,
                 onFlipDirection = onFlipRouteDirection,
                 onOpenMap = onOpenRouteMap,
+                onScheduleAlert = {
+                    val rid = state.selectedRouteDetails?.routeId
+                    if (!rid.isNullOrBlank()) {
+                        onOpenScheduleBusAlert(rid, null)
+                    }
+                },
                 onBack = onBackFromRouteDetails,
             )
         }
@@ -1179,6 +1200,16 @@ fun CorridorScreen(
                 onMetroOpenJourneyPlanner()
             }
         }
+        state.step == AppStep.SCHEDULE_BUS_ALERT -> {
+            ScheduleBusAlertScreen(
+                state = state,
+                onFlipDirection = onFlipScheduleAlertDirection,
+                onSaveAlert = onSaveScheduledBusAlert,
+                onToggleAlert = onToggleScheduledBusAlert,
+                onDeleteAlert = onDeleteScheduledBusAlert,
+                onBack = onBackFromScheduleBusAlert,
+            )
+        }
     }
         }
 
@@ -1238,6 +1269,12 @@ fun CorridorScreen(
                 useExpectedBusLocation = state.useExpectedBusLocation,
                 onToggleAlarm = { onToggleBusAlarm(state.selectedBus) },
                 onOpenMapView = { onOpenApproachingBusMap(state.selectedBus) },
+                onScheduleTomorrowAlert = {
+                    val rid = state.selectedBus.routeId
+                    val originId = state.corridors?.origin?.stopId ?: state.selectedOriginStop?.stopId
+                    onDismissBusDetails()
+                    onOpenScheduleBusAlert(rid, originId)
+                },
             )
         }
     }
@@ -3300,6 +3337,7 @@ internal fun BusDetailsSheetContent(
     useExpectedBusLocation: Boolean,
     onToggleAlarm: () -> Unit,
     onOpenMapView: (() -> Unit)? = null,
+    onScheduleTomorrowAlert: (() -> Unit)? = null,
     showAlarmButton: Boolean = true,
     showEtaToStop: Boolean = true,
 ) {
@@ -3699,6 +3737,39 @@ internal fun BusDetailsSheetContent(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    if (onScheduleTomorrowAlert != null) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onScheduleTomorrowAlert()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = DeepGreenAccent,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.sched_alert_btn),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DeepGreenAccent,
                                 )
                             }
                         }

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AssistChip
@@ -416,6 +417,7 @@ fun RouteDetailsScreen(
     state: CorridorUiState,
     onFlipDirection: () -> Unit,
     onOpenMap: () -> Unit = {},
+    onScheduleAlert: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val details = state.selectedRouteDetails
@@ -596,6 +598,29 @@ fun RouteDetailsScreen(
                                 text = stringResource(R.string.route_view_on_map),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onScheduleAlert,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, DeepGreenAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = DeepGreenAccent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.sched_alert_btn),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepGreenAccent,
                             )
                         }
                     }

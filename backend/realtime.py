@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import logging
 from pathlib import Path
 import time
+from typing import Any
 
 from google.transit import gtfs_realtime_pb2
 import httpx
@@ -49,9 +50,15 @@ class _VehicleHistory:
 class RealtimeTracker:
     """Polls OTD GTFS-RT VehiclePositions.pb and maintains snapped vehicles in memory."""
 
-    def __init__(self, index: GtfsIndex, settings: Settings) -> None:
+    def __init__(
+        self,
+        index: GtfsIndex,
+        settings: Settings,
+        on_vehicles_updated: Any = None,
+    ) -> None:
         self.index = index
         self.settings = settings
+        self._on_vehicles_updated = on_vehicles_updated
         self.vehicles_by_route: dict[str, list[LiveVehicle]] = {}
         self.total_raw_entities: int = 0
         self.total_active_matched: int = 0
@@ -167,6 +174,11 @@ class RealtimeTracker:
                 await self.ingest_pb_bytes_async(raw_bytes)
                 self.last_poll_wall_ts = time.time()
                 self.last_error = None
+                if self._on_vehicles_updated is not None:
+                    try:
+                        self._on_vehicles_updated()
+                    except Exception as cb_exc:
+                        logger.warning("Alert matcher hook error: %s", cb_exc)
             except Exception as exc:
                 self.last_error = f"OTD ingest failed: {exc}"
                 logger.warning(self.last_error)

@@ -35,6 +35,8 @@ import com.cityzip.live.model.NearbyBusDto
 import com.cityzip.live.model.RouteSearchItemDto
 import com.cityzip.live.model.RouteStopDetailDto
 import com.cityzip.live.model.SavedTripPair
+import com.cityzip.live.model.ScheduledBusAlertCreateRequest
+import com.cityzip.live.model.ScheduledBusAlertDto
 import com.cityzip.live.model.StopDto
 import com.cityzip.live.model.StopEndContextResponse
 import com.cityzip.live.model.TransitMode
@@ -47,6 +49,7 @@ import com.cityzip.live.notifications.BusArrivalWatchService
 import com.cityzip.live.notifications.BusWatchBridge
 import com.cityzip.live.notifications.JourneySessionBridge
 import com.cityzip.live.notifications.JourneyTrackingService
+import com.cityzip.live.notifications.PushTokenRegistrar
 import com.cityzip.live.notifications.evaluateBusDetailsForAlarm
 import com.cityzip.live.notifications.evaluateCorridorBusForAlarm
 import com.cityzip.live.telemetry.TelemetryManager
@@ -85,6 +88,7 @@ enum class AppStep {
     METRO_STATION_DETAILS,
     METRO_JOURNEY_PLANNER,
     METRO_JOURNEY_RESULT,
+    SCHEDULE_BUS_ALERT,
 }
 
 enum class SetupField {
@@ -200,6 +204,16 @@ data class CorridorUiState(
     val routeMapReturnStep: AppStep = AppStep.ROUTE_DETAILS,
     val isLoadingRouteDetails: Boolean = false,
     val routeDetailsError: String? = null,
+    // Scheduled Bus Arrival Push Alerts
+    val scheduledAlerts: List<ScheduledBusAlertDto> = emptyList(),
+    val scheduledAlertsMaxActive: Int = 2,
+    val isLoadingScheduledAlerts: Boolean = false,
+    val isSavingScheduledAlert: Boolean = false,
+    val scheduledAlertError: String? = null,
+    val scheduledAlertSuccess: String? = null,
+    val scheduleAlertDraftRouteDetails: BusDetailsResponse? = null,
+    val scheduleAlertDraftPreselectedStopId: String? = null,
+    val scheduleAlertReturnStep: AppStep = AppStep.ROUTE_DETAILS,
 )
 
 private const val PREFS_NAME = "delhi_bus_prefs"
@@ -453,7 +467,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     AppStep.METRO_MAP,
                     AppStep.METRO_STATION_DETAILS,
                     AppStep.METRO_JOURNEY_PLANNER,
-                    AppStep.METRO_JOURNEY_RESULT -> Unit
+                    AppStep.METRO_JOURNEY_RESULT,
+                    AppStep.SCHEDULE_BUS_ALERT -> Unit
                 }
             } catch (_: Exception) {
                 _uiState.update { it.copy(isServerUnavailable = true, isCheckingConnection = false) }
@@ -2869,5 +2884,189 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     fun backToMetroMap() {
         _uiState.update { it.copy(step = AppStep.METRO_MAP) }
+    }
+
+    // --- Scheduled Bus Arrival Push Alerts ---
+
+    fun openScheduleBusAlert(
+        routeId: String,
+        preselectedStopId: String? = null,
+        returnStep: AppStep = _uiState.value.step,
+    ) {
+        val currentDetails = _uiState.value.selectedRouteDetails?.takeIf { it.routeId == routeId }
+            ?: _uiState.value.busDetails?.takeIf { it.routeId == routeId }
+        _uiState.update {
+            it.copy(
+                step = AppStep.SCHEDULE_BUS_ALERT,
+                scheduleAlertReturnStep = returnStep,
+                scheduleAlertDraftRouteDetails = currentDetails,
+                scheduleAlertDraftPreselectedStopId = preselectedStopId,
+                scheduledAlertError = null,
+                scheduledAlertSuccess = null,
+                isLoadingScheduledAlerts = true,
+            )
+        }
+        PushTokenRegistrar.syncCurrentTokenAsync(getApplication(), _uiState.value.serverUrl)
+        viewModelScope.launch {
+            if (currentDetails == null) {
+                runCatching {
+                    api.getBusDetails(
+                        baseUrl = _uiState.value.serverUrl,
+                        routeId = routeId,
+                        vehicleId = null,
+                        originStopId = preselectedStopId,
+                        destQuery = null,
+                    )
+                }.onSuccess { det ->
+                    _uiState.update { it.copy(scheduleAlertDraftRouteDetails = det) }
+                }.onFailure { e ->
+                    _uiState.update {
+                        it.copy(scheduledAlertError = e.message ?: lCtx().getString(R.string.err_could_not_load_bus_details))
+                    }
+                }
+            }
+            refreshScheduledAlertsInternal()
+        }
+    }
+
+    fun flipScheduleAlertDirection() {
+        val revId = _uiState.value.scheduleAlertDraftRouteDetails?.reverseRouteId?.takeIf { it.isNotBlank() } ?: return
+        _uiState.update { it.copy(isLoadingScheduledAlerts = true, scheduledAlertError = null) }
+        viewModelScope.launch {
+            runCatching {
+                api.getBusDetails(
+                    baseUrl = _uiState.value.serverUrl,
+                    routeId = revId,
+                    vehicleId = null,
+                    originStopId = null,
+                    destQuery = null,
+                )
+            }.onSuccess { det ->
+                _uiState.update {
+                    it.copy(
+                        scheduleAlertDraftRouteDetails = det,
+                        scheduleAlertDraftPreselectedStopId = null,
+                        isLoadingScheduledAlerts = false,
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingScheduledAlerts = false,
+                        scheduledAlertError = e.message ?: lCtx().getString(R.string.err_could_not_load_bus_details),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshScheduledAlertsInternal() {
+        val uid = TelemetryManager.installIdOrNull() ?: return
+        runCatching { api.getBusAlerts(_uiState.value.serverUrl, uid) }
+            .onSuccess { resp ->
+                _uiState.update {
+                    it.copy(
+                        scheduledAlerts = resp.alerts,
+                        scheduledAlertsMaxActive = resp.maxActive,
+                        isLoadingScheduledAlerts = false,
+                    )
+                }
+            }
+            .onFailure {
+                _uiState.update { it.copy(isLoadingScheduledAlerts = false) }
+            }
+    }
+
+    fun createScheduledBusAlert(
+        routeId: String,
+        stopId: String,
+        scheduleMode: String,
+        windowStartMin: Int,
+        windowEndMin: Int,
+        stopsBefore: Int,
+        stopAfterFirst: Boolean,
+    ) {
+        val ctx = getApplication<Application>()
+        TelemetryManager.init(ctx)
+        val uid = TelemetryManager.installIdOrNull()
+        if (uid.isNullOrBlank()) {
+            _uiState.update { it.copy(scheduledAlertError = "Unable to initialize device ID") }
+            return
+        }
+        PushTokenRegistrar.syncCurrentTokenAsync(ctx, _uiState.value.serverUrl)
+        _uiState.update {
+            it.copy(
+                isSavingScheduledAlert = true,
+                scheduledAlertError = null,
+                scheduledAlertSuccess = null,
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                api.createBusAlert(
+                    baseUrl = _uiState.value.serverUrl,
+                    request = ScheduledBusAlertCreateRequest(
+                        userId = uid,
+                        routeId = routeId,
+                        stopId = stopId,
+                        scheduleMode = scheduleMode,
+                        windowStartMin = windowStartMin,
+                        windowEndMin = windowEndMin,
+                        stopsBefore = stopsBefore,
+                        stopAfterFirst = stopAfterFirst,
+                    ),
+                )
+            }.onSuccess {
+                refreshScheduledAlertsInternal()
+                _uiState.update {
+                    it.copy(
+                        isSavingScheduledAlert = false,
+                        scheduledAlertSuccess = "Alert saved! You'll be notified when your bus approaches.",
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update {
+                    it.copy(
+                        isSavingScheduledAlert = false,
+                        scheduledAlertError = e.message?.removePrefix("HTTP 400: ") ?: "Failed to save alert",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleScheduledBusAlert(alertId: Long, isActive: Boolean) {
+        val uid = TelemetryManager.installIdOrNull() ?: return
+        viewModelScope.launch {
+            runCatching { api.toggleBusAlert(_uiState.value.serverUrl, alertId, uid, isActive) }
+                .onSuccess { refreshScheduledAlertsInternal() }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(scheduledAlertError = e.message?.removePrefix("HTTP 400: ") ?: "Could not update alert")
+                    }
+                }
+        }
+    }
+
+    fun deleteScheduledBusAlert(alertId: Long) {
+        val uid = TelemetryManager.installIdOrNull() ?: return
+        viewModelScope.launch {
+            runCatching { api.deleteBusAlert(_uiState.value.serverUrl, alertId, uid) }
+                .onSuccess { refreshScheduledAlertsInternal() }
+        }
+    }
+
+    fun backFromScheduleBusAlert() {
+        val target = _uiState.value.scheduleAlertReturnStep
+        _uiState.update {
+            it.copy(
+                step = target,
+                scheduledAlertError = null,
+                scheduledAlertSuccess = null,
+            )
+        }
+        if (target == AppStep.MAIN_TRACK) {
+            restartPolling()
+        }
     }
 }

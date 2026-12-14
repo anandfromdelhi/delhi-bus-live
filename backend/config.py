@@ -32,7 +32,9 @@ class Settings:
     metro_obs_db_path: Path = BASE_DIR / "data" / "metro_observations.db"
     telemetry_db_path: Path = BASE_DIR / "data" / "telemetry.db"
     app_feed_db_path: Path = BASE_DIR / "data" / "app_feed.db"
+    bus_alerts_db_path: Path = BASE_DIR / "data" / "bus_alerts.db"
     ads_media_dir: Path = BASE_DIR / "data" / "ads"
+    firebase_service_account_path: Path | None = None
     metro_gtfs_dir: Path = BASE_DIR / "data" / "metro" / "dmrc_static_gtfs_v1"
     metro_gates_xlsx_path: Path = BASE_DIR / "data" / "metro" / "dmrc_station_and_gate_locations.xlsx"
     metro_pathways_dir: Path = BASE_DIR / "data" / "metro" / "pathways"
@@ -50,7 +52,9 @@ def load_settings() -> Settings:
     metro_obs_db_raw = os.getenv("METRO_OBS_DB_PATH", "").strip()
     telemetry_db_raw = os.getenv("TELEMETRY_DB_PATH", "").strip()
     app_feed_db_raw = os.getenv("APP_FEED_DB_PATH", "").strip()
+    bus_alerts_db_raw = os.getenv("BUS_ALERTS_DB_PATH", "").strip()
     ads_media_raw = os.getenv("ADS_MEDIA_DIR", "").strip()
+    firebase_sa_raw = os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH", "").strip()
     metro_gtfs_raw = os.getenv("METRO_GTFS_DIR", "").strip()
     metro_gates_raw = os.getenv("METRO_GATES_XLSX_PATH", "").strip()
     metro_pathways_raw = os.getenv("METRO_PATHWAYS_DIR", "").strip()
@@ -80,8 +84,16 @@ def load_settings() -> Settings:
         app_feed_db_path=(
             Path(app_feed_db_raw) if app_feed_db_raw else (BASE_DIR / "data" / "app_feed.db")
         ),
+        bus_alerts_db_path=(
+            Path(bus_alerts_db_raw) if bus_alerts_db_raw else (BASE_DIR / "data" / "bus_alerts.db")
+        ),
         ads_media_dir=(
             Path(ads_media_raw) if ads_media_raw else (BASE_DIR / "data" / "ads")
+        ),
+        firebase_service_account_path=(
+            (BASE_DIR / firebase_sa_raw)
+            if (firebase_sa_raw and not Path(firebase_sa_raw).is_absolute())
+            else (Path(firebase_sa_raw) if firebase_sa_raw else None)
         ),
         metro_gtfs_dir=(
             Path(metro_gtfs_raw)

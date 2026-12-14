@@ -648,6 +648,75 @@ data class MetroObservationUploadRequest(
     val observations: List<MetroObservationSyncDto> = emptyList(),
 )
 
+@Serializable
+data class PushTokenRegisterRequest(
+    @SerialName("user_id") val userId: String,
+    @SerialName("fcm_token") val fcmToken: String,
+)
+
+@Immutable
+@Serializable
+data class ScheduledBusAlertDto(
+    val id: Long,
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("route_id") val routeId: String,
+    @SerialName("route_number") val routeNumber: String = "",
+    val headsign: String = "",
+    @SerialName("stop_id") val stopId: String,
+    @SerialName("stop_name") val stopName: String = "",
+    @SerialName("stop_sequence") val stopSequence: Int = 1,
+    @SerialName("schedule_mode") val scheduleMode: String = "TOMORROW",
+    @SerialName("days_mask") val daysMask: Int = 0,
+    @SerialName("one_shot_date") val oneShotDate: String = "",
+    @SerialName("window_start_min") val windowStartMin: Int = 480,
+    @SerialName("window_end_min") val windowEndMin: Int = 540,
+    @SerialName("stops_before") val stopsBefore: Int = 2,
+    @SerialName("stop_after_first") val stopAfterFirst: Boolean = false,
+    @SerialName("dismissed_date") val dismissedDate: String = "",
+    @SerialName("is_active") val isActive: Boolean = true,
+    @SerialName("live_bus_count") val liveBusCount: Int = 0,
+)
+
+@Serializable
+data class ScheduledBusAlertsResponse(
+    val alerts: List<ScheduledBusAlertDto> = emptyList(),
+    @SerialName("max_active") val maxActive: Int = 2,
+)
+
+@Serializable
+data class ScheduledBusAlertCreateRequest(
+    @SerialName("user_id") val userId: String,
+    @SerialName("route_id") val routeId: String,
+    @SerialName("stop_id") val stopId: String,
+    @SerialName("schedule_mode") val scheduleMode: String,
+    @SerialName("window_start_min") val windowStartMin: Int,
+    @SerialName("window_end_min") val windowEndMin: Int,
+    @SerialName("stops_before") val stopsBefore: Int,
+    @SerialName("stop_after_first") val stopAfterFirst: Boolean,
+)
+
+@Serializable
+data class ScheduledBusAlertCreateResponse(
+    val ok: Boolean = false,
+    val alert: ScheduledBusAlertDto? = null,
+)
+
+@Serializable
+data class ScheduledBusAlertToggleRequest(
+    @SerialName("user_id") val userId: String,
+    @SerialName("is_active") val isActive: Boolean,
+)
+
+@Serializable
+data class ScheduledBusAlertDismissRequest(
+    @SerialName("user_id") val userId: String = "",
+)
+
+@Serializable
+data class SimpleOkResponse(
+    val ok: Boolean = false,
+)
+
 object SampleCorridorData {
     val previewResponse = CorridorsResponse(
         origin = StopDto(

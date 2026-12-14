@@ -23,6 +23,7 @@ object BusAlarmNotifier {
     const val WATCH_ONGOING_NOTIFICATION_ID = 4201
     private const val CHANNEL_WATCH_ONGOING = "bus_watch_ongoing_v1"
     private const val CHANNEL_ID = "bus_arrivals_wakeup_v2"
+    private const val CHANNEL_SCHEDULED_ALARM = "scheduled_bus_alarm_v1"
 
     fun ensureChannel(context: Context) {
         val lCtx = context.localizedFor()
@@ -59,6 +60,28 @@ object BusAlarmNotifier {
                 setSound(soundUri, audioAttrs)
             }
             mgr.createNotificationChannel(channel)
+        }
+        if (mgr.getNotificationChannel(CHANNEL_SCHEDULED_ALARM) == null) {
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val schedChannel = NotificationChannel(
+                CHANNEL_SCHEDULED_ALARM,
+                lCtx.getString(R.string.notif_scheduled_alarm_channel_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = lCtx.getString(R.string.notif_scheduled_alarm_channel_desc)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                enableLights(true)
+                lightColor = Color.GREEN
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 500L, 180L, 500L, 180L, 650L)
+                setSound(alarmUri, audioAttrs)
+            }
+            mgr.createNotificationChannel(schedChannel)
         }
     }
 
@@ -134,5 +157,87 @@ object BusAlarmNotifier {
             .build()
 
         NotificationManagerCompat.from(context).notify(title.hashCode(), notif)
+    }
+
+    fun triggerScheduledBusAlarm(
+        context: Context,
+        alertId: Long,
+        routeNumber: String,
+        stopName: String,
+        stopsAway: Int,
+        etaMinutes: Int,
+        nearStopName: String,
+    ) {
+        val lCtx = context.localizedFor()
+        ensureChannel(lCtx)
+        JourneyNotifier.vibrateWakeup(lCtx, strong = true)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                lCtx,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val notifId = 5000 + (alertId % 1000).toInt()
+        val openAppIntent = PendingIntent.getActivity(
+            lCtx,
+            notifId,
+            Intent(lCtx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val snoozeIntent = PendingIntent.getBroadcast(
+            lCtx,
+            notifId + 1000,
+            Intent(lCtx, ScheduledAlertActionReceiver::class.java).apply {
+                action = ScheduledAlertActionReceiver.ACTION_SNOOZE_NEXT
+                putExtra(ScheduledAlertActionReceiver.EXTRA_ALERT_ID, alertId)
+                putExtra(ScheduledAlertActionReceiver.EXTRA_NOTIF_ID, notifId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val stopTodayIntent = PendingIntent.getBroadcast(
+            lCtx,
+            notifId + 2000,
+            Intent(lCtx, ScheduledAlertActionReceiver::class.java).apply {
+                action = ScheduledAlertActionReceiver.ACTION_STOP_TODAY
+                putExtra(ScheduledAlertActionReceiver.EXTRA_ALERT_ID, alertId)
+                putExtra(ScheduledAlertActionReceiver.EXTRA_NOTIF_ID, notifId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val title = if (stopsAway <= 0) {
+            lCtx.getString(R.string.sched_notif_arriving_title, routeNumber, stopName)
+        } else {
+            lCtx.getString(R.string.sched_notif_away_title, routeNumber, stopsAway, stopName)
+        }
+        val nearPart = if (nearStopName.isNotBlank()) {
+            lCtx.getString(R.string.sched_notif_near_body, nearStopName, etaMinutes)
+        } else {
+            lCtx.getString(R.string.sched_notif_eta_body, etaMinutes)
+        }
+
+        val notif = NotificationCompat.Builder(lCtx, CHANNEL_SCHEDULED_ALARM)
+            .setSmallIcon(R.drawable.ic_stat_bus)
+            .setContentTitle(title)
+            .setContentText(nearPart)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(nearPart))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setLights(Color.GREEN, 500, 500)
+            .setContentIntent(openAppIntent)
+            .addAction(0, lCtx.getString(R.string.sched_action_snooze_next), snoozeIntent)
+            .addAction(0, lCtx.getString(R.string.sched_action_stop_today), stopTodayIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(lCtx).notify(notifId, notif)
     }
 }

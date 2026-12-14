@@ -5,6 +5,7 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
+  alias(libs.plugins.google.services)
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -144,4 +145,8 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.coil.gif)
   implementation(libs.coil.network.okhttp)
+
+  // Firebase Cloud Messaging (push transport only)
+  implementation(platform(libs.firebase.bom))
+  implementation(libs.firebase.messaging)
 }

@@ -38,8 +38,10 @@ from backend.app_feed import (
     AnnouncementCreateIn,
     AppFeedRepository,
 )
+from backend.bus_alerts import BusAlertRepository, ScheduledAlertCreateIn
 from backend.cell_towers import CellTowerPayload, CellTowerRepository, parse_cell_key
 from backend.config import load_settings
+from backend.fcm_sender import FcmPushSender
 from backend.corridors import (
     build_bus_details_response,
     build_corridors_response,
@@ -77,6 +79,8 @@ class AppState:
     metro_obs_repo: MetroObservationRepository | None = None
     telemetry_repo: TelemetryRepository | None = None
     app_feed_repo: AppFeedRepository | None = None
+    bus_alert_repo: BusAlertRepository | None = None
+    fcm_sender: FcmPushSender | None = None
     admin_dashboard_key: str = ""
     login_limiter: LoginRateLimiter = LoginRateLimiter()
     server_metrics: ServerMetricsCollector = ServerMetricsCollector(Path(__file__).resolve().parent.parent)
@@ -127,6 +131,25 @@ def _ensure_metro_obs_repo_ready() -> MetroObservationRepository:
     return state.metro_obs_repo
 
 
+def _ensure_bus_alert_repo_ready() -> BusAlertRepository:
+    if state.bus_alert_repo is None:
+        settings = load_settings()
+        state.bus_alert_repo = BusAlertRepository(
+            settings.database_url, settings.bus_alerts_db_path
+        )
+    return state.bus_alert_repo
+
+
+def _on_realtime_vehicles_updated() -> None:
+    if state.index is None or state.tracker is None or state.bus_alert_repo is None:
+        return
+    jobs = state.bus_alert_repo.evaluate_matches_for_snapshot(
+        state.index, state.tracker.vehicles_by_route
+    )
+    if jobs and state.fcm_sender is not None:
+        state.fcm_sender.enqueue_many(jobs)
+
+
 async def _initialize_app() -> None:
     """Load GTFS static index and start OTD poller without blocking ASGI startup."""
     try:
@@ -143,7 +166,7 @@ async def _initialize_app() -> None:
             len(index.routes),
             len(index.patterns),
         )
-        tracker = RealtimeTracker(index, settings)
+        tracker = RealtimeTracker(index, settings, on_vehicles_updated=_on_realtime_vehicles_updated)
         await tracker.start()
         cell_repo = await asyncio.to_thread(
             CellTowerRepository, settings.database_url, settings.cell_db_path
@@ -151,6 +174,14 @@ async def _initialize_app() -> None:
         metro_obs_repo = await asyncio.to_thread(
             MetroObservationRepository, settings.database_url, settings.metro_obs_db_path
         )
+        bus_alert_repo = await asyncio.to_thread(
+            BusAlertRepository, settings.database_url, settings.bus_alerts_db_path
+        )
+        fcm_sender = FcmPushSender(
+            settings.firebase_service_account_path,
+            on_unregistered_token=bus_alert_repo.deactivate_token,
+        )
+        await fcm_sender.start()
         metro_index = None
         try:
             metro_index = await asyncio.to_thread(
@@ -188,6 +219,8 @@ async def _initialize_app() -> None:
         state.tracker = tracker
         state.cell_repo = cell_repo
         state.metro_obs_repo = metro_obs_repo
+        state.bus_alert_repo = bus_alert_repo
+        state.fcm_sender = fcm_sender
         state.init_error = None
     except asyncio.CancelledError:
         raise
@@ -243,10 +276,14 @@ async def lifespan(app: FastAPI):
                 pass
         if state.tracker is not None:
             await state.tracker.stop()
+        if state.fcm_sender is not None:
+            await state.fcm_sender.stop()
         if state.cell_repo is not None:
             state.cell_repo.close()
         if state.metro_obs_repo is not None:
             state.metro_obs_repo.close()
+        if state.bus_alert_repo is not None:
+            state.bus_alert_repo.close()
         if state.telemetry_repo is not None:
             state.telemetry_repo.close()
         if state.app_feed_repo is not None:
@@ -1179,6 +1216,14 @@ async def admin_telemetry_summary(
     except Exception as exc:
         logger.warning("Failed to fetch metro lock count for telemetry summary: %s", exc)
     try:
+        alert_repo = _ensure_bus_alert_repo_ready()
+        alert_stats = await asyncio.to_thread(alert_repo.get_dashboard_stats)
+        summary.setdefault("overview", {})["scheduled_alerts_active"] = alert_stats["active_scheduled_alerts"]
+        summary["overview"]["push_devices_total"] = alert_stats["push_devices"]
+        summary["overview"]["alerts_sent_today"] = alert_stats["alerts_sent_today"]
+    except Exception as exc:
+        logger.warning("Failed to fetch scheduled alert stats: %s", exc)
+    try:
         db_bytes = await asyncio.to_thread(repo.get_database_size_bytes)
         realtime_stats = None
         if state.tracker is not None:
@@ -1648,6 +1693,115 @@ async def admin_toggle_ad(
     if not ok:
         raise HTTPException(status_code=404, detail="Ad not found")
     return JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)
+
+
+class PushTokenRegisterRequest(BaseModel):
+    user_id: str = Field(..., min_length=8, max_length=64)
+    fcm_token: str = Field(..., min_length=16, max_length=512)
+
+
+class BusAlertCreateRequest(BaseModel):
+    user_id: str = Field(..., min_length=8, max_length=64)
+    route_id: str = Field(..., min_length=1, max_length=64)
+    stop_id: str = Field(..., min_length=1, max_length=64)
+    schedule_mode: str = Field(..., pattern="^(TOMORROW|WEEKDAYS|ALL_WEEK)$")
+    window_start_min: int = Field(..., ge=0, le=1438)
+    window_end_min: int = Field(..., ge=1, le=1439)
+    stops_before: int = Field(2, ge=1, le=5)
+    stop_after_first: bool = False
+
+
+class BusAlertToggleRequest(BaseModel):
+    user_id: str = Field(..., min_length=8, max_length=64)
+    is_active: bool
+
+
+class BusAlertDismissRequest(BaseModel):
+    user_id: str = Field(default="", max_length=64)
+
+
+@app.post("/api/push-token")
+async def register_push_token(body: PushTokenRegisterRequest) -> dict[str, Any]:
+    repo = _ensure_bus_alert_repo_ready()
+    try:
+        await asyncio.to_thread(repo.upsert_push_token, body.user_id, body.fcm_token)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True}
+
+
+@app.get("/api/bus-alerts")
+async def list_bus_alerts(user_id: str = Query(..., min_length=8, max_length=64)) -> dict[str, Any]:
+    repo = _ensure_bus_alert_repo_ready()
+    alerts = await asyncio.to_thread(repo.list_user_alerts, user_id)
+    tracker = state.tracker
+    for al in alerts:
+        al["live_bus_count"] = len(tracker.vehicles_by_route.get(al["route_id"], [])) if tracker else 0
+    return {
+        "alerts": alerts,
+        "max_active": 2,
+    }
+
+
+@app.post("/api/bus-alerts")
+async def create_bus_alert(body: BusAlertCreateRequest) -> dict[str, Any]:
+    index, _ = await _require_ready()
+    repo = _ensure_bus_alert_repo_ready()
+    try:
+        alert = await asyncio.to_thread(
+            repo.create_alert,
+            ScheduledAlertCreateIn(
+                user_id=body.user_id,
+                route_id=body.route_id,
+                stop_id=body.stop_id,
+                schedule_mode=body.schedule_mode,
+                window_start_min=body.window_start_min,
+                window_end_min=body.window_end_min,
+                stops_before=body.stops_before,
+                stop_after_first=body.stop_after_first,
+            ),
+            index,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "alert": alert}
+
+
+@app.patch("/api/bus-alerts/{alert_id}")
+async def toggle_bus_alert(alert_id: int, body: BusAlertToggleRequest) -> dict[str, Any]:
+    repo = _ensure_bus_alert_repo_ready()
+    try:
+        ok = await asyncio.to_thread(repo.set_alert_active, alert_id, body.user_id, body.is_active)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not ok:
+        raise HTTPException(status_code=404, detail="Scheduled alert not found")
+    return {"ok": True}
+
+
+@app.post("/api/bus-alerts/{alert_id}/dismiss-today")
+async def dismiss_bus_alert_today(
+    alert_id: int,
+    body: BusAlertDismissRequest | None = None,
+) -> dict[str, Any]:
+    repo = _ensure_bus_alert_repo_ready()
+    uid = body.user_id if body is not None else ""
+    ok = await asyncio.to_thread(repo.dismiss_for_today, alert_id, uid)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Scheduled alert not found")
+    return {"ok": True}
+
+
+@app.delete("/api/bus-alerts/{alert_id}")
+async def delete_bus_alert(
+    alert_id: int,
+    user_id: str = Query(..., min_length=8, max_length=64),
+) -> dict[str, Any]:
+    repo = _ensure_bus_alert_repo_ready()
+    ok = await asyncio.to_thread(repo.delete_alert, alert_id, user_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Scheduled alert not found")
+    return {"ok": True}
 
 
 @app.post("/admin/ads/{ad_id}/delete")

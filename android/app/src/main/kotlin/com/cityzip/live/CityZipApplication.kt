@@ -9,6 +9,7 @@ import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.cityzip.live.notifications.PushTokenRegistrar
 import com.cityzip.live.telemetry.TelemetryManager
 import com.cityzip.live.telemetry.TelemetrySyncWorker
 import com.cityzip.live.ui.corridor.DEFAULT_SERVER_URL
@@ -18,6 +19,7 @@ class CityZipApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         TelemetryManager.init(this)
         runCatching { TelemetrySyncWorker.ensurePeriodicSchedule(this) }
+        runCatching { PushTokenRegistrar.syncCurrentTokenAsync(this) }
         runCatching {
             if (TelemetryManager.hasPendingData(this)) {
                 val savedUrl = getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
