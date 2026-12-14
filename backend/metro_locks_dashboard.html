@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>CityZip — Metro Sound Engine &amp; Cell Locks</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121c2f;
+      --card-2: #18253d;
+      --border: #253655;
+      --text: #e6eefc;
+      --muted: #8ea3c7;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1360px; margin: 0 auto; padding: 18px 16px 48px; }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      justify-content: space-between; margin-bottom: 18px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    .title-block h1 { margin: 0; font-size: 1.35rem; }
+    .subtitle { font-size: 0.82rem; color: var(--muted); margin-top: 3px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn, a.btn {
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      padding: 7px 13px; border-radius: 7px; cursor: pointer; font-size: 0.86rem;
+      font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover, a.btn:hover { background: var(--card-2); }
+    .btn-danger { color: #fca5a5; border-color: #7f1d1d; }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 15px 16px; margin-bottom: 16px;
+    }
+    .kpi-grid .card { margin-bottom: 0; }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.75rem; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      justify-content: space-between; margin-bottom: 14px;
+    }
+    .search-input {
+      background: #080e1a; border: 1px solid var(--border); color: var(--text);
+      border-radius: 8px; padding: 8px 12px; font-size: 0.88rem; min-width: 280px;
+    }
+    .search-input::placeholder { color: #64748b; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { padding: 9px 8px; text-align: left; border-bottom: 1px solid #1e2d47; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; white-space: nowrap; }
+    td.num, th.num { text-align: right; }
+    tr:hover td { background: rgba(56, 189, 248, 0.05); }
+    .badge {
+      display: inline-block; font-size: 0.71rem; font-weight: 700;
+      padding: 2px 8px; border-radius: 999px; border: 1px solid transparent;
+    }
+    .badge-audio { background: rgba(167, 139, 250, 0.2); color: #ddd6fe; border-color: #7c3aed; }
+    .badge-gps { background: rgba(34, 197, 94, 0.18); color: #86efac; border-color: #16a34a; }
+    .badge-left { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border-color: #0284c7; }
+    .badge-right { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border-color: #d97706; }
+    .badge-delay { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border-color: #ef4444; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
+    .cell-chip {
+      display: inline-block; background: #0b1424; border: 1px solid #283a5c;
+      border-radius: 6px; padding: 3px 8px; font-size: 0.74rem; color: #cbd5e1;
+      margin: 2px 4px 2px 0;
+    }
+    .empty { color: var(--muted); font-size: 0.88rem; padding: 14px 0; }
+    h2 { margin: 0 0 10px; font-size: 1rem; color: #cfe0ff; }
+    @media (max-width: 640px) { .search-input { min-width: 100%; } }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-block">
+      <h1>CityZip &middot; Metro Sound Engine &amp; Station Cell Locks</h1>
+      <div class="subtitle" id="metaLine">Loading Metro sound &amp; cell lock telemetry...</div>
+    </div>
+    <div class="controls">
+      <a class="btn" href="/dashboard">&larr; Telemetry Console</a>
+      <a class="btn" href="/dashboard/cell-towers">Cell Towers &amp; Map</a>
+      <button class="btn" id="refreshBtn" type="button">Refresh</button>
+      <button class="btn btn-danger" id="logoutBtn" type="button">Logout</button>
+    </div>
+  </header>
+
+  <section class="kpi-grid">
+    <div class="card">
+      <div class="kpi-label">Sound Engine Station Locks</div>
+      <div class="kpi-val" id="kpiAudioLocks">-</div>
+      <div class="kpi-sub">Total inside-Metro PA matches</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Metro Stations Covered</div>
+      <div class="kpi-val" id="kpiStationsLocked">-</div>
+      <div class="kpi-sub">Stations with sound or cell locks</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Metro-Linked Cell Towers</div>
+      <div class="kpi-val" id="kpiMetroTowers">-</div>
+      <div class="kpi-sub" id="kpiAudioTowers">- audio-tagged towers</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Door &amp; Delay Reports</div>
+      <div class="kpi-val" id="kpiDoorVotes">-</div>
+      <div class="kpi-sub" id="kpiDelayReports">- delay detections</div>
+    </div>
+  </section>
+
+  <section class="toolbar">
+    <input type="text" class="search-input" id="searchInput" placeholder="Filter by station, line, or cell tower ID...">
+  </section>
+
+  <section class="card">
+    <h2>Station-by-Station Sound Engine &amp; Cell Tower Lock Matrix (<span id="stationCount">0</span>)</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Metro Station</th>
+            <th>Line</th>
+            <th class="num">Sound Locks</th>
+            <th>Door Side Votes</th>
+            <th class="num">Delays</th>
+            <th>Locked Cell Towers (Station-by-Station)</th>
+            <th>Last Locked</th>
+          </tr>
+        </thead>
+        <tbody id="stationsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Recent Inside-Metro Sound Engine Events (<span id="eventCount">0</span>)</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time (IST)</th>
+            <th>Station</th>
+            <th>Line / Direction</th>
+            <th>Event</th>
+            <th>Door / Delay</th>
+            <th>Cell Towers Locked at Detection</th>
+          </tr>
+        </thead>
+        <tbody id="eventsBody"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<script>
+  let allStations = [];
+  let allEvents = [];
+  let query = '';
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderTables() {
+    const q = query.trim().toLowerCase();
+    const stations = allStations.filter(s => {
+      if (!q) return true;
+      const hay = [
+        s.station_name, s.station_id, s.line_key,
+        ...(s.cell_towers || []).map(c => `${c.key} ${c.operator} ${c.rat} ${c.source}`)
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+    document.getElementById('stationCount').textContent = stations.length;
+    const sBody = document.getElementById('stationsBody');
+    if (!stations.length) {
+      sBody.innerHTML = '<tr><td colspan="8" class="empty">No Metro station sound or cell locks recorded yet.</td></tr>';
+    } else {
+      sBody.innerHTML = stations.map((s, idx) => {
+        const doorHtml = (s.door_votes_left || s.door_votes_right)
+          ? `<span class="badge badge-left">L: ${s.door_votes_left}</span> <span class="badge badge-right">R: ${s.door_votes_right}</span>`
+          : '<span style="color:var(--muted)">—</span>';
+        const cellsHtml = (s.cell_towers || []).length
+          ? s.cell_towers.map(c => {
+              const srcBadge = c.source === 'audio_announcement'
+                ? '<span class="badge badge-audio">Audio</span>'
+                : '<span class="badge badge-gps">GPS</span>';
+              return `<span class="cell-chip">${srcBadge} <strong>${esc(c.operator)}</strong> ${esc(c.rat)} <span class="mono">${esc(c.key)}</span> (${c.samples}x)</span>`;
+            }).join('')
+          : '<span style="color:var(--muted)">No cell towers locked</span>';
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td><strong>${esc(s.station_name)}</strong><div class="mono" style="color:var(--muted)">metro:${esc(s.station_id)}</div></td>
+          <td>${esc(s.line_key || '—')}</td>
+          <td class="num"><strong>${s.audio_lock_count}</strong></td>
+          <td>${doorHtml}</td>
+          <td class="num">${s.delay_count}</td>
+          <td>${cellsHtml}</td>
+          <td>${esc(s.last_seen_ist)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    const events = allEvents.filter(e => {
+      if (!q) return true;
+      const hay = [
+        e.station_name, e.station_id, e.line_key, e.direction_headsign,
+        e.event_kind, e.door_side, e.delay_note, ...(e.cell_keys || [])
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+    document.getElementById('eventCount').textContent = events.length;
+    const eBody = document.getElementById('eventsBody');
+    if (!events.length) {
+      eBody.innerHTML = '<tr><td colspan="6" class="empty">No sound-engine events captured yet.</td></tr>';
+    } else {
+      eBody.innerHTML = events.map(e => {
+        const doorOrDelay = [
+          e.door_side ? `<span class="badge ${e.door_side === 'RIGHT' ? 'badge-right' : 'badge-left'}">Doors ${esc(e.door_side)}</span>` : '',
+          e.delay_note ? `<span class="badge badge-delay">Delay</span> ${esc(e.delay_note)}` : ''
+        ].filter(Boolean).join(' ') || '<span style="color:var(--muted)">—</span>';
+        const cellsHtml = (e.cells || []).length
+          ? e.cells.map(c => `<span class="cell-chip"><strong>${esc(c.operator)}</strong> ${esc(c.rat)} <span class="mono">${esc(c.key)}</span></span>`).join('')
+          : '<span style="color:var(--muted)">0 cells scanned</span>';
+        return `<tr>
+          <td>${esc(e.observed_at_ist)}</td>
+          <td><strong>${esc(e.station_name)}</strong></td>
+          <td>${esc(e.line_key || '—')}<div style="font-size:0.75rem;color:var(--muted)">${esc(e.direction_headsign || '')}</div></td>
+          <td><span class="badge badge-audio">${esc(e.event_kind)}</span></td>
+          <td>${doorOrDelay}</td>
+          <td>${cellsHtml}</td>
+        </tr>`;
+      }).join('');
+    }
+  }
+
+  async function loadMetroLocks() {
+    const res = await fetch('/admin/telemetry/metro-locks');
+    if (res.status === 401) { window.location.reload(); return; }
+    const d = await res.json();
+    allStations = d.stations || [];
+    allEvents = d.recent_events || [];
+
+    document.getElementById('metaLine').textContent =
+      `DB: ${d.backend} · Updated: ${d.generated_at_ist}`;
+    document.getElementById('kpiAudioLocks').textContent = d.total_audio_locks;
+    document.getElementById('kpiStationsLocked').textContent = d.unique_stations_locked;
+    document.getElementById('kpiMetroTowers').textContent = d.metro_cell_towers_count;
+    document.getElementById('kpiAudioTowers').textContent = `${d.audio_cell_towers_count} audio-tagged towers`;
+    document.getElementById('kpiDoorVotes').textContent = d.total_door_votes;
+    document.getElementById('kpiDelayReports').textContent = `${d.total_delay_reports} delay reports`;
+
+    renderTables();
+  }
+
+  document.getElementById('searchInput').addEventListener('input', (e) => {
+    query = e.target.value;
+    renderTables();
+  });
+  document.getElementById('refreshBtn').addEventListener('click', loadMetroLocks);
+  document.getElementById('logoutBtn').addEventListener('click', async () => {
+    await fetch('/admin/telemetry/logout', { method: 'POST' });
+    window.location.reload();
+  });
+
+  loadMetroLocks();
+</script>
+</body>
+</html>

@@ -117,13 +117,13 @@ class AcousticAnnouncementGate(
     }
 
     companion object {
-        private const val MIN_SPEECH_RMS = 0.018
-        private const val SNR_TRIGGER_MULT = 2.1
-        private const val MIN_PA_SPECTRAL_RATIO = 0.36
-        private const val START_TRIGGER_FRAMES = 4 // ~128 ms
-        private const val END_SILENCE_FRAMES = 28 // ~900 ms
-        private const val MIN_UTTERANCE_SEC = 1.1
-        private const val MAX_UTTERANCE_SEC = 7
+        private const val MIN_SPEECH_RMS = 0.012
+        private const val SNR_TRIGGER_MULT = 1.75
+        private const val MIN_PA_SPECTRAL_RATIO = 0.30
+        private const val START_TRIGGER_FRAMES = 3 // ~96 ms
+        private const val END_SILENCE_FRAMES = 22 // ~700 ms
+        private const val MIN_UTTERANCE_SEC = 1.0
+        private const val MAX_UTTERANCE_SEC = 10
     }
 }
 

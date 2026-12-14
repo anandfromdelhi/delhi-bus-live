@@ -405,6 +405,6 @@ class CellTowerStore(
         private const val MAX_CELLS_PER_SAMPLE = 4
         private const val MAX_STOP_ANCHORS_PER_TOWER = 6
         private const val MAX_TOWER_SPREAD_M = 2_500.0
-        private const val MAX_TOWER_MATCH_RADIUS_M = 800.0
+        private const val MAX_TOWER_MATCH_RADIUS_M = 1_200.0
     }
 }

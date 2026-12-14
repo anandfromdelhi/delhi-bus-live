@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import json
 import logging
 from pathlib import Path
+import re
 import sqlite3
 import threading
 import time
@@ -14,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 _VALID_DOOR_SIDES = ("LEFT", "RIGHT")
 _VALID_OBS_SOURCES = ("audio_announcement", "manual", "gps")
+_VALID_EVENT_KINDS = ("approaching", "arrived", "delay", "station_lock")
+_CELL_KEY_RE = re.compile(r"^(?:LTE|NR|WCDMA|GSM):[0-9]{1,4}-[0-9]{1,4}-[0-9]{1,12}-[0-9]{1,16}$")
 _MAX_DELAY_AGE_SEC = 1800  # 30 minutes
 _DELAY_RETENTION_MS = 24 * 60 * 60 * 1000
 _DELAY_PRUNE_INTERVAL_MS = 30 * 60 * 1000
@@ -32,10 +36,13 @@ class MetroObservationPayload:
     """Single crowdsourced Metro observation captured during a ride."""
 
     station_id: str
+    station_name: str = ""
     line_key: str = ""
     direction_headsign: str = ""
     door_side: str = ""
     delay_note: str = ""
+    event_kind: str = ""
+    cell_keys: tuple[str, ...] | list[str] = field(default_factory=tuple)
     source: str = "audio_announcement"
     observed_at_ms: int = 0
 
@@ -99,6 +106,27 @@ class MetroObservationRepository:
                     cur.execute(
                         "CREATE INDEX IF NOT EXISTS idx_metro_delays_reported_at ON metro_delay_reports(reported_at DESC)"
                     )
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS metro_station_locks (
+                            id BIGSERIAL PRIMARY KEY,
+                            station_id TEXT NOT NULL,
+                            station_name TEXT NOT NULL DEFAULT '',
+                            line_key TEXT NOT NULL DEFAULT '',
+                            direction_headsign TEXT NOT NULL DEFAULT '',
+                            event_kind TEXT NOT NULL DEFAULT 'station_lock',
+                            door_side TEXT NOT NULL DEFAULT '',
+                            delay_note TEXT NOT NULL DEFAULT '',
+                            cell_keys_json TEXT NOT NULL DEFAULT '[]',
+                            cell_count INTEGER NOT NULL DEFAULT 0,
+                            source TEXT NOT NULL DEFAULT 'audio_announcement',
+                            observed_at BIGINT NOT NULL
+                        )
+                        """
+                    )
+                    cur.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_metro_station_locks_ts ON metro_station_locks(observed_at DESC)"
+                    )
                 logger.info("MetroObservationRepository connected to external PostgreSQL database.")
                 return
             except Exception as exc:
@@ -141,6 +169,27 @@ class MetroObservationRepository:
         self._sqlite_conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_metro_delays_reported_at ON metro_delay_reports(reported_at DESC)"
         )
+        self._sqlite_conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS metro_station_locks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                station_id TEXT NOT NULL,
+                station_name TEXT NOT NULL DEFAULT '',
+                line_key TEXT NOT NULL DEFAULT '',
+                direction_headsign TEXT NOT NULL DEFAULT '',
+                event_kind TEXT NOT NULL DEFAULT 'station_lock',
+                door_side TEXT NOT NULL DEFAULT '',
+                delay_note TEXT NOT NULL DEFAULT '',
+                cell_keys_json TEXT NOT NULL DEFAULT '[]',
+                cell_count INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'audio_announcement',
+                observed_at INTEGER NOT NULL
+            )
+            """
+        )
+        self._sqlite_conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_metro_station_locks_ts ON metro_station_locks(observed_at DESC)"
+        )
         self._sqlite_conn.commit()
         logger.info("MetroObservationRepository using local SQLite at %s", self._sqlite_path)
 
@@ -182,6 +231,7 @@ class MetroObservationRepository:
 
         door_rows: list[tuple[str, str, str, str, int]] = []
         delay_rows: list[tuple[str, str, str, str, str, int]] = []
+        lock_rows: list[tuple[str, str, str, str, str, str, str, str, int, str, int]] = []
 
         for obs in observations:
             sid = (obs.station_id or "").strip()
@@ -191,10 +241,17 @@ class MetroObservationRepository:
                 rejected += 1
                 continue
 
+            station_name = " ".join((obs.station_name or "").strip().split())[:100]
             line_key = (obs.line_key or "").strip().upper()[:32]
             headsign = normalize_headsign(obs.direction_headsign)
             door_side = (obs.door_side or "").strip().upper()
             delay_note = " ".join((obs.delay_note or "").strip().split())[:160]
+            event_kind = (obs.event_kind or "").strip().lower()
+            clean_cells = [
+                ck.strip()
+                for ck in dict.fromkeys(obs.cell_keys or ())
+                if ck and _CELL_KEY_RE.match(ck.strip())
+            ][:20]
             source = obs.source.strip().lower() if obs.source else "audio_announcement"
             if source not in _VALID_OBS_SOURCES:
                 source = "audio_announcement"
@@ -202,17 +259,37 @@ class MetroObservationRepository:
 
             has_valid_door = door_side in _VALID_DOOR_SIDES and bool(line_key)
             has_delay = bool(delay_note)
-            if not has_valid_door and not has_delay:
+            has_station_lock = (event_kind in _VALID_EVENT_KINDS) or bool(clean_cells)
+            if not has_valid_door and not has_delay and not has_station_lock:
                 rejected += 1
                 continue
+
+            if event_kind not in _VALID_EVENT_KINDS:
+                event_kind = "delay" if has_delay else "station_lock"
 
             if has_valid_door:
                 door_rows.append((sid, line_key, headsign, door_side, ts_ms))
             if has_delay:
                 delay_rows.append((sid, line_key, headsign, delay_note, source, ts_ms))
+            if has_station_lock or has_valid_door or has_delay:
+                lock_rows.append(
+                    (
+                        sid,
+                        station_name,
+                        line_key,
+                        headsign,
+                        event_kind,
+                        door_side if door_side in _VALID_DOOR_SIDES else "",
+                        delay_note,
+                        json.dumps(clean_cells),
+                        len(clean_cells),
+                        source,
+                        ts_ms,
+                    )
+                )
             accepted += 1
 
-        if not door_rows and not delay_rows:
+        if not door_rows and not delay_rows and not lock_rows:
             return accepted, rejected
 
         with self._lock:
@@ -238,6 +315,17 @@ class MetroObservationRepository:
                                 """,
                                 (sid, lk, hs, note, src, ts_ms),
                             )
+                        for sid, sname, lk, hs, ekind, ds, note, cjson, ccnt, src, ts_ms in lock_rows:
+                            cur.execute(
+                                """
+                                INSERT INTO metro_station_locks (
+                                    station_id, station_name, line_key, direction_headsign,
+                                    event_kind, door_side, delay_note, cell_keys_json, cell_count, source, observed_at
+                                )
+                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                """,
+                                (sid, sname, lk, hs, ekind, ds, note, cjson, ccnt, src, ts_ms),
+                            )
 
                 self._run_pg(_write)
             else:
@@ -260,6 +348,17 @@ class MetroObservationRepository:
                         VALUES (?, ?, ?, ?, ?, ?)
                         """,
                         (sid, lk, hs, note, src, ts_ms),
+                    )
+                for sid, sname, lk, hs, ekind, ds, note, cjson, ccnt, src, ts_ms in lock_rows:
+                    self._sqlite_conn.execute(
+                        """
+                        INSERT INTO metro_station_locks (
+                            station_id, station_name, line_key, direction_headsign,
+                            event_kind, door_side, delay_note, cell_keys_json, cell_count, source, observed_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (sid, sname, lk, hs, ekind, ds, note, cjson, ccnt, src, ts_ms),
                     )
                 self._sqlite_conn.commit()
 
@@ -382,6 +481,134 @@ class MetroObservationRepository:
             }
             for r in rows
         ]
+
+    def get_station_locks_summary(self, limit: int = 250) -> dict[str, Any]:
+        """Return station-by-station Metro sound-engine lock logs and door-vote totals."""
+        safe_limit = max(1, min(1000, int(limit)))
+        with self._lock:
+            if self._is_postgres:
+                def _fetch(conn: Any) -> tuple[int, int, int, int, list[Any], list[Any]]:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT COUNT(*), COUNT(DISTINCT station_id) FROM metro_station_locks"
+                        )
+                        lrow = cur.fetchone()
+                        cur.execute(
+                            "SELECT COALESCE(SUM(vote_count), 0) FROM metro_door_votes"
+                        )
+                        dv_row = cur.fetchone()
+                        cur.execute("SELECT COUNT(*) FROM metro_delay_reports")
+                        dl_row = cur.fetchone()
+                        cur.execute(
+                            """
+                            SELECT station_id, station_name, line_key, direction_headsign,
+                                   event_kind, door_side, delay_note, cell_keys_json,
+                                   cell_count, source, observed_at
+                            FROM metro_station_locks
+                            ORDER BY observed_at DESC, id DESC
+                            LIMIT %s
+                            """,
+                            (safe_limit,),
+                        )
+                        recent = cur.fetchall()
+                        cur.execute(
+                            """
+                            SELECT station_id, line_key, direction_headsign, door_side, vote_count, updated_at
+                            FROM metro_door_votes
+                            ORDER BY vote_count DESC, updated_at DESC
+                            LIMIT 300
+                            """
+                        )
+                        doors = cur.fetchall()
+                        return (
+                            int(lrow[0] or 0),
+                            int(lrow[1] or 0),
+                            int(dv_row[0] or 0),
+                            int(dl_row[0] or 0),
+                            recent,
+                            doors,
+                        )
+
+                total_locks, unique_stations, total_door_votes, total_delays, recent_rows, door_rows = self._run_pg(_fetch)
+            else:
+                assert self._sqlite_conn is not None
+                lrow = self._sqlite_conn.execute(
+                    "SELECT COUNT(*), COUNT(DISTINCT station_id) FROM metro_station_locks"
+                ).fetchone()
+                dv_row = self._sqlite_conn.execute(
+                    "SELECT COALESCE(SUM(vote_count), 0) FROM metro_door_votes"
+                ).fetchone()
+                dl_row = self._sqlite_conn.execute(
+                    "SELECT COUNT(*) FROM metro_delay_reports"
+                ).fetchone()
+                recent_rows = self._sqlite_conn.execute(
+                    """
+                    SELECT station_id, station_name, line_key, direction_headsign,
+                           event_kind, door_side, delay_note, cell_keys_json,
+                           cell_count, source, observed_at
+                    FROM metro_station_locks
+                    ORDER BY observed_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (safe_limit,),
+                ).fetchall()
+                door_rows = self._sqlite_conn.execute(
+                    """
+                    SELECT station_id, line_key, direction_headsign, door_side, vote_count, updated_at
+                    FROM metro_door_votes
+                    ORDER BY vote_count DESC, updated_at DESC
+                    LIMIT 300
+                    """
+                ).fetchall()
+                total_locks = int(lrow[0] or 0)
+                unique_stations = int(lrow[1] or 0)
+                total_door_votes = int(dv_row[0] or 0)
+                total_delays = int(dl_row[0] or 0)
+
+        recent_locks: list[dict[str, Any]] = []
+        for r in recent_rows:
+            try:
+                ckeys = json.loads(r[7] or "[]")
+                if not isinstance(ckeys, list):
+                    ckeys = []
+            except Exception:
+                ckeys = []
+            recent_locks.append(
+                {
+                    "station_id": str(r[0]),
+                    "station_name": str(r[1] or ""),
+                    "line_key": str(r[2] or ""),
+                    "direction_headsign": str(r[3] or ""),
+                    "event_kind": str(r[4] or "station_lock"),
+                    "door_side": str(r[5] or ""),
+                    "delay_note": str(r[6] or ""),
+                    "cell_keys": [str(k) for k in ckeys],
+                    "cell_count": int(r[8] or len(ckeys)),
+                    "source": str(r[9] or "audio_announcement"),
+                    "observed_at_ms": int(r[10] or 0),
+                }
+            )
+
+        door_votes = [
+            {
+                "station_id": str(d[0]),
+                "line_key": str(d[1] or ""),
+                "direction_headsign": str(d[2] or ""),
+                "door_side": str(d[3] or ""),
+                "vote_count": int(d[4] or 0),
+                "updated_at_ms": int(d[5] or 0),
+            }
+            for d in door_rows
+        ]
+        return {
+            "backend": self.backend_name,
+            "total_audio_locks": total_locks,
+            "unique_stations_locked": unique_stations,
+            "total_door_votes": total_door_votes,
+            "total_delay_reports": total_delays,
+            "recent_locks": recent_locks,
+            "door_votes": door_votes,
+        }
 
     def close(self) -> None:
         with self._lock:

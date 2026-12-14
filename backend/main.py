@@ -88,6 +88,7 @@ class AppState:
 state = AppState()
 _DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
 _CELL_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "cell_towers_dashboard.html"
+_METRO_LOCKS_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "metro_locks_dashboard.html"
 _IST = ZoneInfo("Asia/Kolkata")
 
 
@@ -710,10 +711,13 @@ async def plan_metro_journey(
 
 class MetroObservationIn(BaseModel):
     station_id: str = Field(..., min_length=1, max_length=64)
+    station_name: str = Field(default="", max_length=100)
     line_key: str = Field(default="", max_length=32)
     direction_headsign: str = Field(default="", max_length=120)
     door_side: str = Field(default="", max_length=16)
     delay_note: str = Field(default="", max_length=200)
+    event_kind: str = Field(default="", max_length=32)
+    cell_keys: list[str] = Field(default_factory=list, max_length=20)
     source: str = Field(default="audio_announcement", max_length=32)
     observed_at_ms: int = 0
 
@@ -731,10 +735,13 @@ async def upload_metro_observations(body: MetroObservationUploadRequest) -> dict
     payloads = [
         MetroObservationPayload(
             station_id=o.station_id,
+            station_name=o.station_name,
             line_key=o.line_key,
             direction_headsign=o.direction_headsign,
             door_side=o.door_side,
             delay_note=o.delay_note,
+            event_kind=o.event_kind,
+            cell_keys=o.cell_keys,
             source=o.source,
             observed_at_ms=o.observed_at_ms,
         )
@@ -1096,6 +1103,19 @@ async def cell_towers_dashboard(request: Request) -> Response:
     return HTMLResponse(content=html, status_code=200, headers=ADMIN_SECURITY_HEADERS)
 
 
+@app.get("/dashboard/metro-locks", response_class=HTMLResponse)
+async def metro_locks_dashboard(request: Request) -> Response:
+    _, admin_key = _ensure_telemetry_ready()
+    if not admin_key:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not is_admin_authenticated(request, admin_key):
+        return HTMLResponse(content=LOGIN_PAGE_HTML, status_code=200, headers=ADMIN_SECURITY_HEADERS)
+    if not _METRO_LOCKS_DASHBOARD_HTML_PATH.is_file():
+        raise HTTPException(status_code=500, detail="Metro locks dashboard template missing.")
+    html = await asyncio.to_thread(_METRO_LOCKS_DASHBOARD_HTML_PATH.read_text, encoding="utf-8")
+    return HTMLResponse(content=html, status_code=200, headers=ADMIN_SECURITY_HEADERS)
+
+
 @app.post("/admin/telemetry/login")
 async def admin_telemetry_login(request: Request, body: AdminLoginRequest) -> Response:
     _, admin_key = _ensure_telemetry_ready()
@@ -1151,6 +1171,13 @@ async def admin_telemetry_summary(
         summary["overview"]["cell_stops_covered"] = cell_summary["unique_stops_covered"]
     except Exception as exc:
         logger.warning("Failed to fetch cell tower count for telemetry summary: %s", exc)
+    try:
+        obs_repo = _ensure_metro_obs_repo_ready()
+        metro_summary = await asyncio.to_thread(obs_repo.get_station_locks_summary, 1)
+        summary.setdefault("overview", {})["metro_locks_total"] = metro_summary["total_audio_locks"]
+        summary["overview"]["metro_stations_locked"] = metro_summary["unique_stations_locked"]
+    except Exception as exc:
+        logger.warning("Failed to fetch metro lock count for telemetry summary: %s", exc)
     try:
         db_bytes = await asyncio.to_thread(repo.get_database_size_bytes)
         realtime_stats = None
@@ -1249,6 +1276,154 @@ async def admin_cell_towers(
         "by_rat": dict(rat_counts.most_common()),
         "by_operator": dict(operator_counts.most_common()),
         "towers": enriched,
+    }
+    return JSONResponse(payload, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.get("/admin/telemetry/metro-locks")
+async def admin_metro_locks(
+    request: Request,
+    limit: int = Query(300, ge=1, le=1000),
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    obs_repo = _ensure_metro_obs_repo_ready()
+    cell_repo = _ensure_cell_repo_ready()
+
+    locks_raw = await asyncio.to_thread(obs_repo.get_station_locks_summary, limit)
+    cells_raw = await asyncio.to_thread(cell_repo.get_dashboard_summary, 5000)
+    metro_lookup = state.metro_index.stations if state.metro_index is not None else {}
+
+    def fmt_ist(ts_ms: int) -> str:
+        if ts_ms <= 0:
+            return "Unknown"
+        return datetime.fromtimestamp(ts_ms / 1000.0, tz=_IST).strftime("%d %b %I:%M %p IST")
+
+    # Station-by-station aggregation combining sound-engine locks, door votes, and cell-tower links
+    stations_map: dict[str, dict[str, Any]] = {}
+
+    def ensure_station(sid: str, fallback_name: str = "", line_key: str = "") -> dict[str, Any]:
+        clean_id = sid[6:] if sid.startswith("metro:") else sid
+        entry = stations_map.get(clean_id)
+        if entry is None:
+            ms = metro_lookup.get(clean_id)
+            st_name = (ms.name if ms is not None else "") or fallback_name or f"Station {clean_id}"
+            lines = (
+                [ln.get("line_name") or ln.get("line_key", "") for ln in ms.lines]
+                if ms is not None and hasattr(ms, "lines") and isinstance(ms.lines, list)
+                else ([line_key] if line_key else [])
+            )
+            entry = {
+                "station_id": clean_id,
+                "station_name": st_name,
+                "line_key": line_key or (lines[0] if lines else ""),
+                "audio_lock_count": 0,
+                "door_votes_left": 0,
+                "door_votes_right": 0,
+                "delay_count": 0,
+                "cell_towers": {},
+                "last_seen_ms": 0,
+            }
+            stations_map[clean_id] = entry
+        elif line_key and not entry["line_key"]:
+            entry["line_key"] = line_key
+        return entry
+
+    recent_events: list[dict[str, Any]] = []
+    for ev in locks_raw["recent_locks"]:
+        sid = ev["station_id"]
+        st = ensure_station(sid, ev["station_name"], ev["line_key"])
+        st["audio_lock_count"] += 1
+        if ev["event_kind"] == "delay" or ev["delay_note"]:
+            st["delay_count"] += 1
+        if ev["observed_at_ms"] > st["last_seen_ms"]:
+            st["last_seen_ms"] = ev["observed_at_ms"]
+        for ck in ev["cell_keys"]:
+            meta = parse_cell_key(ck)
+            st["cell_towers"].setdefault(
+                ck,
+                {
+                    "key": ck,
+                    "operator": meta["operator"],
+                    "rat": meta["rat"],
+                    "source": ev["source"],
+                    "samples": 1,
+                },
+            )
+        recent_events.append(
+            {
+                **ev,
+                "station_name": st["station_name"],
+                "observed_at_ist": fmt_ist(ev["observed_at_ms"]),
+                "cells": [
+                    {**parse_cell_key(ck), "key": ck}
+                    for ck in ev["cell_keys"]
+                ],
+            }
+        )
+
+    for dv in locks_raw["door_votes"]:
+        st = ensure_station(dv["station_id"], "", dv["line_key"])
+        if dv["door_side"] == "LEFT":
+            st["door_votes_left"] += dv["vote_count"]
+        elif dv["door_side"] == "RIGHT":
+            st["door_votes_right"] += dv["vote_count"]
+        if dv["updated_at_ms"] > st["last_seen_ms"]:
+            st["last_seen_ms"] = dv["updated_at_ms"]
+
+    metro_cell_towers_count = 0
+    audio_cell_towers_count = 0
+    for tower in cells_raw["towers"]:
+        is_audio = tower.get("source") == "audio_announcement"
+        metro_sids = [s for s in tower.get("stop_ids", []) if str(s).startswith("metro:")]
+        if is_audio:
+            audio_cell_towers_count += 1
+        if metro_sids:
+            metro_cell_towers_count += 1
+        for msid in metro_sids:
+            st = ensure_station(msid)
+            meta = parse_cell_key(tower["key"])
+            st["cell_towers"][tower["key"]] = {
+                "key": tower["key"],
+                "operator": meta["operator"],
+                "rat": meta["rat"],
+                "source": tower.get("source", "gps"),
+                "samples": tower.get("sample_count", 1),
+            }
+            if int(tower.get("last_seen_ms") or 0) > st["last_seen_ms"]:
+                st["last_seen_ms"] = int(tower.get("last_seen_ms") or 0)
+
+    stations_out = []
+    for st in stations_map.values():
+        towers_list = sorted(st["cell_towers"].values(), key=lambda x: x["samples"], reverse=True)
+        stations_out.append(
+            {
+                "station_id": st["station_id"],
+                "station_name": st["station_name"],
+                "line_key": st["line_key"],
+                "audio_lock_count": st["audio_lock_count"],
+                "door_votes_left": st["door_votes_left"],
+                "door_votes_right": st["door_votes_right"],
+                "delay_count": st["delay_count"],
+                "cell_tower_count": len(towers_list),
+                "cell_towers": towers_list,
+                "last_seen_ms": st["last_seen_ms"],
+                "last_seen_ist": fmt_ist(st["last_seen_ms"]),
+            }
+        )
+    stations_out.sort(key=lambda s: (s["last_seen_ms"], s["audio_lock_count"], s["cell_tower_count"]), reverse=True)
+
+    payload = {
+        "backend": locks_raw["backend"],
+        "generated_at_ist": datetime.now(tz=_IST).strftime("%d %b %Y, %I:%M:%S %p IST"),
+        "total_audio_locks": locks_raw["total_audio_locks"],
+        "unique_stations_locked": len(stations_out),
+        "total_door_votes": locks_raw["total_door_votes"],
+        "total_delay_reports": locks_raw["total_delay_reports"],
+        "metro_cell_towers_count": metro_cell_towers_count,
+        "audio_cell_towers_count": audio_cell_towers_count,
+        "stations": stations_out,
+        "recent_events": recent_events,
     }
     return JSONResponse(payload, headers=ADMIN_SECURITY_HEADERS)
 

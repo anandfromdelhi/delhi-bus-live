@@ -469,6 +469,7 @@ fun CorridorRoute(
         onBackFromJourney = viewModel::returnToUpcomingBusesFromJourney,
         onResumeJourney = viewModel::resumeActiveJourney,
         onEndJourney = viewModel::endJourney,
+        onToggleJourneyGpsPause = viewModel::toggleJourneyGpsPause,
         onCloseJourneySummary = viewModel::closeJourneySummaryToTracker,
         onPlanReturnJourney = viewModel::startReturnTripFromSummary,
         onOpenHome = viewModel::openHomeScreen,
@@ -565,7 +566,7 @@ fun CorridorRoute(
                 }
             }
         },
-        onSelectNearbyRadius = viewModel::setNearbyBusesRadius,
+        onNearbyViewportChanged = viewModel::onNearbyMapViewportChanged,
         onSelectNearbyFilter = viewModel::setNearbyBusesFilter,
         onNearbyBusClick = viewModel::onNearbyBusClicked,
         onDismissNearbyBusDetails = viewModel::dismissNearbyBusDetails,
@@ -799,6 +800,7 @@ fun CorridorScreen(
     onBackFromJourney: () -> Unit,
     onResumeJourney: () -> Unit,
     onEndJourney: () -> Unit,
+    onToggleJourneyGpsPause: () -> Unit = {},
     onCloseJourneySummary: () -> Unit,
     onPlanReturnJourney: () -> Unit,
     onOpenHome: () -> Unit = {},
@@ -819,7 +821,7 @@ fun CorridorScreen(
     onMetroRequestNearestGps: () -> Unit = {},
     onRefreshNearbyBuses: () -> Unit = {},
     onRequestNearbyGps: () -> Unit = {},
-    onSelectNearbyRadius: (Int) -> Unit = {},
+    onNearbyViewportChanged: (Double, Double, Int, Boolean) -> Unit = { _, _, _, _ -> },
     onSelectNearbyFilter: (String) -> Unit = {},
     onNearbyBusClick: (NearbyBusDto) -> Unit = {},
     onDismissNearbyBusDetails: () -> Unit = {},
@@ -990,7 +992,7 @@ fun CorridorScreen(
                 onBack = onOpenHome,
                 onRefresh = onRefreshNearbyBuses,
                 onRequestGps = onRequestNearbyGps,
-                onSelectRadius = onSelectNearbyRadius,
+                onViewportChanged = onNearbyViewportChanged,
                 onSelectFilter = onSelectNearbyFilter,
                 onBusClicked = onNearbyBusClick,
                 onDismissBusDetails = onDismissNearbyBusDetails,
@@ -1079,6 +1081,7 @@ fun CorridorScreen(
                 onDismissArrivalPrompt = onDismissArrivalPrompt,
                 onBackToTracker = onBackFromJourney,
                 onEndJourney = onEndJourney,
+                onToggleGpsPause = onToggleJourneyGpsPause,
             )
         }
         state.step == AppStep.JOURNEY_END -> {

@@ -18,6 +18,7 @@ import com.cityzip.live.location.CellStoreStats
 import com.cityzip.live.location.CellTowerRecord
 import com.cityzip.live.location.CellTowerScanner
 import com.cityzip.live.location.CellTowerStore
+import com.cityzip.live.location.CellTowerSyncWorker
 import com.cityzip.live.location.JourneyEstimateSnapshot
 import com.cityzip.live.location.JourneyPositionEstimator
 import com.cityzip.live.location.LocationHelper
@@ -66,6 +67,7 @@ data class ActiveJourneySession(
     val cellStoreStats: CellStoreStats = CellStoreStats(0, 0L),
     val cellFetchCompleted: Boolean = false,
     val routeServerTowerCount: Int = 0,
+    val isGpsPausedForCellOnly: Boolean = false,
     val destPreAlertEnabled: Boolean = false,
     val customAlertStopIndices: Set<Int> = emptySet(),
     val arrivalPromptPending: Boolean = false,
@@ -189,6 +191,7 @@ object JourneySessionBridge {
 
 class JourneyTrackingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val uploadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val estimator = JourneyPositionEstimator()
     private val alertEvaluator = JourneyAlertEvaluator()
     private lateinit var cellStore: CellTowerStore
@@ -229,6 +232,18 @@ class JourneyTrackingService : Service() {
         }
         if (intent?.action == ACTION_TOGGLE_METRO_MIC) {
             syncMetroAudioListenerState()
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_TOGGLE_GPS_PAUSE) {
+            val curSess = JourneySessionBridge.activeSession.value ?: return START_STICKY
+            val nextPaused = !curSess.isGpsPausedForCellOnly
+            JourneySessionBridge.updateSession { it.copy(isGpsPausedForCellOnly = nextPaused) }
+            if (nextPaused) {
+                gpsJob?.cancel()
+                gpsJob = null
+            } else {
+                startGpsJob(curSess.route)
+            }
             return START_STICKY
         }
 
@@ -354,6 +369,46 @@ class JourneyTrackingService : Service() {
         }
     }
 
+    private fun startGpsJob(route: JourneyRouteOptionDto) {
+        gpsJob?.cancel()
+        gpsJob = serviceScope.launch {
+            LocationHelper.highAccuracyLocationFlow(applicationContext)
+                .catch { }
+                .collect { loc ->
+                    val now = System.currentTimeMillis()
+                    if (loc.accuracy <= 65f) {
+                        lastFreshGpsLat = loc.latitude
+                        lastFreshGpsLon = loc.longitude
+                        lastFreshGpsMs = now
+                    }
+                    val highConf = estimator.onGpsSample(
+                        lat = loc.latitude,
+                        lon = loc.longitude,
+                        accuracyM = loc.accuracy,
+                        reportedSpeedMps = if (loc.hasSpeed()) loc.speed else null,
+                        nowMs = now,
+                    )
+                    if (highConf && (now - lastGpsTagMs) >= 8_000L) {
+                        lastGpsTagMs = now
+                        val cells = CellTowerScanner.scanCells(applicationContext)
+                        if (cells.isNotEmpty()) {
+                            val nearbyIds = nearestStopIds(loc.latitude, loc.longitude, route.stops)
+                            val updated = cellStore.recordObservation(
+                                lat = loc.latitude,
+                                lon = loc.longitude,
+                                nearbyStopIds = nearbyIds,
+                                observedCells = cells,
+                                nowMs = now,
+                            )
+                            if (updated > 0) {
+                                towersMappedThisTrip += updated
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
     private fun startTrackingLoops(
         route: JourneyRouteOptionDto,
         transitMode: TransitMode = TransitMode.BUS,
@@ -428,42 +483,7 @@ class JourneyTrackingService : Service() {
             }
         }
 
-        gpsJob = serviceScope.launch {
-            LocationHelper.highAccuracyLocationFlow(applicationContext)
-                .catch { }
-                .collect { loc ->
-                    val now = System.currentTimeMillis()
-                    if (loc.accuracy <= 65f) {
-                        lastFreshGpsLat = loc.latitude
-                        lastFreshGpsLon = loc.longitude
-                        lastFreshGpsMs = now
-                    }
-                    val highConf = estimator.onGpsSample(
-                        lat = loc.latitude,
-                        lon = loc.longitude,
-                        accuracyM = loc.accuracy,
-                        reportedSpeedMps = if (loc.hasSpeed()) loc.speed else null,
-                        nowMs = now,
-                    )
-                    if (highConf && (now - lastGpsTagMs) >= 8_000L) {
-                        lastGpsTagMs = now
-                        val cells = CellTowerScanner.scanCells(applicationContext)
-                        if (cells.isNotEmpty()) {
-                            val nearbyIds = nearestStopIds(loc.latitude, loc.longitude, route.stops)
-                            val updated = cellStore.recordObservation(
-                                lat = loc.latitude,
-                                lon = loc.longitude,
-                                nearbyStopIds = nearbyIds,
-                                observedCells = cells,
-                                nowMs = now,
-                            )
-                            if (updated > 0) {
-                                towersMappedThisTrip += updated
-                            }
-                        }
-                    }
-                }
-        }
+        startGpsJob(route)
 
         tickerJob = serviceScope.launch {
             var tickCount = 0
@@ -484,9 +504,10 @@ class JourneyTrackingService : Service() {
                     }
                 }
 
-                // Flush cell store periodically (every 60s) without disk churn
+                // Flush cell store periodically (every 60s) and sync pending observations/towers
                 if (tickCount > 0 && tickCount % 60 == 0) {
                     cellStore.flushIfDirty(now)
+                    flushPendingCrowdsourcing(session.serverUrl)
                 }
 
                 val locEnabled = LocationHelper.isSystemLocationEnabled(applicationContext)
@@ -813,26 +834,42 @@ class JourneyTrackingService : Service() {
                 }
             }
 
-            if (!event.doorSide.isNullOrBlank() || event.isDelayCue) {
-                val obs = MetroObservationSyncDto(
-                    stationId = targetStop.stopId.removePrefix("metro:"),
-                    lineKey = targetStop.lineKey,
-                    directionHeadsign = targetStop.directionHeadsign,
-                    doorSide = event.doorSide.orEmpty(),
-                    delayNote = if (event.isDelayCue) event.delayReason else "",
-                    source = "audio_announcement",
-                    observedAtMs = System.currentTimeMillis(),
-                )
-                synchronized(pendingMetroObs) {
-                    pendingMetroObs.add(obs)
-                }
-                flushPendingMetroCrowdsourcing(session.serverUrl)
+            val eventKind = when {
+                event.isDelayCue -> "delay"
+                event.isApproaching -> "approaching"
+                else -> "arrived"
             }
+            val obs = MetroObservationSyncDto(
+                stationId = targetStop.stopId.removePrefix("metro:"),
+                stationName = targetStop.name,
+                lineKey = targetStop.lineKey,
+                directionHeadsign = targetStop.directionHeadsign,
+                doorSide = event.doorSide.orEmpty(),
+                delayNote = if (event.isDelayCue) event.delayReason else "",
+                eventKind = eventKind,
+                cellKeys = cells.take(12).map { it.key },
+                source = "audio_announcement",
+                observedAtMs = System.currentTimeMillis(),
+            )
+            synchronized(pendingMetroObs) {
+                pendingMetroObs.add(obs)
+            }
+            TelemetryManager.trackEvent(
+                "metro_audio_lock",
+                mapOf(
+                    "station" to targetStop.name,
+                    "kind" to eventKind,
+                    "cells" to cells.size.toString(),
+                    "door" to event.doorSide.orEmpty(),
+                ),
+            )
+            cellStore.flushIfDirty()
+            flushPendingCrowdsourcing(session.serverUrl)
         }
     }
 
-    private fun flushPendingMetroCrowdsourcing(serverUrl: String) {
-        serviceScope.launch(Dispatchers.IO) {
+    private fun flushPendingCrowdsourcing(serverUrl: String) {
+        uploadScope.launch {
             val obsSnapshot = synchronized(pendingMetroObs) { pendingMetroObs.toList() }
             if (obsSnapshot.isNotEmpty()) {
                 runCatching {
@@ -842,8 +879,7 @@ class JourneyTrackingService : Service() {
                     }
                 }
             }
-            val pendingCells = cellStore.recordsPendingUpload(limit = 50)
-                .filter { it.source == "audio_announcement" }
+            val pendingCells = cellStore.recordsPendingUpload(limit = 150)
             if (pendingCells.isNotEmpty()) {
                 val dtos = pendingCells.map {
                     CellTowerSyncDto(
@@ -861,6 +897,9 @@ class JourneyTrackingService : Service() {
                     CityZipApiClient().uploadCellTowers(serverUrl, dtos)
                     cellStore.markUploaded(pendingCells.map { it.key })
                     cellStore.flushIfDirty()
+                }.onFailure {
+                    cellStore.flushIfDirty()
+                    runCatching { CellTowerSyncWorker.enqueueOneTimeUpload(applicationContext) }
                 }
             }
         }
@@ -913,10 +952,10 @@ class JourneyTrackingService : Service() {
         audioEngine.stop()
         releaseTrackingWakeLock()
         val activeSess = JourneySessionBridge.activeSession.value
-        if (activeSess != null) {
-            flushPendingMetroCrowdsourcing(activeSess.serverUrl)
-        }
         cellStore.flushIfDirty()
+        if (activeSess != null) {
+            flushPendingCrowdsourcing(activeSess.serverUrl)
+        }
         val stats = cellStore.stats()
         val session = JourneySessionBridge.activeSession.value
         if (session != null) {
@@ -977,5 +1016,6 @@ class JourneyTrackingService : Service() {
         const val ACTION_END_JOURNEY = "com.cityzip.live.action.END_JOURNEY"
         const val ACTION_CONFIRM_ARRIVAL = "com.cityzip.live.action.CONFIRM_ARRIVAL"
         const val ACTION_TOGGLE_METRO_MIC = "com.cityzip.live.action.TOGGLE_METRO_MIC"
+        const val ACTION_TOGGLE_GPS_PAUSE = "com.cityzip.live.action.TOGGLE_GPS_PAUSE"
     }
 }

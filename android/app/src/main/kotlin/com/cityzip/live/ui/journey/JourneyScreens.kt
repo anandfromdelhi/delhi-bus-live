@@ -1,5 +1,7 @@
 package com.cityzip.live.ui.journey
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.LinearEasing
@@ -39,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddAlert
+import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
@@ -106,6 +109,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.cityzip.live.R
+import com.cityzip.live.location.LocationHelper
 import com.cityzip.live.localizedFormatDistance
 import com.cityzip.live.localizedTowardsLabel
 import com.cityzip.live.model.JourneyPositionSource
@@ -164,6 +168,7 @@ fun JourneyTrackScreen(
     onDismissArrivalPrompt: () -> Unit = {},
     onBackToTracker: () -> Unit = {},
     onEndJourney: () -> Unit,
+    onToggleGpsPause: () -> Unit = {},
 ) {
     var showEndConfirmDialog by remember { mutableStateOf(false) }
     var showTicketDialog by remember { mutableStateOf(false) }
@@ -322,6 +327,40 @@ fun JourneyTrackScreen(
                     }
 
                     Spacer(Modifier.width(6.dp))
+                    if (session?.transitMode == TransitMode.BUS) {
+                        val gpsPaused = session.isGpsPausedForCellOnly
+                        Surface(
+                            onClick = onToggleGpsPause,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (gpsPaused) Celadon else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                if (gpsPaused) DeepGreenAccent else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CellTower,
+                                    contentDescription = null,
+                                    tint = if (gpsPaused) DeepInk else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (gpsPaused) R.string.btn_cell_only_mode else R.string.btn_gps_active_mode
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (gpsPaused) DeepInk else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
                     FloatingBubbleToggleChip(
                         onPreferenceChanged = onToggleFloatingBubblePref,
                     )
@@ -1044,53 +1083,91 @@ private fun JourneySignalNeededBar(
 ) {
     val context = LocalContext.current
     val minsLeft = ceil(etaDestSec / 60.0).toInt().coerceAtLeast(if (stopsLeft == 0) 0 else 1)
+    val systemLocationOn = LocationHelper.isSystemLocationEnabled(context)
 
     Surface(
         color = PinkOrchid.copy(alpha = 0.38f),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = PinkOrchid,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = PinkOrchid,
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.GpsOff,
-                        contentDescription = null,
-                        tint = DeepInk,
-                        modifier = Modifier.size(13.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GpsOff,
+                            contentDescription = null,
+                            tint = DeepInk,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.status_signal_needed),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = DeepInk,
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(
+                        R.string.journey_status_summary,
+                        stopsLeft,
+                        minsLeft,
+                        localizedFormatDistance(context, distToDestM),
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (!systemLocationOn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Text(
-                        text = stringResource(R.string.status_signal_needed),
+                        text = stringResource(R.string.status_location_off_cell_blocked),
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = DeepInk,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.btn_open_settings),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
                 }
             }
-
-            Text(
-                text = stringResource(
-                    R.string.journey_status_summary,
-                    stopsLeft,
-                    minsLeft,
-                    localizedFormatDistance(context, distToDestM),
-                ),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
         }
     }
 }

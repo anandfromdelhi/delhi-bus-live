@@ -180,11 +180,13 @@ data class CorridorUiState(
     val showMetroOverlayOnMap: Boolean = true,
     // Tile 2: Buses Near You Map
     val nearbyBuses: List<NearbyBusDto> = emptyList(),
-    val nearbyBusesRadiusM: Int = 1000,
+    val nearbyBusesRadiusM: Int = 5000,
     val nearbyBusesFilter: String = "ALL",
     val nearbyCenterLat: Double? = null,
     val nearbyCenterLon: Double? = null,
     val nearbyCenterLabel: String = "",
+    val nearbyMapZoomedOut: Boolean = false,
+    val nearbyRecenterSeq: Int = 0,
     val isLoadingNearbyBuses: Boolean = false,
     val nearbyBusesError: String? = null,
     val selectedNearbyBus: NearbyBusDto? = null,
@@ -2051,6 +2053,16 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun toggleJourneyGpsPause() {
+        val ctx = getApplication<Application>()
+        if (JourneySessionBridge.activeSession.value != null) {
+            val intent = Intent(ctx, JourneyTrackingService::class.java).apply {
+                action = JourneyTrackingService.ACTION_TOGGLE_GPS_PAUSE
+            }
+            ctx.startService(intent)
+        }
+    }
+
     fun endJourney() {
         TelemetryManager.trackEvent("journey_ended", mapOf("reason" to "manual_end"))
         TelemetryManager.flushAsync(_uiState.value.serverUrl)
@@ -2274,6 +2286,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             _uiState.update {
                 it.copy(
                     step = AppStep.NEARBY_BUSES_MAP,
+                    nearbyBusesRadiusM = 5000,
+                    nearbyMapZoomedOut = false,
                     nearbyCenterLat = 28.6329,
                     nearbyCenterLon = 77.2196,
                     nearbyCenterLabel = defaultLabel,
@@ -2298,6 +2312,8 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 step = AppStep.NEARBY_BUSES_MAP,
+                nearbyBusesRadiusM = 5000,
+                nearbyMapZoomedOut = false,
                 nearbyCenterLat = initLat,
                 nearbyCenterLon = initLon,
                 nearbyCenterLabel = initLabel,
@@ -2376,16 +2392,83 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update {
                     it.copy(
                         gpsFix = fix,
+                        nearbyBusesRadiusM = 5000,
+                        nearbyMapZoomedOut = false,
                         nearbyCenterLat = fix.lat,
                         nearbyCenterLon = fix.lon,
                         nearbyCenterLabel = lCtx().getString(R.string.nearby_center_gps),
+                        nearbyRecenterSeq = it.nearbyRecenterSeq + 1,
                     )
                 }
             } else if (_uiState.value.nearbyCenterLat == null) {
                 applyNearbyLocationFallback()
+                _uiState.update {
+                    it.copy(
+                        nearbyBusesRadiusM = 5000,
+                        nearbyMapZoomedOut = false,
+                        nearbyRecenterSeq = it.nearbyRecenterSeq + 1,
+                    )
+                }
             }
             restartNearbyBusesPolling()
         }
+    }
+
+    fun onNearbyMapViewportChanged(
+        centerLat: Double,
+        centerLon: Double,
+        radiusM: Int,
+        isZoomedOut: Boolean,
+    ) {
+        val st = _uiState.value
+        if (st.step != AppStep.NEARBY_BUSES_MAP) return
+        if (isZoomedOut) {
+            if (!st.nearbyMapZoomedOut || st.nearbyBuses.isNotEmpty()) {
+                nearbyBusesJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        nearbyMapZoomedOut = true,
+                        nearbyBuses = emptyList(),
+                        isLoadingNearbyBuses = false,
+                        nearbyBusesError = null,
+                    )
+                }
+            }
+            return
+        }
+
+        val clampedRadiusM = radiusM.coerceIn(500, 5000)
+        val prevLat = st.nearbyCenterLat ?: centerLat
+        val prevLon = st.nearbyCenterLon ?: centerLon
+        val movedM = JourneyPositionEstimator.approxDistM(prevLat, prevLon, centerLat, centerLon)
+        val radiusChanged = kotlin.math.abs(clampedRadiusM - st.nearbyBusesRadiusM) >= 350
+        val wasZoomedOut = st.nearbyMapZoomedOut
+
+        val gpsDistM = st.gpsFix?.let {
+            JourneyPositionEstimator.approxDistM(it.lat, it.lon, centerLat, centerLon)
+        }
+        val newLabel = if (gpsDistM != null && gpsDistM <= 250.0) {
+            lCtx().getString(R.string.nearby_center_gps)
+        } else {
+            lCtx().getString(R.string.nearby_center_panned)
+        }
+
+        if (!wasZoomedOut && movedM < 200.0 && !radiusChanged) {
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                nearbyMapZoomedOut = false,
+                nearbyCenterLat = centerLat,
+                nearbyCenterLon = centerLon,
+                nearbyCenterLabel = newLabel,
+                nearbyBusesRadiusM = clampedRadiusM,
+                isLoadingNearbyBuses = true,
+                nearbyBusesError = null,
+            )
+        }
+        restartNearbyBusesPolling(debounceMs = 250L)
     }
 
     fun setNearbyBusesRadius(radiusM: Int) {
@@ -2411,13 +2494,17 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshNearbyBusesNow() {
-        restartNearbyBusesPolling()
+        if (!_uiState.value.nearbyMapZoomedOut) {
+            restartNearbyBusesPolling()
+        }
     }
 
-    private fun restartNearbyBusesPolling() {
+    private fun restartNearbyBusesPolling(debounceMs: Long = 0L) {
         nearbyBusesJob?.cancel()
+        if (_uiState.value.nearbyMapZoomedOut) return
         nearbyBusesJob = viewModelScope.launch {
-            while (isActive && _uiState.value.step == AppStep.NEARBY_BUSES_MAP) {
+            if (debounceMs > 0L) delay(debounceMs)
+            while (isActive && _uiState.value.step == AppStep.NEARBY_BUSES_MAP && !_uiState.value.nearbyMapZoomedOut) {
                 fetchNearbyBusesOnce()
                 delay(api.adaptivePollIntervalMs)
             }
@@ -2426,6 +2513,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun fetchNearbyBusesOnce() {
         val st = _uiState.value
+        if (st.nearbyMapZoomedOut) return
         val lat = st.nearbyCenterLat ?: st.gpsFix?.lat ?: st.selectedOriginStop?.lat ?: 28.6329
         val lon = st.nearbyCenterLon ?: st.gpsFix?.lon ?: st.selectedOriginStop?.lon ?: 77.2196
         if (st.nearbyBuses.isEmpty()) {
@@ -2437,14 +2525,18 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 lat = lat,
                 lon = lon,
                 radiusM = st.nearbyBusesRadiusM,
-                limit = if (st.nearbyBusesRadiusM >= 5000) 80 else 45,
+                limit = 80,
             )
             _uiState.update {
-                it.copy(
-                    nearbyBuses = resp.buses,
-                    isLoadingNearbyBuses = false,
-                    nearbyBusesError = null,
-                )
+                if (it.nearbyMapZoomedOut) {
+                    it.copy(nearbyBuses = emptyList(), isLoadingNearbyBuses = false, nearbyBusesError = null)
+                } else {
+                    it.copy(
+                        nearbyBuses = resp.buses,
+                        isLoadingNearbyBuses = false,
+                        nearbyBusesError = null,
+                    )
+                }
             }
         } catch (e: Exception) {
             _uiState.update {

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.cityzip.live.R
+import com.cityzip.live.location.JourneyPositionEstimator
 import com.cityzip.live.location.LocationHelper
 import com.cityzip.live.model.ApproachingBusDto
 import com.cityzip.live.model.NearbyBusDto
@@ -103,6 +105,8 @@ private const val NB_CENTER_RING_LAYER = "nb-center-ring-layer"
 private const val NB_CENTER_DOT_LAYER = "nb-center-dot-layer"
 private const val NB_BUS_SRC = "nb-buses-src"
 private const val NB_BUS_LAYER = "nb-buses-layer"
+private const val DEFAULT_FIVE_KM_ZOOM = 12.2
+private const val MIN_BUS_VISIBLE_ZOOM = 11.4
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,7 +115,7 @@ fun NearbyBusesMapScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onRequestGps: () -> Unit,
-    onSelectRadius: (Int) -> Unit,
+    onViewportChanged: (centerLat: Double, centerLon: Double, radiusM: Int, isZoomedOut: Boolean) -> Unit,
     onSelectFilter: (String) -> Unit,
     onBusClicked: (NearbyBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
@@ -201,38 +205,33 @@ fun NearbyBusesMapScreen(
 
     val centerLat = state.nearbyCenterLat ?: state.gpsFix?.lat ?: 28.6329
     val centerLon = state.nearbyCenterLon ?: state.gpsFix?.lon ?: 77.2196
+    val markerLat = state.gpsFix?.lat ?: centerLat
+    val markerLon = state.gpsFix?.lon ?: centerLon
+
+    var isZoomedOutLive by remember { mutableStateOf(state.nearbyMapZoomedOut) }
+    val effectiveZoomedOut = isZoomedOutLive || state.nearbyMapZoomedOut
 
     val latestBuses by rememberUpdatedState(filteredBuses)
-    val latestCenter by rememberUpdatedState(centerLat to centerLon)
+    val latestMarkerPos by rememberUpdatedState(markerLat to markerLon)
     val latestDetails by rememberUpdatedState(state.selectedNearbyBusDetails)
     val latestMetro by rememberUpdatedState(state.metroNetwork)
-    val latestShowMetro by rememberUpdatedState(state.showMetroOverlayOnMap)
+    val latestZoomedOut by rememberUpdatedState(effectiveZoomedOut)
     val latestOnBusClick by rememberUpdatedState(onBusClicked)
+    val latestOnViewportChanged by rememberUpdatedState(onViewportChanged)
     val latestIsDark by rememberUpdatedState(isDark)
 
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
-    var hasFittedInitial by remember { mutableStateOf(false) }
-    var lastFittedRadiusM by remember { mutableIntStateOf(state.nearbyBusesRadiusM) }
-    var lastFittedCenter by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var hasPlacedInitialCamera by remember { mutableStateOf(false) }
+    var lastHandledRecenterSeq by remember { mutableIntStateOf(state.nearbyRecenterSeq) }
 
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
     val bitmapCache = remember { HashMap<String, Bitmap>() }
     val mapView = rememberManagedMapView(styleUrl = styleUrl, onDisposeExtra = { bitmapCache.clear() })
 
-    fun fitCamera(map: MapLibreMap, animate: Boolean) {
-        val (cLat, cLon) = latestCenter
-        val pts = buildList {
-            add(clampLatLngToDelhiNcr(cLat, cLon))
-            latestBuses.take(25).forEach { add(clampLatLngToDelhiNcr(it.lat, it.lon)) }
-        }
-        val padPx = with(density) { 52.dp.roundToPx() }
-        val update = if (pts.size >= 2) {
-            val bounds = LatLngBounds.Builder().includes(pts).build()
-            CameraUpdateFactory.newLatLngBounds(bounds, padPx, padPx, padPx, padPx)
-        } else {
-            CameraUpdateFactory.newLatLngZoom(LatLng(cLat, cLon), 14.5)
-        }
+    fun moveToFiveKmView(map: MapLibreMap, lat: Double, lon: Double, animate: Boolean) {
+        val target = clampLatLngToDelhiNcr(lat, lon)
+        val update = CameraUpdateFactory.newLatLngZoom(target, DEFAULT_FIVE_KM_ZOOM)
         if (animate) map.animateCamera(update, 420) else map.moveCamera(update)
     }
 
@@ -309,9 +308,9 @@ fun NearbyBusesMapScreen(
             )
         }
 
-        // 2. Center pin
-        val (cLat, cLon) = latestCenter
-        val centerFc = FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(cLon, cLat)))
+        // 2. User / reference pin
+        val (mLat, mLon) = latestMarkerPos
+        val centerFc = FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(mLon, mLat)))
         val exCSrc = style.getSourceAs<GeoJsonSource>(NB_CENTER_SRC)
         if (exCSrc != null) exCSrc.setGeoJson(centerFc) else {
             style.addSource(GeoJsonSource(NB_CENTER_SRC, centerFc))
@@ -329,9 +328,10 @@ fun NearbyBusesMapScreen(
             )
         }
 
-        // 3. Nearby buses
+        // 3. Nearby buses (hidden when zoomed out past MIN_BUS_VISIBLE_ZOOM)
+        val busesToRender = if (latestZoomedOut) emptyList() else latestBuses
         val seen = mutableListOf<Pair<Double, Double>>()
-        val busFeatures = latestBuses.map { bus ->
+        val busFeatures = busesToRender.map { bus ->
             val overlap = seen.count { (pLat, pLon) ->
                 kotlin.math.abs(pLat - bus.lat) < 0.00018 && kotlin.math.abs(pLon - bus.lon) < 0.00018
             }
@@ -394,10 +394,9 @@ fun NearbyBusesMapScreen(
 
     LaunchedEffect(
         filteredBuses,
-        centerLat,
-        centerLon,
-        state.nearbyBusesRadiusM,
-        state.isLoadingNearbyBuses,
+        markerLat,
+        markerLon,
+        effectiveZoomedOut,
         state.selectedNearbyBus,
         state.selectedNearbyBusDetails,
         state.metroNetwork,
@@ -406,22 +405,16 @@ fun NearbyBusesMapScreen(
     ) {
         val style = activeStyleRef ?: return@LaunchedEffect
         syncStyle(style)
-        val map = mapLibreRef
-        if (map != null) {
-            val centerChanged = lastFittedCenter?.let { (prevLat, prevLon) ->
-                kotlin.math.abs(prevLat - centerLat) > 0.0005 ||
-                    kotlin.math.abs(prevLon - centerLon) > 0.0005
-            } ?: false
-            if (!hasFittedInitial && filteredBuses.isNotEmpty()) {
-                fitCamera(map, animate = false)
-                hasFittedInitial = true
-                lastFittedRadiusM = state.nearbyBusesRadiusM
-                lastFittedCenter = centerLat to centerLon
-            } else if (centerChanged || (state.nearbyBusesRadiusM != lastFittedRadiusM && !state.isLoadingNearbyBuses)) {
-                fitCamera(map, animate = true)
-                lastFittedRadiusM = state.nearbyBusesRadiusM
-                lastFittedCenter = centerLat to centerLon
-            }
+    }
+
+    LaunchedEffect(state.nearbyRecenterSeq, mapLibreRef) {
+        val map = mapLibreRef ?: return@LaunchedEffect
+        if (state.nearbyRecenterSeq != lastHandledRecenterSeq) {
+            lastHandledRecenterSeq = state.nearbyRecenterSeq
+            isZoomedOutLive = false
+            val targetLat = state.gpsFix?.lat ?: state.nearbyCenterLat ?: 28.6329
+            val targetLon = state.gpsFix?.lon ?: state.nearbyCenterLon ?: 77.2196
+            moveToFiveKmView(map, targetLat, targetLon, animate = true)
         }
     }
 
@@ -468,7 +461,10 @@ fun NearbyBusesMapScreen(
                         IconButton(
                             onClick = {
                                 handleGpsAction(forceFetchGps = true) {
-                                    mapLibreRef?.let { fitCamera(it, animate = true) }
+                                    isZoomedOutLive = false
+                                    val targetLat = state.gpsFix?.lat ?: centerLat
+                                    val targetLon = state.gpsFix?.lon ?: centerLon
+                                    mapLibreRef?.let { moveToFiveKmView(it, targetLat, targetLon, animate = true) }
                                 }
                             }
                         ) {
@@ -487,7 +483,7 @@ fun NearbyBusesMapScreen(
                     }
                 }
 
-                // Radius + Bus Type filter row
+                // Bus Type filter row (5 km default viewport; pan to explore)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -496,14 +492,6 @@ fun NearbyBusesMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    listOf(500 to "500 m", 1000 to "1 km", 2000 to "2 km", 5000 to "5 km").forEach { (rM, label) ->
-                        FilterChip(
-                            selected = state.nearbyBusesRadiusM == rM,
-                            onClick = { onSelectRadius(rM) },
-                            label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
                     listOf(
                         "ALL" to stringResource(R.string.nearby_filter_all),
                         "AC" to stringResource(R.string.nearby_filter_ac),
@@ -517,7 +505,7 @@ fun NearbyBusesMapScreen(
                     }
                 }
 
-                if (state.isLoadingNearbyBuses) {
+                if (state.isLoadingNearbyBuses && !effectiveZoomedOut) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -541,11 +529,49 @@ fun NearbyBusesMapScreen(
 
                             map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
                                 activeStyleRef = loadedStyle
+                                if (!hasPlacedInitialCamera) {
+                                    hasPlacedInitialCamera = true
+                                    moveToFiveKmView(map, centerLat, centerLon, animate = false)
+                                }
                                 syncStyle(loadedStyle)
-                                fitCamera(map, animate = false)
+                            }
+
+                            map.addOnCameraMoveListener {
+                                val zoomNow = map.cameraPosition.zoom
+                                val nowZoomedOut = zoomNow < MIN_BUS_VISIBLE_ZOOM
+                                if (nowZoomedOut != isZoomedOutLive) {
+                                    isZoomedOutLive = nowZoomedOut
+                                }
+                            }
+
+                            map.addOnCameraIdleListener {
+                                if (!hasPlacedInitialCamera) return@addOnCameraIdleListener
+                                val camPos = map.cameraPosition
+                                val target = camPos.target ?: return@addOnCameraIdleListener
+                                val zoomedOut = camPos.zoom < MIN_BUS_VISIBLE_ZOOM
+                                isZoomedOutLive = zoomedOut
+                                val bounds = runCatching { map.projection.visibleRegion.latLngBounds }.getOrNull()
+                                val radiusM = if (bounds != null) {
+                                    val halfDiagM = JourneyPositionEstimator.approxDistM(
+                                        target.latitude,
+                                        target.longitude,
+                                        bounds.latitudeNorth,
+                                        bounds.longitudeEast,
+                                    )
+                                    halfDiagM.toInt().coerceIn(500, 5000)
+                                } else {
+                                    5000
+                                }
+                                latestOnViewportChanged(
+                                    target.latitude,
+                                    target.longitude,
+                                    radiusM,
+                                    zoomedOut,
+                                )
                             }
 
                             map.addOnMapClickListener { latLng ->
+                                if (latestZoomedOut) return@addOnMapClickListener false
                                 val screenPt = map.projection.toScreenLocation(latLng)
                                 val hits = map.queryRenderedFeatures(screenPt, NB_BUS_LAYER)
                                 val vid = hits.firstOrNull()?.getStringProperty("vehicle_id")
@@ -564,16 +590,19 @@ fun NearbyBusesMapScreen(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Live count badge (TopStart)
-            val radiusLabel = if (state.nearbyBusesRadiusM >= 1000) {
-                "${state.nearbyBusesRadiusM / 1000} km"
-            } else {
-                "${state.nearbyBusesRadiusM} m"
-            }
+            // Live count badge or "Zoom in to see buses" prompt (TopStart)
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = if (effectiveZoomedOut) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.96f)
+                } else {
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (effectiveZoomedOut) MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
                 shadowElevation = 3.dp,
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -585,15 +614,24 @@ fun NearbyBusesMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DirectionsBus,
+                        imageVector = if (effectiveZoomedOut) Icons.Filled.ZoomIn else Icons.Filled.DirectionsBus,
                         contentDescription = null,
-                        tint = DeepGreenAccent,
+                        tint = if (effectiveZoomedOut) MaterialTheme.colorScheme.onErrorContainer else DeepGreenAccent,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = stringResource(R.string.nearby_buses_count, filteredBuses.size, radiusLabel),
+                        text = if (effectiveZoomedOut) {
+                            stringResource(R.string.nearby_zoom_in_to_see_buses)
+                        } else {
+                            stringResource(R.string.nearby_buses_in_area, filteredBuses.size)
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
+                        color = if (effectiveZoomedOut) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     )
                 }
             }
@@ -609,7 +647,10 @@ fun NearbyBusesMapScreen(
             FloatingActionButton(
                 onClick = {
                     handleGpsAction(forceFetchGps = false) {
-                        mapLibreRef?.let { fitCamera(it, animate = true) }
+                        isZoomedOutLive = false
+                        val targetLat = state.gpsFix?.lat ?: centerLat
+                        val targetLon = state.gpsFix?.lon ?: centerLon
+                        mapLibreRef?.let { moveToFiveKmView(it, targetLat, targetLon, animate = true) }
                     }
                 },
                 shape = CircleShape,

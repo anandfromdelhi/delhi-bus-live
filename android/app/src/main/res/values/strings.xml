@@ -597,4 +597,10 @@
     <string name="settings_notifications_sub">View previous server notices and updates</string>
     <string name="notifications_history_empty">No announcements received yet.</string>
     <string name="advertise_screen_title">Advertise on this app</string>
+    <string name="nearby_zoom_in_to_see_buses">Zoom in to see buses</string>
+    <string name="nearby_buses_in_area">%1$d live buses in area</string>
+    <string name="nearby_center_panned">Selected Map Area</string>
+    <string name="status_location_off_cell_blocked">Location off — turn on Location for GPS or Cell Tower tracking</string>
+    <string name="btn_cell_only_mode">Cell Mode</string>
+    <string name="btn_gps_active_mode">GPS On</string>
 </resources>

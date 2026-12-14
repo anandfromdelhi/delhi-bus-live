@@ -145,8 +145,11 @@ class JourneyPositionEstimator(
         nowMs: Long = System.currentTimeMillis(),
     ): Boolean {
         if (stops.isEmpty()) return false
-        if (accuracyM > MAX_ACCEPTED_ACCURACY_M && lastGpsFixMs > 0L && (nowMs - lastGpsFixMs) < graceLossTimeoutMs) {
-            return false
+        if (accuracyM > MAX_ACCEPTED_ACCURACY_M) {
+            val cellRecent = lastCellFixMs > 0L && (nowMs - lastCellFixMs) <= 12_000L
+            if (cellRecent || (lastGpsFixMs > 0L && (nowMs - lastGpsFixMs) < graceLossTimeoutMs) || accuracyM > 150f) {
+                return false
+            }
         }
 
         val maxSpeedMps = if (transitMode == TransitMode.METRO) MAX_METRO_SPEED_MPS else MAX_BUS_SPEED_MPS

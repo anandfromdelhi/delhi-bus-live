@@ -632,10 +632,13 @@ data class StopEndContextResponse(
 @Serializable
 data class MetroObservationSyncDto(
     @SerialName("station_id") val stationId: String,
+    @SerialName("station_name") val stationName: String = "",
     @SerialName("line_key") val lineKey: String = "",
     @SerialName("direction_headsign") val directionHeadsign: String = "",
     @SerialName("door_side") val doorSide: String = "",
     @SerialName("delay_note") val delayNote: String = "",
+    @SerialName("event_kind") val eventKind: String = "station_lock",
+    @SerialName("cell_keys") val cellKeys: List<String> = emptyList(),
     val source: String = "audio_announcement",
     @SerialName("observed_at_ms") val observedAtMs: Long = 0L,
 )

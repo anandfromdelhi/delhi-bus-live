@@ -594,4 +594,10 @@
     <string name="settings_notifications_sub">पिछली सर्वर सूचनाएँ और अपडेट देखें</string>
     <string name="notifications_history_empty">अभी तक कोई सूचना प्राप्त नहीं हुई है।</string>
     <string name="advertise_screen_title">Advertise on this app</string>
+    <string name="nearby_zoom_in_to_see_buses">बसें देखने के लिए ज़ूम इन करें</string>
+    <string name="nearby_buses_in_area">इस क्षेत्र में %1$d लाइव बसें</string>
+    <string name="nearby_center_panned">चयनित मैप क्षेत्र</string>
+    <string name="status_location_off_cell_blocked">लोकेशन बंद है — GPS या सेल टावर ट्रैकिंग के लिए लोकेशन चालू करें</string>
+    <string name="btn_cell_only_mode">सेल मोड</string>
+    <string name="btn_gps_active_mode">GPS चालू</string>
 </resources>

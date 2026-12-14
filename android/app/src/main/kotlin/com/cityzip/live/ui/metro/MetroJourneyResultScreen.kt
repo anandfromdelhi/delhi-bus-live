@@ -74,7 +74,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.cityzip.live.R
 import com.cityzip.live.location.JourneyEstimateSnapshot
-import com.cityzip.live.model.JourneyPositionSource
 import com.cityzip.live.model.JourneyRouteOptionDto
 import com.cityzip.live.model.MetroJourneyLegDto
 import com.cityzip.live.model.MetroJourneyResponse
@@ -238,13 +237,6 @@ fun MetroJourneyResultScreen(
                     val minsLeft = ceil(est.etaToDestSec / 60.0)
                         .toInt()
                         .coerceAtLeast(if (est.stopsLeftToDestination == 0) 0 else 1)
-                    val lockLabelRes = when (est.source) {
-                        JourneyPositionSource.GPS -> R.string.metro_tracking_gps
-                        JourneyPositionSource.CELL_TOWER -> R.string.metro_tracking_cell_fallback
-                        JourneyPositionSource.AUDIO_ANNOUNCEMENT -> R.string.metro_tracking_audio
-                        JourneyPositionSource.DEAD_RECKONING,
-                        JourneyPositionSource.UNAVAILABLE -> R.string.metro_tracking_dr
-                    }
                     Surface(
                         color = Celadon.copy(alpha = 0.42f),
                         modifier = Modifier.fillMaxWidth(),
@@ -307,50 +299,46 @@ fun MetroJourneyResultScreen(
                                     }
                                 }
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(lockLabelRes),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = DeepGreenAccent,
-                                )
-                                est.activeDoorSide?.let { side ->
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                    ) {
-                                        Text(
-                                            text = stringResource(
-                                                if (side.equals("RIGHT", ignoreCase = true)) R.string.metro_doors_right
-                                                else R.string.metro_doors_left
-                                            ),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        )
+                            if (est.activeDoorSide != null || est.isDelayed || response.activeDelays.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    est.activeDoorSide?.let { side ->
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Text(
+                                                text = stringResource(
+                                                    if (side.equals("RIGHT", ignoreCase = true)) R.string.metro_doors_right
+                                                    else R.string.metro_doors_left
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
                                     }
-                                }
-                                if (est.isDelayed || response.activeDelays.isNotEmpty()) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.WarningAmber,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.metro_delay_detected),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
+                                    if (est.isDelayed || response.activeDelays.isNotEmpty()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.WarningAmber,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.metro_delay_detected),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
                                     }
                                 }
                             }

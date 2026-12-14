@@ -247,6 +247,7 @@
     </div>
     <div class="controls">
       <a class="btn" href="/dashboard">&larr; Telemetry Dashboard</a>
+      <a class="btn" href="/dashboard/metro-locks">Metro Sound Locks</a>
       <button class="btn" id="refreshBtn">Refresh</button>
       <button class="btn btn-danger" id="logoutBtn">Logout</button>
     </div>
@@ -284,6 +285,12 @@
         <button class="tab-btn" data-rat="NR">NR (5G)</button>
         <button class="tab-btn" data-rat="WCDMA">WCDMA</button>
         <button class="tab-btn" data-rat="GSM">GSM</button>
+      </div>
+      <div class="tabs" id="scopeTabs">
+        <button class="tab-btn active" data-scope="ALL">All Sources</button>
+        <button class="tab-btn" data-scope="METRO">Metro</button>
+        <button class="tab-btn" data-scope="BUS">Bus</button>
+        <button class="tab-btn" data-scope="AUDIO">Audio Lock</button>
       </div>
     </div>
     <div class="toolbar-group">
@@ -326,6 +333,7 @@
             <th>#</th>
             <th>Operator &amp; Radio</th>
             <th>Tower Number / Key</th>
+            <th>Source</th>
             <th class="num">Samples</th>
             <th class="num">Radius</th>
             <th>Coordinates</th>
@@ -350,6 +358,7 @@
 
   let allTowers = [];
   let currentRat = 'ALL';
+  let currentScope = 'ALL';
   let currentView = 'both';
   let searchQuery = '';
   let map = null;
@@ -405,9 +414,14 @@
     const q = searchQuery.trim().toLowerCase();
     return allTowers.filter(t => {
       if (currentRat !== 'ALL' && t.rat !== currentRat) return false;
+      const hasMetroStop = (t.stops || []).some(s => String(s.stop_id || '').startsWith('metro:'));
+      const isAudio = t.source === 'audio_announcement';
+      if (currentScope === 'METRO' && !hasMetroStop && !isAudio) return false;
+      if (currentScope === 'BUS' && hasMetroStop && !(t.stops || []).some(s => !String(s.stop_id || '').startsWith('metro:'))) return false;
+      if (currentScope === 'AUDIO' && !isAudio) return false;
       if (!q) return true;
       const hay = [
-        t.key, t.operator, t.rat, t.mcc, t.mnc, t.area_code, t.cell_id,
+        t.key, t.operator, t.rat, t.mcc, t.mnc, t.area_code, t.cell_id, t.source,
         ...(t.stops || []).map(s => `${s.stop_id} ${s.name}`)
       ].join(' ').toLowerCase();
       return hay.includes(q);
@@ -479,7 +493,7 @@
           </div>
           <div class="mono" style="color:#7dd3fc;margin-bottom:6px;">${esc(t.key)}</div>
           <div><strong>Cell ID:</strong> ${esc(t.cell_id || '-')} &middot; <strong>TAC/LAC:</strong> ${esc(t.area_code || '-')}</div>
-          <div><strong>Samples:</strong> ${t.sample_count} &middot; <strong>Radius:</strong> ${Math.round(t.spread_radius_m)} m</div>
+          <div><strong>Samples:</strong> ${t.sample_count} &middot; <strong>Radius:</strong> ${Math.round(t.spread_radius_m)} m &middot; <strong>Source:</strong> ${esc(t.source || 'gps')}</div>
           <div><strong>Coords:</strong> ${t.mean_lat.toFixed(5)}, ${t.mean_lon.toFixed(5)}</div>
           <div><strong>Last Seen:</strong> ${esc(t.last_seen_ist)}</div>
           <div style="margin-top:6px;"><strong>Linked Bus Stops:</strong><br>${stopsHtml}</div>
@@ -518,13 +532,16 @@
     document.getElementById('tableShowingCount').textContent = towers.length;
     const body = document.getElementById('towersBody');
     if (!towers.length) {
-      body.innerHTML = '<tr><td colspan="9" class="empty">No matching cell towers captured yet.</td></tr>';
+      body.innerHTML = '<tr><td colspan="10" class="empty">No matching cell towers captured yet.</td></tr>';
       return;
     }
     body.innerHTML = towers.map((t, idx) => {
       const stopChips = (t.stops || []).length
         ? t.stops.map(s => `<span class="stop-chip">${esc(s.name)} (${esc(s.stop_id)})</span>`).join('')
         : '<span style="color:var(--muted)">—</span>';
+      const srcBadge = t.source === 'audio_announcement'
+        ? '<span class="badge badge-nr">Audio Lock</span>'
+        : '<span class="badge badge-gsm">GPS</span>';
       return `<tr>
         <td>${idx + 1}</td>
         <td>
@@ -535,6 +552,7 @@
           <div><strong>CID:</strong> <span class="mono">${esc(t.cell_id || '-')}</span> &middot; <strong>TAC/LAC:</strong> <span class="mono">${esc(t.area_code || '-')}</span></div>
           <div class="mono" style="color:var(--muted)">${esc(t.key)}</div>
         </td>
+        <td>${srcBadge}</td>
         <td class="num"><strong>${t.sample_count}</strong></td>
         <td class="num">${Math.round(t.spread_radius_m)} m</td>
         <td class="mono">${t.mean_lat.toFixed(5)}, ${t.mean_lon.toFixed(5)}</td>
@@ -601,6 +619,14 @@
     if (!btn) return;
     currentRat = btn.dataset.rat;
     document.querySelectorAll('#ratTabs .tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+    applyFilters(true);
+  });
+
+  document.getElementById('scopeTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-scope]');
+    if (!btn) return;
+    currentScope = btn.dataset.scope;
+    document.querySelectorAll('#scopeTabs .tab-btn').forEach(b => b.classList.toggle('active', b === btn));
     applyFilters(true);
   });
 

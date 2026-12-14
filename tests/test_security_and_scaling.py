@@ -38,7 +38,11 @@ def test_admin_security_headers_and_dashboard_escaping() -> None:
     assert "frame-ancestors 'none'" in csp
     assert "script-src 'self'" in csp
 
-    for html_path in (Path("backend/dashboard.html"), Path("backend/cell_towers_dashboard.html")):
+    for html_path in (
+        Path("backend/dashboard.html"),
+        Path("backend/cell_towers_dashboard.html"),
+        Path("backend/metro_locks_dashboard.html"),
+    ):
         text = html_path.read_text(encoding="utf-8")
         assert ".replace(/'/g, '&#39;')" in text
         assert 'onclick="' not in text
@@ -189,3 +193,88 @@ def test_endpoint_rate_limiter_enforces_limit_and_bounds_memory() -> None:
     for i in range(25):
         rl.allow(f"10.0.1.{i}")
     assert len(rl._buckets) <= 10
+
+
+def test_metro_station_locks_recording_and_admin_endpoint(tmp_path: Path, monkeypatch) -> None:
+    from backend.cell_towers import CellTowerRepository
+
+    telemetry_repo = TelemetryRepository(database_url="", sqlite_path=tmp_path / "tel.db")
+    obs_repo = MetroObservationRepository(database_url="", sqlite_path=tmp_path / "obs.db")
+    cell_repo = CellTowerRepository(database_url="", sqlite_path=tmp_path / "cells.db")
+    monkeypatch.setenv("ADMIN_DASHBOARD_KEY", "test-owner-secret")
+
+    prev_tel, prev_obs, prev_cell, prev_key = (
+        state.telemetry_repo,
+        state.metro_obs_repo,
+        state.cell_repo,
+        state.admin_dashboard_key,
+    )
+    state.telemetry_repo = telemetry_repo
+    state.metro_obs_repo = obs_repo
+    state.cell_repo = cell_repo
+    state.admin_dashboard_key = "test-owner-secret"
+    _write_rate_limiter.clear()
+    _read_rate_limiter.clear()
+
+    try:
+        accepted, rejected = obs_repo.record_observations(
+            [
+                MetroObservationPayload(
+                    station_id="50",
+                    station_name="Rajiv Chowk",
+                    line_key="YELLOW",
+                    direction_headsign="SAMAYPUR BADLI",
+                    door_side="LEFT",
+                    event_kind="approaching",
+                    cell_keys=["LTE:405-872-169-2147856", "invalid<script>"],
+                    source="audio_announcement",
+                )
+            ],
+            valid_station_ids={"50"},
+        )
+        assert accepted == 1 and rejected == 0
+
+        cell_repo.merge_observations(
+            [
+                CellTowerPayload(
+                    key="LTE:405-872-169-2147856",
+                    mean_lat=28.6329,
+                    mean_lon=77.2196,
+                    spread_radius_m=220.0,
+                    sample_count=1,
+                    last_seen_ms=int(time.time() * 1000),
+                    stop_ids=["metro:50"],
+                    source="audio_announcement",
+                )
+            ],
+            valid_stop_ids={"metro:50"},
+        )
+
+        client = TestClient(app)
+        auth = {"Authorization": "Bearer test-owner-secret"}
+
+        page = client.get("/dashboard/metro-locks", headers=auth)
+        assert page.status_code == 200
+        assert "Metro Sound Engine" in page.text
+
+        res = client.get("/admin/telemetry/metro-locks", headers=auth)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["total_audio_locks"] == 1
+        assert body["unique_stations_locked"] == 1
+        assert body["metro_cell_towers_count"] == 1
+        assert body["audio_cell_towers_count"] == 1
+        assert len(body["stations"]) == 1
+        assert body["stations"][0]["station_name"] == "Rajiv Chowk"
+        assert body["stations"][0]["door_votes_left"] == 1
+        assert body["stations"][0]["cell_towers"][0]["key"] == "LTE:405-872-169-2147856"
+        # Invalid cell key must have been sanitized out
+        assert body["recent_events"][0]["cell_keys"] == ["LTE:405-872-169-2147856"]
+    finally:
+        state.telemetry_repo = prev_tel
+        state.metro_obs_repo = prev_obs
+        state.cell_repo = prev_cell
+        state.admin_dashboard_key = prev_key
+        telemetry_repo.close()
+        obs_repo.close()
+        cell_repo.close()
