@@ -203,6 +203,11 @@ fun NearbyBusesMapScreen(
         }
     }
 
+    var visibleBounds by remember { mutableStateOf<LatLngBounds?>(null) }
+    val visibleBuses = remember(filteredBuses, visibleBounds) {
+        filterNearbyBusesInBounds(filteredBuses, visibleBounds)
+    }
+
     val centerLat = state.nearbyCenterLat ?: state.gpsFix?.lat ?: 28.6329
     val centerLon = state.nearbyCenterLon ?: state.gpsFix?.lon ?: 77.2196
     val markerLat = state.gpsFix?.lat ?: centerLat
@@ -211,7 +216,7 @@ fun NearbyBusesMapScreen(
     var isZoomedOutLive by remember { mutableStateOf(state.nearbyMapZoomedOut) }
     val effectiveZoomedOut = isZoomedOutLive || state.nearbyMapZoomedOut
 
-    val latestBuses by rememberUpdatedState(filteredBuses)
+    val latestBuses by rememberUpdatedState(visibleBuses)
     val latestMarkerPos by rememberUpdatedState(markerLat to markerLon)
     val latestDetails by rememberUpdatedState(state.selectedNearbyBusDetails)
     val latestMetro by rememberUpdatedState(state.metroNetwork)
@@ -222,8 +227,10 @@ fun NearbyBusesMapScreen(
 
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
+    var loadedStyleUrl by remember { mutableStateOf<String?>(null) }
     var hasPlacedInitialCamera by remember { mutableStateOf(false) }
     var lastHandledRecenterSeq by remember { mutableIntStateOf(state.nearbyRecenterSeq) }
+    var lastBoundsMoveUpdateMs by remember { mutableStateOf(0L) }
 
     val styleUrl = if (isDark) OPENFREEMAP_DARK_STYLE else OPENFREEMAP_LIBERTY_STYLE
     val bitmapCache = remember { HashMap<String, Bitmap>() }
@@ -385,15 +392,19 @@ fun NearbyBusesMapScreen(
 
     LaunchedEffect(styleUrl, mapLibreRef) {
         val map = mapLibreRef ?: return@LaunchedEffect
+        if (loadedStyleUrl == styleUrl && activeStyleRef?.isFullyLoaded == true) {
+            return@LaunchedEffect
+        }
         activeStyleRef = null
         map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
+            loadedStyleUrl = styleUrl
             activeStyleRef = loadedStyle
             syncStyle(loadedStyle)
         }
     }
 
     LaunchedEffect(
-        filteredBuses,
+        visibleBuses,
         markerLat,
         markerLon,
         effectiveZoomedOut,
@@ -528,11 +539,13 @@ fun NearbyBusesMapScreen(
                             map.uiSettings.isLogoEnabled = false
 
                             map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
+                                loadedStyleUrl = styleUrl
                                 activeStyleRef = loadedStyle
                                 if (!hasPlacedInitialCamera) {
                                     hasPlacedInitialCamera = true
                                     moveToFiveKmView(map, centerLat, centerLon, animate = false)
                                 }
+                                visibleBounds = readValidVisibleBounds(map)
                                 syncStyle(loadedStyle)
                             }
 
@@ -542,6 +555,11 @@ fun NearbyBusesMapScreen(
                                 if (nowZoomedOut != isZoomedOutLive) {
                                     isZoomedOutLive = nowZoomedOut
                                 }
+                                val nowMs = android.os.SystemClock.elapsedRealtime()
+                                if (nowMs - lastBoundsMoveUpdateMs >= 100L) {
+                                    lastBoundsMoveUpdateMs = nowMs
+                                    readValidVisibleBounds(map)?.let { visibleBounds = it }
+                                }
                             }
 
                             map.addOnCameraIdleListener {
@@ -550,7 +568,10 @@ fun NearbyBusesMapScreen(
                                 val target = camPos.target ?: return@addOnCameraIdleListener
                                 val zoomedOut = camPos.zoom < MIN_BUS_VISIBLE_ZOOM
                                 isZoomedOutLive = zoomedOut
-                                val bounds = runCatching { map.projection.visibleRegion.latLngBounds }.getOrNull()
+                                val bounds = readValidVisibleBounds(map)
+                                if (bounds != null) {
+                                    visibleBounds = bounds
+                                }
                                 val radiusM = if (bounds != null) {
                                     val halfDiagM = JourneyPositionEstimator.approxDistM(
                                         target.latitude,
@@ -623,7 +644,7 @@ fun NearbyBusesMapScreen(
                         text = if (effectiveZoomedOut) {
                             stringResource(R.string.nearby_zoom_in_to_see_buses)
                         } else {
-                            stringResource(R.string.nearby_buses_in_area, filteredBuses.size)
+                            stringResource(R.string.nearby_buses_in_area, visibleBuses.size)
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
@@ -740,4 +761,42 @@ fun NearbyBusesMapScreen(
             },
         )
     }
+}
+
+private fun readValidVisibleBounds(map: MapLibreMap): LatLngBounds? {
+    val bounds = runCatching { map.projection.visibleRegion.latLngBounds }.getOrNull() ?: return null
+    return if (bounds.latitudeSpan > 0.0 || bounds.longitudeSpan > 0.0) bounds else null
+}
+
+internal fun filterNearbyBusesInBounds(
+    buses: List<NearbyBusDto>,
+    bounds: LatLngBounds?,
+): List<NearbyBusDto> {
+    if (bounds == null) return buses
+    return filterNearbyBusesInLatLonBox(
+        buses = buses,
+        southLat = bounds.latitudeSouth,
+        northLat = bounds.latitudeNorth,
+        westLon = bounds.longitudeWest,
+        eastLon = bounds.longitudeEast,
+    )
+}
+
+internal fun filterNearbyBusesInLatLonBox(
+    buses: List<NearbyBusDto>,
+    southLat: Double,
+    northLat: Double,
+    westLon: Double,
+    eastLon: Double,
+): List<NearbyBusDto> = buses.filter { bus ->
+    bus.lat in southLat..northLat && bus.lon in westLon..eastLon
+}
+
+internal fun pruneNearbyBusesOutsideRadius(
+    buses: List<NearbyBusDto>,
+    centerLat: Double,
+    centerLon: Double,
+    radiusM: Int,
+): List<NearbyBusDto> = buses.filter { bus ->
+    JourneyPositionEstimator.approxDistM(centerLat, centerLon, bus.lat, bus.lon) <= radiusM
 }

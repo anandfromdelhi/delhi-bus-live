@@ -2483,6 +2483,12 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 nearbyCenterLon = centerLon,
                 nearbyCenterLabel = newLabel,
                 nearbyBusesRadiusM = clampedRadiusM,
+                nearbyBuses = pruneNearbyBusesOutsideRadius(
+                    buses = it.nearbyBuses,
+                    centerLat = centerLat,
+                    centerLon = centerLon,
+                    radiusM = clampedRadiusM,
+                ),
                 isLoadingNearbyBuses = true,
                 nearbyBusesError = null,
             )
@@ -2558,6 +2564,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             _uiState.update {
                 it.copy(
                     isLoadingNearbyBuses = false,
