@@ -404,6 +404,11 @@ fun NearbyBusesMapScreen(
         map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
             loadedStyleUrl = styleUrl
             activeStyleRef = loadedStyle
+            if (!hasPlacedInitialCamera) {
+                hasPlacedInitialCamera = true
+                moveToFiveKmView(map, centerLat, centerLon, animate = false)
+            }
+            visibleBounds = readValidVisibleBounds(map)
             syncStyle(loadedStyle)
         }
     }
@@ -536,27 +541,27 @@ fun NearbyBusesMapScreen(
                 factory = {
                     mapView.apply {
                         getMapAsync { map ->
-                            mapLibreRef = map
                             configureDelhiNcrMap(map)
                             map.uiSettings.isRotateGesturesEnabled = false
                             map.uiSettings.isTiltGesturesEnabled = false
                             map.uiSettings.isAttributionEnabled = false
                             map.uiSettings.isLogoEnabled = false
 
-                            map.setStyle(Style.Builder().fromUri(styleUrl)) { loadedStyle ->
-                                loadedStyleUrl = styleUrl
-                                activeStyleRef = loadedStyle
-                                if (!hasPlacedInitialCamera) {
-                                    hasPlacedInitialCamera = true
-                                    moveToFiveKmView(map, centerLat, centerLon, animate = false)
-                                }
-                                visibleBounds = readValidVisibleBounds(map)
-                                syncStyle(loadedStyle)
+                            if (!hasPlacedInitialCamera) {
+                                hasPlacedInitialCamera = true
+                                moveToFiveKmView(map, centerLat, centerLon, animate = false)
                             }
+                            visibleBounds = readValidVisibleBounds(map)
+                            mapLibreRef = map
 
                             map.addOnCameraMoveStartedListener { reason ->
-                                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
-                                    pendingUserGesture = true
+                                when (reason) {
+                                    MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE -> {
+                                        pendingUserGesture = true
+                                    }
+                                    MapLibreMap.OnCameraMoveStartedListener.REASON_DEVELOPER_ANIMATION -> {
+                                        pendingUserGesture = false
+                                    }
                                 }
                             }
 

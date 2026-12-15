@@ -2361,7 +2361,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             )
         }
         TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "nearby_buses"))
-        fetchGpsAndLoadNearbyBuses()
+        fetchGpsAndLoadNearbyBuses(forceRecenter = false)
     }
 
     private fun saveLastNearbyGps(lat: Double, lon: Double) {
@@ -2404,7 +2404,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun fetchGpsAndLoadNearbyBuses() {
+    fun fetchGpsAndLoadNearbyBuses(forceRecenter: Boolean = true) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             if (!LocationHelper.hasLocationPermission(ctx) || !LocationHelper.isSystemLocationEnabled(ctx)) {
@@ -2421,21 +2421,31 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                 restartNearbyBusesPolling()
                 return@launch
             }
-            _uiState.update { it.copy(isLoadingNearbyBuses = true, nearbyBusesError = null) }
+            if (!_uiState.value.isViewportPanMode || forceRecenter) {
+                _uiState.update { it.copy(isLoadingNearbyBuses = true, nearbyBusesError = null) }
+            }
             val fix = LocationHelper.fetchCurrentLocation(ctx)
             if (fix != null) {
                 saveLastNearbyGps(fix.lat, fix.lon)
+                val shouldRecenter = forceRecenter || !_uiState.value.isViewportPanMode
                 _uiState.update {
-                    it.copy(
-                        gpsFix = fix,
-                        nearbyBusesRadiusM = 5000,
-                        nearbyMapZoomedOut = false,
-                        isViewportPanMode = false,
-                        nearbyCenterLat = fix.lat,
-                        nearbyCenterLon = fix.lon,
-                        nearbyCenterLabel = lCtx().getString(R.string.nearby_center_gps),
-                        nearbyRecenterSeq = it.nearbyRecenterSeq + 1,
-                    )
+                    if (shouldRecenter) {
+                        it.copy(
+                            gpsFix = fix,
+                            nearbyBusesRadiusM = 5000,
+                            nearbyMapZoomedOut = false,
+                            isViewportPanMode = false,
+                            nearbyCenterLat = fix.lat,
+                            nearbyCenterLon = fix.lon,
+                            nearbyCenterLabel = lCtx().getString(R.string.nearby_center_gps),
+                            nearbyRecenterSeq = it.nearbyRecenterSeq + 1,
+                        )
+                    } else {
+                        it.copy(gpsFix = fix)
+                    }
+                }
+                if (!shouldRecenter) {
+                    return@launch
                 }
             } else if (!_uiState.value.isViewportPanMode) {
                 applyNearbyLocationFallback()
