@@ -1054,8 +1054,26 @@
     </div>
   </section>
 
+  <!-- Scheduled Bus Alerts ("Alert for bus tomorrow") -->
+  <section class="card" style="margin-bottom:16px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <h3 style="margin:0;">Scheduled Bus Alerts ("Alert for Bus Tomorrow")</h3>
+      <span class="kpi-sub" id="schedAlertsModeSummary">-</span>
+    </div>
+    <div class="grid-2" style="margin-bottom:0;">
+      <div>
+        <div class="kpi-sub" style="margin-bottom:6px;">Top 5 Alerted Routes</div>
+        <div id="schedAlertTopRoutes"></div>
+      </div>
+      <div>
+        <div class="kpi-sub" style="margin-bottom:6px;">Top 5 Alerted Timings (IST)</div>
+        <div id="schedAlertTopTimings"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- Crash & Bug Scanner -->
-  <section id="sec-issues" class="card">
+  <section id="sec-issues" class="card" style="margin-bottom:16px;">
     <div class="section-hdr" style="margin:0 0 12px;">
       <h2>Crash &amp; Bug Scanner</h2>
       <div class="filter-pills">
@@ -1069,6 +1087,39 @@
       </div>
     </div>
     <div id="issuesContainer"></div>
+  </section>
+
+  <!-- User Ideas & Complaints -->
+  <section id="sec-feedback" class="card">
+    <div class="section-hdr" style="margin:0 0 12px;">
+      <h2>User Ideas &amp; Complaints</h2>
+      <div class="filter-pills">
+        <input class="search-input" id="feedbackSearch" type="search" placeholder="Search name, message, contact...">
+        <span class="tabs" style="padding:2px;">
+          <button class="tab-btn active" data-feedback-filter="all">All</button>
+          <button class="tab-btn" data-feedback-filter="bookmarked">Bookmarked</button>
+        </span>
+      </div>
+    </div>
+    <div class="form-grid" style="margin-bottom:10px;">
+      <div class="field">
+        <label for="fbNewName">Name / Label</label>
+        <input id="fbNewName" type="text" maxlength="80" placeholder="Admin Note or User Name">
+      </div>
+      <div class="field">
+        <label for="fbNewContact">Email or Phone (optional)</label>
+        <input id="fbNewContact" type="text" maxlength="160" placeholder="email@example.com or 98xxxxxxxx">
+      </div>
+    </div>
+    <div class="field" style="margin-bottom:8px;">
+      <label for="fbNewMessage">Add Idea / Note</label>
+      <textarea id="fbNewMessage" rows="2" maxlength="2000" placeholder="Add an idea, feature note, or manual feedback entry..."></textarea>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+      <button class="btn btn-primary" id="fbAddBtn" type="button">Add Entry</button>
+      <span class="kpi-sub" id="fbStatusMsg"></span>
+    </div>
+    <div id="feedbackContainer"></div>
   </section>
 </div>
 
@@ -1422,6 +1473,13 @@
     renderBars('corridorList', d.usage.top_corridors, '#22c55e');
     renderBars('modelList', d.platforms.device_models, '#a78bfa');
     renderBars('screenList', d.usage.top_screens, '#38bdf8');
+    const sa = d.scheduled_alerts || {};
+    const modes = sa.by_mode || {};
+    const modeParts = Object.entries(modes).map(([k, v]) => `${k}: ${v}`);
+    document.getElementById('schedAlertsModeSummary').textContent =
+      modeParts.length ? modeParts.join(' · ') : 'No active alerts';
+    renderBars('schedAlertTopRoutes', sa.top_routes || [], '#22c55e');
+    renderBars('schedAlertTopTimings', sa.top_timings || [], '#f59e0b');
 
     const fb = document.getElementById('featuresBody');
     if (!d.usage.top_features.length) {
@@ -1797,11 +1855,138 @@
       toggleAnnouncement(btn.dataset.id, btn.dataset.next === 'true');
     } else if (action === 'delete-ann') {
       deleteAnnouncement(btn.dataset.id);
+    } else if (action === 'toggle-fb-bookmark') {
+      updateFeedback(btn.dataset.id, { bookmarked: btn.dataset.next === 'true' });
+    } else if (action === 'delete-fb') {
+      deleteFeedback(btn.dataset.id);
     }
+  });
+
+  let currentFeedbackFilter = 'all';
+  let feedbackSearchTerm = '';
+
+  function setFeedbackMsg(msg, isErr) {
+    const el = document.getElementById('fbStatusMsg');
+    el.textContent = msg || '';
+    el.style.color = isErr ? '#f87171' : '#22c55e';
+  }
+
+  async function loadFeedbackAdmin() {
+    try {
+      const url = `/admin/feedback?filter=${encodeURIComponent(currentFeedbackFilter)}&q=${encodeURIComponent(feedbackSearchTerm)}`;
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.items || [];
+      const container = document.getElementById('feedbackContainer');
+      if (!items.length) {
+        container.innerHTML = '<div class="empty">No feedback entries found.</div>';
+        return;
+      }
+      container.innerHTML = items.map(it => {
+        const contact = [it.email, it.phone].filter(Boolean).join(' · ') || 'No contact';
+        const dt = new Date((it.created_at || 0) * 1000).toLocaleString();
+        const star = it.bookmarked ? '★ Bookmarked' : '☆ Bookmark';
+        return `<div class="issue-card" style="margin-bottom:10px;padding:12px;border:1px solid var(--border);border-radius:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <div>
+              <strong>${esc(it.name)}</strong>
+              <span class="kpi-sub" style="margin-left:8px;">${esc(contact)} · ${it.word_count} words · ${esc(dt)}${it.source === 'admin' ? ' · Admin' : ''}</span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <select class="search-input" style="padding:4px 8px;" onchange="updateFeedbackStatus(${it.id}, this.value)">
+                <option value="New" ${it.status === 'New' ? 'selected' : ''}>New</option>
+                <option value="Planned" ${it.status === 'Planned' ? 'selected' : ''}>Planned</option>
+                <option value="Rewarded" ${it.status === 'Rewarded' ? 'selected' : ''}>Rewarded</option>
+              </select>
+              <button class="btn" type="button" data-action="toggle-fb-bookmark" data-id="${it.id}" data-next="${!it.bookmarked}">${star}</button>
+              <button class="btn" type="button" style="color:#f87171;" data-action="delete-fb" data-id="${it.id}">Delete</button>
+            </div>
+          </div>
+          <div style="white-space:pre-wrap;line-height:1.45;">${esc(it.message)}</div>
+        </div>`;
+      }).join('');
+    } catch (err) {
+      setFeedbackMsg(err?.message || 'Failed to load feedback', true);
+    }
+  }
+
+  async function updateFeedback(id, payload) {
+    try {
+      const res = await fetch(`/admin/feedback/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Update failed');
+      await loadFeedbackAdmin();
+    } catch (err) {
+      setFeedbackMsg(err?.message || 'Update failed', true);
+    }
+  }
+
+  window.updateFeedbackStatus = function(id, status) {
+    updateFeedback(id, { status });
+  };
+
+  async function deleteFeedback(id) {
+    try {
+      const res = await fetch(`/admin/feedback/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Delete failed');
+      await loadFeedbackAdmin();
+    } catch (err) {
+      setFeedbackMsg(err?.message || 'Delete failed', true);
+    }
+  }
+
+  document.getElementById('fbAddBtn').addEventListener('click', async () => {
+    const name = document.getElementById('fbNewName').value.trim() || 'Admin Note';
+    const contact = document.getElementById('fbNewContact').value.trim();
+    const message = document.getElementById('fbNewMessage').value.trim();
+    if (!message) {
+      setFeedbackMsg('Please enter a message.', true);
+      return;
+    }
+    const isEmail = contact.includes('@');
+    try {
+      const res = await fetch('/admin/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          email: isEmail ? contact : '',
+          phone: isEmail ? '' : contact,
+          message,
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to add entry');
+      document.getElementById('fbNewName').value = '';
+      document.getElementById('fbNewContact').value = '';
+      document.getElementById('fbNewMessage').value = '';
+      setFeedbackMsg('Added!', false);
+      await loadFeedbackAdmin();
+    } catch (err) {
+      setFeedbackMsg(err?.message || 'Failed to add entry', true);
+    }
+  });
+
+  document.querySelectorAll('[data-feedback-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-feedback-filter]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentFeedbackFilter = btn.dataset.feedbackFilter;
+      loadFeedbackAdmin();
+    });
+  });
+
+  document.getElementById('feedbackSearch').addEventListener('input', (e) => {
+    feedbackSearchTerm = e.target.value;
+    loadFeedbackAdmin();
   });
 
   loadData();
   loadAppFeedAdmin();
+  loadFeedbackAdmin();
   setInterval(() => {
     if (!document.hidden) loadData();
   }, 15000);

@@ -180,6 +180,7 @@ fun HomeTopAdBanner(
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(mediaUrl)
+                        .size(1080, 300)
                         .crossfade(true)
                         .build(),
                     contentDescription = ad.title,
@@ -237,6 +238,7 @@ fun BottomCompactAdBar(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(mediaUrl)
+                    .size(1080, 150)
                     .crossfade(true)
                     .build(),
                 contentDescription = ad.title,

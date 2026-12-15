@@ -38,6 +38,7 @@ from backend.app_feed import (
     AnnouncementCreateIn,
     AppFeedRepository,
 )
+from backend.app_feedback import AppFeedbackRepository, FeedbackRateLimitError
 from backend.bus_alerts import BusAlertRepository, ScheduledAlertCreateIn
 from backend.cell_towers import CellTowerPayload, CellTowerRepository, parse_cell_key
 from backend.config import load_settings
@@ -80,6 +81,7 @@ class AppState:
     telemetry_repo: TelemetryRepository | None = None
     app_feed_repo: AppFeedRepository | None = None
     bus_alert_repo: BusAlertRepository | None = None
+    app_feedback_repo: AppFeedbackRepository | None = None
     fcm_sender: FcmPushSender | None = None
     admin_dashboard_key: str = ""
     login_limiter: LoginRateLimiter = LoginRateLimiter()
@@ -138,6 +140,15 @@ def _ensure_bus_alert_repo_ready() -> BusAlertRepository:
             settings.database_url, settings.bus_alerts_db_path
         )
     return state.bus_alert_repo
+
+
+def _ensure_app_feedback_repo_ready() -> AppFeedbackRepository:
+    if state.app_feedback_repo is None:
+        settings = load_settings()
+        state.app_feedback_repo = AppFeedbackRepository(
+            settings.database_url, settings.app_feedback_db_path
+        )
+    return state.app_feedback_repo
 
 
 def _on_realtime_vehicles_updated() -> None:
@@ -1221,6 +1232,7 @@ async def admin_telemetry_summary(
         summary.setdefault("overview", {})["scheduled_alerts_active"] = alert_stats["active_scheduled_alerts"]
         summary["overview"]["push_devices_total"] = alert_stats["push_devices"]
         summary["overview"]["alerts_sent_today"] = alert_stats["alerts_sent_today"]
+        summary["scheduled_alerts"] = alert_stats
     except Exception as exc:
         logger.warning("Failed to fetch scheduled alert stats: %s", exc)
     try:
@@ -1812,4 +1824,121 @@ async def admin_delete_ad(request: Request, ad_id: str) -> JSONResponse:
     ok = await asyncio.to_thread(repo.delete_ad_banner, ad_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Ad not found")
+    return JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)
+
+
+class AppFeedbackSubmitRequest(BaseModel):
+    user_id: str = Field(..., min_length=8, max_length=64)
+    name: str = Field(..., min_length=1, max_length=80)
+    email: str = Field(default="", max_length=160)
+    phone: str = Field(default="", max_length=24)
+    message: str = Field(..., min_length=1, max_length=2000)
+
+
+class AdminFeedbackCreateRequest(BaseModel):
+    name: str = Field(default="Admin Note", max_length=80)
+    email: str = Field(default="", max_length=160)
+    phone: str = Field(default="", max_length=24)
+    message: str = Field(..., min_length=1, max_length=2000)
+    status: str = Field(default="New", max_length=20)
+    bookmarked: bool = False
+
+
+class AdminFeedbackUpdateRequest(BaseModel):
+    bookmarked: bool | None = None
+    status: str | None = None
+
+
+@app.get("/api/app-feedback/quota")
+async def get_app_feedback_quota(
+    user_id: str = Query(..., min_length=8, max_length=64),
+) -> dict[str, Any]:
+    repo = _ensure_app_feedback_repo_ready()
+    quota = await asyncio.to_thread(repo.get_quota, user_id)
+    return {"ok": True, "quota": quota}
+
+
+@app.post("/api/app-feedback")
+async def submit_app_feedback(body: AppFeedbackSubmitRequest) -> dict[str, Any]:
+    repo = _ensure_app_feedback_repo_ready()
+    try:
+        item, quota = await asyncio.to_thread(
+            repo.submit_feedback,
+            user_id=body.user_id,
+            name=body.name,
+            email=body.email,
+            phone=body.phone,
+            message=body.message,
+        )
+    except FeedbackRateLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "item": item, "quota": quota}
+
+
+@app.get("/admin/feedback")
+async def admin_list_feedback(
+    request: Request,
+    filter_mode: str = Query(default="all", alias="filter"),
+    q: str = Query(default=""),
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feedback_repo_ready()
+    items = await asyncio.to_thread(repo.list_feedback, filter_mode, q)
+    return JSONResponse({"items": items}, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.post("/admin/feedback")
+async def admin_create_feedback(
+    request: Request,
+    body: AdminFeedbackCreateRequest,
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feedback_repo_ready()
+    item = await asyncio.to_thread(
+        repo.add_admin_note,
+        name=body.name,
+        message=body.message,
+        email=body.email,
+        phone=body.phone,
+        status=body.status,
+        bookmarked=body.bookmarked,
+    )
+    return JSONResponse({"ok": True, "item": item}, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.patch("/admin/feedback/{feedback_id}")
+async def admin_update_feedback(
+    request: Request,
+    feedback_id: int,
+    body: AdminFeedbackUpdateRequest,
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feedback_repo_ready()
+    item = await asyncio.to_thread(
+        repo.update_feedback,
+        feedback_id,
+        bookmarked=body.bookmarked,
+        status=body.status,
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Feedback item not found")
+    return JSONResponse({"ok": True, "item": item}, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.delete("/admin/feedback/{feedback_id}")
+async def admin_delete_feedback(
+    request: Request,
+    feedback_id: int,
+) -> JSONResponse:
+    _, admin_key = _ensure_telemetry_ready()
+    require_admin_access(request, admin_key)
+    repo = _ensure_app_feedback_repo_ready()
+    ok = await asyncio.to_thread(repo.delete_feedback, feedback_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Feedback item not found")
     return JSONResponse({"ok": True}, headers=ADMIN_SECURITY_HEADERS)

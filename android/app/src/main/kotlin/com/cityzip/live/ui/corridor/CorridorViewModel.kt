@@ -89,6 +89,8 @@ enum class AppStep {
     METRO_JOURNEY_PLANNER,
     METRO_JOURNEY_RESULT,
     SCHEDULE_BUS_ALERT,
+    HELP_AND_COMPLAINTS,
+    APP_FEEDBACK,
 }
 
 enum class SetupField {
@@ -468,7 +470,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                     AppStep.METRO_STATION_DETAILS,
                     AppStep.METRO_JOURNEY_PLANNER,
                     AppStep.METRO_JOURNEY_RESULT,
-                    AppStep.SCHEDULE_BUS_ALERT -> Unit
+                    AppStep.SCHEDULE_BUS_ALERT,
+                    AppStep.HELP_AND_COMPLAINTS,
+                    AppStep.APP_FEEDBACK -> Unit
                 }
             } catch (_: Exception) {
                 _uiState.update { it.copy(isServerUnavailable = true, isCheckingConnection = false) }
@@ -3068,5 +3072,20 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         if (target == AppStep.MAIN_TRACK) {
             restartPolling()
         }
+    }
+
+    val apiClient: CityZipApiClient
+        get() = api
+
+    fun refreshScheduledAlerts() {
+        viewModelScope.launch { refreshScheduledAlertsInternal() }
+    }
+
+    fun openHelpAndComplaints() {
+        _uiState.update { it.copy(step = AppStep.HELP_AND_COMPLAINTS) }
+    }
+
+    fun openAppFeedback() {
+        _uiState.update { it.copy(step = AppStep.APP_FEEDBACK) }
     }
 }

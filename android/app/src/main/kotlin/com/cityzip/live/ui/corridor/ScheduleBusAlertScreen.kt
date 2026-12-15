@@ -1,6 +1,7 @@
 package com.cityzip.live.ui.corridor
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -120,6 +122,13 @@ fun ScheduleBusAlertScreen(
     var stopFilterQuery by remember { mutableStateOf("") }
     var showTimePicker by remember { mutableStateOf(false) }
 
+    val prefs = remember(context) {
+        context.getSharedPreferences("cityzip_prefs", Context.MODE_PRIVATE)
+    }
+    var showIntroPrompt by remember {
+        mutableStateOf(!prefs.getBoolean("has_seen_bus_alert_intro", false))
+    }
+
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { }
@@ -136,6 +145,54 @@ fun ScheduleBusAlertScreen(
     val activeCount = state.scheduledAlerts.count { it.isActive }
     val limitReached = activeCount >= state.scheduledAlertsMaxActive
     val endMinute = (startMinute + durationMin).coerceAtMost(23 * 60 + 59)
+
+    if (showIntroPrompt) {
+        AlertDialog(
+            onDismissRequest = {
+                prefs.edit().putBoolean("has_seen_bus_alert_intro", true).apply()
+                showIntroPrompt = false
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.NotificationsActive,
+                    contentDescription = null,
+                    tint = DeepGreenAccent,
+                )
+            },
+            title = {
+                Text(
+                    text = "How Bus Tomorrow Alerts Work",
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Never miss your morning or daily bus—even when the app is closed:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "• Pick your bus route & boarding stop.\n" +
+                            "• Choose Tomorrow, Weekdays, or Every Day and set a 1-hour window.\n" +
+                            "• Choose how many stops ahead to get an alarm-style push notification.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        prefs.edit().putBoolean("has_seen_bus_alert_intro", true).apply()
+                        showIntroPrompt = false
+                    },
+                ) {
+                    Text("Got it")
+                }
+            },
+        )
+    }
 
     if (showTimePicker) {
         val tpState = rememberTimePickerState(
@@ -258,17 +315,26 @@ fun ScheduleBusAlertScreen(
                             fontWeight = FontWeight.ExtraBold,
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (limitReached) MaterialTheme.colorScheme.errorContainer else Celadon,
-                    ) {
-                        Text(
-                            text = "$activeCount / ${state.scheduledAlertsMaxActive}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (limitReached) MaterialTheme.colorScheme.onErrorContainer else DeepInk,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showIntroPrompt = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = "How it works",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (limitReached) MaterialTheme.colorScheme.errorContainer else Celadon,
+                        ) {
+                            Text(
+                                text = "$activeCount / ${state.scheduledAlertsMaxActive}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (limitReached) MaterialTheme.colorScheme.onErrorContainer else DeepInk,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
                 if (state.isLoadingScheduledAlerts || state.isSavingScheduledAlert) {

@@ -22,11 +22,32 @@ android {
     applicationId = "com.cityzip.live"
     minSdk = 26
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.2.1"
-    ndk {
-      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    versionCode = 5
+    versionName = "1.3.0"
+    val splitAbi = providers.gradleProperty("splitAbi").map { it.toBoolean() }.getOrElse(false)
+    if (!splitAbi) {
+      ndk {
+        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+      }
     }
+  }
+
+  val splitAbi = providers.gradleProperty("splitAbi").map { it.toBoolean() }.getOrElse(false)
+  if (splitAbi) {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a")
+        isUniversalApk = false
+      }
+    }
+  }
+
+  bundle {
+    abi { enableSplit = true }
+    density { enableSplit = true }
+    language { enableSplit = false }
   }
 
   signingConfigs {
@@ -71,6 +92,7 @@ android {
 
   androidResources {
     noCompress += listOf("onnx")
+    localeFilters += listOf("en", "hi")
   }
 }
 

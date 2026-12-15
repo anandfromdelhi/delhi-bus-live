@@ -33,6 +33,7 @@ class Settings:
     telemetry_db_path: Path = BASE_DIR / "data" / "telemetry.db"
     app_feed_db_path: Path = BASE_DIR / "data" / "app_feed.db"
     bus_alerts_db_path: Path = BASE_DIR / "data" / "bus_alerts.db"
+    app_feedback_db_path: Path = BASE_DIR / "data" / "app_feedback.db"
     ads_media_dir: Path = BASE_DIR / "data" / "ads"
     firebase_service_account_path: Path | None = None
     metro_gtfs_dir: Path = BASE_DIR / "data" / "metro" / "dmrc_static_gtfs_v1"
@@ -53,6 +54,7 @@ def load_settings() -> Settings:
     telemetry_db_raw = os.getenv("TELEMETRY_DB_PATH", "").strip()
     app_feed_db_raw = os.getenv("APP_FEED_DB_PATH", "").strip()
     bus_alerts_db_raw = os.getenv("BUS_ALERTS_DB_PATH", "").strip()
+    app_feedback_db_raw = os.getenv("APP_FEEDBACK_DB_PATH", "").strip()
     ads_media_raw = os.getenv("ADS_MEDIA_DIR", "").strip()
     firebase_sa_raw = os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH", "").strip()
     metro_gtfs_raw = os.getenv("METRO_GTFS_DIR", "").strip()
@@ -86,6 +88,9 @@ def load_settings() -> Settings:
         ),
         bus_alerts_db_path=(
             Path(bus_alerts_db_raw) if bus_alerts_db_raw else (BASE_DIR / "data" / "bus_alerts.db")
+        ),
+        app_feedback_db_path=(
+            Path(app_feedback_db_raw) if app_feedback_db_raw else (BASE_DIR / "data" / "app_feedback.db")
         ),
         ads_media_dir=(
             Path(ads_media_raw) if ads_media_raw else (BASE_DIR / "data" / "ads")

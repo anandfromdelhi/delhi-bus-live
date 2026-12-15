@@ -1,5 +1,8 @@
 package com.cityzip.live.network
 
+import com.cityzip.live.model.AppFeedbackQuotaResponse
+import com.cityzip.live.model.AppFeedbackSubmitRequest
+import com.cityzip.live.model.AppFeedbackSubmitResponse
 import com.cityzip.live.model.BusDetailsResponse
 import com.cityzip.live.model.CellTowerByStopsResponse
 import com.cityzip.live.model.CellTowerSyncDto
@@ -101,6 +104,24 @@ class CityZipApiClient {
     ): ScheduledBusAlertCreateResponse {
         val url = buildUrl(baseUrl, "api/bus-alerts") {}
         return executePost(url, json.encodeToString(request))
+    }
+
+    suspend fun getAppFeedbackQuota(
+        baseUrl: String,
+        userId: String,
+    ): AppFeedbackQuotaResponse {
+        val url = buildUrl(baseUrl, "api/app-feedback/quota") {
+            addQueryParameter("user_id", userId)
+        }
+        return executeGet(url)
+    }
+
+    suspend fun submitAppFeedback(
+        baseUrl: String,
+        request: AppFeedbackSubmitRequest,
+    ): AppFeedbackSubmitResponse {
+        val url = buildUrl(baseUrl, "api/app-feedback") {}
+        return executePost(url, json.encodeToString(request), reportErrors = false)
     }
 
     suspend fun toggleBusAlert(

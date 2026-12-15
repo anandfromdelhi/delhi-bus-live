@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BubbleChart
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -89,6 +91,7 @@ import com.cityzip.live.model.AppLanguage
 import com.cityzip.live.model.JourneyAlertMode
 import com.cityzip.live.model.LiveTrackViewMode
 import com.cityzip.live.model.MetroJourneyViewMode
+import com.cityzip.live.model.ScheduledBusAlertDto
 import com.cityzip.live.ui.theme.AppThemeMode
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -143,6 +146,13 @@ fun SettingsScreen(
     defaultMetroViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
     defaultDelhiMap3dNav: Boolean = true,
     preArrivalAlertLeadSec: Int = 35,
+    scheduledAlerts: List<ScheduledBusAlertDto> = emptyList(),
+    scheduledAlertsMaxActive: Int = 2,
+    isLoadingScheduledAlerts: Boolean = false,
+    onRefreshScheduledAlerts: () -> Unit = {},
+    onToggleScheduledAlert: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeleteScheduledAlert: (Long) -> Unit = {},
+    onOpenRouteSearchForAlert: () -> Unit = {},
     advertiseText: String = DEFAULT_ADVERTISE_TEXT,
     isFeedLoading: Boolean = false,
     announcementHistory: List<StoredAnnouncementRecord> = emptyList(),
@@ -193,7 +203,20 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(Unit) {
+        onRefreshScheduledAlerts()
+    }
+
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var hasNotifPerm by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
     var hasMicPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -204,6 +227,11 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 canDrawOverlays = Settings.canDrawOverlays(context)
+                hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == PackageManager.PERMISSION_GRANTED
                 hasMicPerm = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO,
@@ -607,6 +635,133 @@ fun SettingsScreen(
                                 steps = 14,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val activeAlertCount = scheduledAlerts.count { it.isActive }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Scheduled Bus Alerts ($activeAlertCount/$scheduledAlertsMaxActive)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    TextButton(onClick = onOpenRouteSearchForAlert) {
+                        Text("Add Alert")
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (!hasNotifPerm) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Notifications are blocked. Enable in system settings to receive bus alerts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                    },
+                                ) {
+                                    Text("Enable")
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        }
+                        if (isLoadingScheduledAlerts && scheduledAlerts.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                            }
+                        } else if (scheduledAlerts.isEmpty()) {
+                            Text(
+                                text = "No scheduled \"Alert for bus tomorrow\" alerts yet. Tap \"Add Alert\" to pick a bus route.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        } else {
+                            scheduledAlerts.forEachIndexed { idx, alert ->
+                                if (idx > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                }
+                                val sh = alert.windowStartMin / 60
+                                val sm = alert.windowStartMin % 60
+                                val eh = alert.windowEndMin / 60
+                                val em = alert.windowEndMin % 60
+                                val windowText = String.format(Locale.US, "%02d:%02d–%02d:%02d", sh, sm, eh, em)
+                                val modeText = when (alert.scheduleMode.uppercase(Locale.US)) {
+                                    "TOMORROW" -> "Tomorrow"
+                                    "WEEKDAYS" -> "Weekdays"
+                                    else -> "Every Day"
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = if (alert.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Bus ${alert.routeNumber.ifBlank { alert.routeId }} · ${alert.stopName.ifBlank { alert.stopId }}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "$modeText · $windowText · ${alert.stopsBefore} stop(s) before",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = alert.isActive,
+                                        onCheckedChange = { onToggleScheduledAlert(alert.id, it) },
+                                    )
+                                    IconButton(onClick = { onDeleteScheduledAlert(alert.id) }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Delete alert",
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

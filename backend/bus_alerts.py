@@ -824,15 +824,47 @@ class BusAlertRepository:
 
         return jobs
 
+    @staticmethod
+    def _format_window_label(start_min: int, end_min: int) -> str:
+        sh, sm = divmod(max(0, start_min), 60)
+        eh, em = divmod(max(0, end_min), 60)
+        return f"{sh:02d}:{sm:02d}–{eh:02d}:{em:02d}"
+
     def get_dashboard_stats(self) -> dict[str, Any]:
         with self._lock:
             active_alerts = sum(len(v) for v in self._alerts_by_route.values())
             push_devices = len(self._tokens_by_user)
             sent_today = self._sent_today_count
+            by_mode: dict[str, int] = {}
+            route_counts: dict[str, int] = {}
+            timing_counts: dict[str, int] = {}
+            for alerts in self._alerts_by_route.values():
+                for al in alerts:
+                    mode_key = (al.schedule_mode or "UNKNOWN").upper()
+                    by_mode[mode_key] = by_mode.get(mode_key, 0) + 1
+                    route_label = (
+                        f"{al.route_number} · {al.headsign}".strip(" ·")
+                        if al.route_number or al.headsign
+                        else al.route_id
+                    )
+                    route_counts[route_label] = route_counts.get(route_label, 0) + 1
+                    win_label = self._format_window_label(al.window_start_min, al.window_end_min)
+                    timing_counts[win_label] = timing_counts.get(win_label, 0) + 1
+        top_routes = [
+            {"label": label, "count": count}
+            for label, count in sorted(route_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        ]
+        top_timings = [
+            {"label": label, "count": count}
+            for label, count in sorted(timing_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        ]
         return {
             "active_scheduled_alerts": active_alerts,
             "push_devices": push_devices,
             "alerts_sent_today": sent_today,
+            "by_mode": by_mode,
+            "top_routes": top_routes,
+            "top_timings": top_timings,
         }
 
     @staticmethod

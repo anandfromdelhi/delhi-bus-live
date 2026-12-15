@@ -142,6 +142,7 @@ import com.cityzip.live.localizedFuelLabel
 import com.cityzip.live.localizedTowardsLabel
 import com.cityzip.live.location.LocationHelper
 import com.cityzip.live.model.AppLanguage
+import com.cityzip.live.network.CityZipApiClient
 import com.cityzip.live.model.ApproachingBusDto
 import com.cityzip.live.model.BusDetailsResponse
 import com.cityzip.live.model.CorridorsResponse
@@ -345,6 +346,8 @@ fun CorridorRoute(
             AppStep.METRO_JOURNEY_PLANNER -> BackHandler(enabled = metroState.activePlannerField == null) { viewModel.backToMetroMap() }
             AppStep.METRO_JOURNEY_RESULT -> BackHandler { viewModel.openMetroJourneyPlannerStep() }
             AppStep.SCHEDULE_BUS_ALERT -> BackHandler { viewModel.backFromScheduleBusAlert() }
+            AppStep.HELP_AND_COMPLAINTS -> BackHandler { viewModel.openHomeScreen() }
+            AppStep.APP_FEEDBACK -> BackHandler { viewModel.openHomeScreen() }
         }
     }
 
@@ -586,7 +589,15 @@ fun CorridorRoute(
         onSaveScheduledBusAlert = viewModel::createScheduledBusAlert,
         onToggleScheduledBusAlert = viewModel::toggleScheduledBusAlert,
         onDeleteScheduledBusAlert = viewModel::deleteScheduledBusAlert,
+        onRefreshScheduledBusAlerts = viewModel::refreshScheduledAlerts,
+        onOpenRouteSearchFromSettings = {
+            viewModel.setShowSettingsScreen(false)
+            viewModel.openTile3RouteSearch()
+        },
         onBackFromScheduleBusAlert = viewModel::backFromScheduleBusAlert,
+        onOpenHelpAndComplaints = viewModel::openHelpAndComplaints,
+        onOpenAppFeedback = viewModel::openAppFeedback,
+        apiClient = viewModel.apiClient,
         onLaunchJourneyFromPlanner = {
             val missingPermissions = buildList {
                 if (!LocationHelper.hasLocationPermission(context)) {
@@ -846,7 +857,12 @@ fun CorridorScreen(
     onSaveScheduledBusAlert: (String, String, String, Int, Int, Int, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
     onToggleScheduledBusAlert: (Long, Boolean) -> Unit = { _, _ -> },
     onDeleteScheduledBusAlert: (Long) -> Unit = {},
+    onRefreshScheduledBusAlerts: () -> Unit = {},
+    onOpenRouteSearchFromSettings: () -> Unit = {},
     onBackFromScheduleBusAlert: () -> Unit = {},
+    onOpenHelpAndComplaints: () -> Unit = {},
+    onOpenAppFeedback: () -> Unit = {},
+    apiClient: CityZipApiClient? = null,
     onLaunchJourneyFromPlanner: () -> Unit = {},
     appFeedState: AppFeedUiState = AppFeedUiState(),
     onRefreshAppFeed: () -> Unit = {},
@@ -921,6 +937,13 @@ fun CorridorScreen(
                 defaultMetroViewMode = state.defaultMetroViewMode,
                 defaultDelhiMap3dNav = state.defaultDelhiMap3dNav,
                 preArrivalAlertLeadSec = state.preArrivalAlertLeadSec,
+                scheduledAlerts = state.scheduledAlerts,
+                scheduledAlertsMaxActive = state.scheduledAlertsMaxActive,
+                isLoadingScheduledAlerts = state.isLoadingScheduledAlerts,
+                onRefreshScheduledAlerts = onRefreshScheduledBusAlerts,
+                onToggleScheduledAlert = onToggleScheduledBusAlert,
+                onDeleteScheduledAlert = onDeleteScheduledBusAlert,
+                onOpenRouteSearchForAlert = onOpenRouteSearchFromSettings,
                 advertiseText = appFeedState.advertiseText,
                 isFeedLoading = appFeedState.isLoading,
                 announcementHistory = appFeedState.announcementHistory,
@@ -948,7 +971,8 @@ fun CorridorScreen(
             state.step != AppStep.METRO_MAP &&
             state.step != AppStep.METRO_STATION_DETAILS &&
             state.step != AppStep.METRO_JOURNEY_PLANNER &&
-            state.step != AppStep.METRO_JOURNEY_RESULT -> {
+            state.step != AppStep.METRO_JOURNEY_RESULT &&
+            state.step != AppStep.HELP_AND_COMPLAINTS -> {
             ServerDisconnectedScreen(
                 isChecking = state.isCheckingConnection,
                 showBack = state.step != AppStep.HOME,
@@ -970,6 +994,8 @@ fun CorridorScreen(
                 onLaunchTripPair = onLaunchTripPair,
                 onResumeJourney = onResumeJourney,
                 onOpenSettings = onOpenSettings,
+                onOpenHelpAndComplaints = onOpenHelpAndComplaints,
+                onOpenAppFeedback = onOpenAppFeedback,
                 onRetryConnection = onRetryConnection,
                 onScanBusResult = { scanned ->
                     onOpenTile3()
@@ -1209,6 +1235,20 @@ fun CorridorScreen(
                 onDeleteAlert = onDeleteScheduledBusAlert,
                 onBack = onBackFromScheduleBusAlert,
             )
+        }
+        state.step == AppStep.HELP_AND_COMPLAINTS -> {
+            HelpAndComplaintsScreen(onBack = onOpenHome)
+        }
+        state.step == AppStep.APP_FEEDBACK -> {
+            if (apiClient != null) {
+                AppFeedbackScreen(
+                    serverUrl = state.serverUrl,
+                    apiClient = apiClient,
+                    onBack = onOpenHome,
+                )
+            } else {
+                onOpenHome()
+            }
         }
     }
         }

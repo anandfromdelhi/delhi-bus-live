@@ -713,6 +713,37 @@ data class ScheduledBusAlertDismissRequest(
 )
 
 @Serializable
+data class AppFeedbackQuotaDto(
+    @SerialName("daily_used") val dailyUsed: Int = 0,
+    @SerialName("daily_limit") val dailyLimit: Int = 2,
+    @SerialName("daily_remaining") val dailyRemaining: Int = 2,
+    @SerialName("monthly_used") val monthlyUsed: Int = 0,
+    @SerialName("monthly_limit") val monthlyLimit: Int = 5,
+    @SerialName("monthly_remaining") val monthlyRemaining: Int = 5,
+)
+
+@Serializable
+data class AppFeedbackQuotaResponse(
+    val ok: Boolean = false,
+    val quota: AppFeedbackQuotaDto = AppFeedbackQuotaDto(),
+)
+
+@Serializable
+data class AppFeedbackSubmitRequest(
+    @SerialName("user_id") val userId: String,
+    val name: String,
+    val email: String = "",
+    val phone: String = "",
+    val message: String,
+)
+
+@Serializable
+data class AppFeedbackSubmitResponse(
+    val ok: Boolean = false,
+    val quota: AppFeedbackQuotaDto = AppFeedbackQuotaDto(),
+)
+
+@Serializable
 data class SimpleOkResponse(
     val ok: Boolean = false,
 )
