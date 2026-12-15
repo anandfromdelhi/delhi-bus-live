@@ -1,6 +1,9 @@
 package com.cityzip.live.ui.journey
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -129,6 +132,32 @@ internal fun splitJourneyPolyline(
     return JourneySplitPolylines(passed = passed, remaining = remaining)
 }
 
+internal fun interpolateLatLonOnRoute(
+    route: JourneyRouteOptionDto,
+    targetDistM: Double,
+): Pair<Double, Double>? {
+    val pts = if (route.polyline.size >= 2) {
+        route.polyline.filter { !(it.lat == 0.0 && it.lon == 0.0) }
+            .map { Triple(it.lat, it.lon, it.distM) }
+    } else {
+        route.stops.filter { !(it.lat == 0.0 && it.lon == 0.0) }
+            .map { Triple(it.lat, it.lon, it.distanceFromOriginM) }
+    }
+    if (pts.isEmpty()) return null
+    if (targetDistM <= pts.first().third) return pts.first().first to pts.first().second
+    if (targetDistM >= pts.last().third) return pts.last().first to pts.last().second
+    for (i in 0 until pts.size - 1) {
+        val (lat0, lon0, d0) = pts[i]
+        val (lat1, lon1, d1) = pts[i + 1]
+        if (targetDistM <= d1) {
+            val span = (d1 - d0).coerceAtLeast(1e-3)
+            val t = ((targetDistM - d0) / span).coerceIn(0.0, 1.0)
+            return (lat0 + (lat1 - lat0) * t) to (lon0 + (lon1 - lon0) * t)
+        }
+    }
+    return pts.last().first to pts.last().second
+}
+
 internal fun resolveJourneyBusPosition(
     route: JourneyRouteOptionDto,
     estimate: JourneyEstimateSnapshot?,
@@ -206,11 +235,31 @@ fun DelhiJourneyMapView(
     val currentIdx = estimate?.currentStopIndex ?: 0
     val estimatedDistM = estimate?.estimatedDistM ?: 0.0
 
-    val splitLines = remember(route, estimatedDistM, currentIdx) {
-        splitJourneyPolyline(route, estimatedDistM, currentIdx)
+    val animatedDistAnim = remember(route.routeId) { Animatable(estimatedDistM.toFloat()) }
+    LaunchedEffect(estimatedDistM, route.routeId) {
+        val target = estimatedDistM.toFloat()
+        val delta = kotlin.math.abs(target - animatedDistAnim.value)
+        if (delta > 500f || delta < 0.25f) {
+            animatedDistAnim.snapTo(target)
+        } else {
+            animatedDistAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(durationMillis = 900, easing = LinearEasing),
+            )
+        }
     }
-    val busPos = remember(route, estimate) {
-        resolveJourneyBusPosition(route, estimate)
+    val smoothDistM = animatedDistAnim.value.toDouble()
+
+    val splitLines = remember(route, smoothDistM, currentIdx) {
+        splitJourneyPolyline(route, smoothDistM, currentIdx)
+    }
+    val busPos = remember(route, estimate, smoothDistM) {
+        if (estimate?.snappedLat != null && estimate.snappedLon != null) {
+            interpolateLatLonOnRoute(route, smoothDistM)
+                ?: resolveJourneyBusPosition(route, estimate)
+        } else {
+            resolveJourneyBusPosition(route, estimate)
+        }
     }
 
     val latestRoute by rememberUpdatedState(route)
@@ -228,7 +277,7 @@ fun DelhiJourneyMapView(
 
     fun apply3dNavCamera(map: MapLibreMap, animate: Boolean) {
         val pos = latestBusPos ?: return
-        val bearing = computeForwardBearingDeg(latestRoute, estimatedDistM, latestCurrentIdx)
+        val bearing = computeForwardBearingDeg(latestRoute, smoothDistM, latestCurrentIdx)
         fun move3d() {
             val topPad = (mapView.height * 0.42).coerceAtLeast(180.0)
             val camPos = CameraPosition.Builder()
@@ -549,12 +598,12 @@ fun DelhiJourneyMapView(
         }
     }
 
-    LaunchedEffect(is3dNavigation, busPos, estimatedDistM, mapLibreRef) {
+    LaunchedEffect(is3dNavigation, busPos, smoothDistM, mapLibreRef) {
         val map = mapLibreRef ?: return@LaunchedEffect
         map.uiSettings.isRotateGesturesEnabled = is3dNavigation
         map.uiSettings.isTiltGesturesEnabled = is3dNavigation
         if (is3dNavigation) {
-            apply3dNavCamera(map, animate = true)
+            apply3dNavCamera(map, animate = !was3dNavigation)
         } else if (was3dNavigation) {
             fitJourneyCamera(map, animate = true)
         }

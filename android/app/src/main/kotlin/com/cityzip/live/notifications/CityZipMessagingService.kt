@@ -30,6 +30,9 @@ class CityZipMessagingService : FirebaseMessagingService() {
         val stopsAway = data["stops_away"]?.toIntOrNull() ?: 1
         val etaMinutes = data["eta_minutes"]?.toIntOrNull() ?: 1
         val nearStopName = data["near_stop_name"].orEmpty()
+        val routeId = data["route_id"].orEmpty()
+        val vehicleId = data["vehicle_id"].orEmpty()
+        val stopId = data["stop_id"].orEmpty()
 
         BusAlarmNotifier.triggerScheduledBusAlarm(
             context = applicationContext,
@@ -39,6 +42,9 @@ class CityZipMessagingService : FirebaseMessagingService() {
             stopsAway = stopsAway,
             etaMinutes = etaMinutes,
             nearStopName = nearStopName,
+            routeId = routeId,
+            vehicleId = vehicleId,
+            stopId = stopId,
         )
     }
 }

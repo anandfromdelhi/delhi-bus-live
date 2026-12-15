@@ -213,6 +213,7 @@ class JourneyTrackingService : Service() {
     private var lastFreshGpsLat: Double? = null
     private var lastFreshGpsLon: Double? = null
     private var lastFreshGpsMs: Long = 0L
+    private var lastFreshGpsSpeedMps: Float? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -380,6 +381,7 @@ class JourneyTrackingService : Service() {
                         lastFreshGpsLat = loc.latitude
                         lastFreshGpsLon = loc.longitude
                         lastFreshGpsMs = now
+                        lastFreshGpsSpeedMps = if (loc.hasSpeed()) loc.speed.coerceAtLeast(0f) else null
                     }
                     val highConf = estimator.onGpsSample(
                         lat = loc.latitude,
@@ -421,6 +423,7 @@ class JourneyTrackingService : Service() {
         lastFreshGpsLat = null
         lastFreshGpsLon = null
         lastFreshGpsMs = 0L
+        lastFreshGpsSpeedMps = null
         acquireTrackingWakeLock()
         if (preserveProgress) {
             estimator.updateRoutePreservingProgress(route.stops, route.polyline)
@@ -511,12 +514,18 @@ class JourneyTrackingService : Service() {
                 }
 
                 val locEnabled = LocationHelper.isSystemLocationEnabled(applicationContext)
-                val snapshot = estimator.tick(
+                val rawSnapshot = estimator.tick(
                     nowMs = now,
                     isSystemLocationEnabled = locEnabled,
                     cellFetchCompleted = session.cellFetchCompleted,
                     hasRouteCellCoverage = session.routeServerTowerCount > 0,
                 )
+                val freshGpsSpeed = if (locEnabled && (now - lastFreshGpsMs) <= 8_000L) {
+                    lastFreshGpsSpeedMps
+                } else {
+                    null
+                }
+                val snapshot = rawSnapshot.copy(gpsSpeedMps = freshGpsSpeed)
 
                 val alerts = alertEvaluator.evaluate(
                     snapshot = snapshot,

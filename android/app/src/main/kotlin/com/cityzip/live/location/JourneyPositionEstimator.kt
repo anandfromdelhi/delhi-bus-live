@@ -29,6 +29,7 @@ data class JourneyEstimateSnapshot(
     val isDelayed: Boolean = false,
     val delayReason: String = "",
     val activeDoorSide: String? = null,
+    val gpsSpeedMps: Float? = null,
 )
 
 /**

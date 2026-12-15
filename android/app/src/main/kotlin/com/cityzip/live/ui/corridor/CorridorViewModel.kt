@@ -192,6 +192,7 @@ data class CorridorUiState(
     val nearbyCenterLon: Double? = null,
     val nearbyCenterLabel: String = "",
     val nearbyMapZoomedOut: Boolean = false,
+    val isViewportPanMode: Boolean = false,
     val nearbyRecenterSeq: Int = 0,
     val isLoadingNearbyBuses: Boolean = false,
     val nearbyBusesError: String? = null,
@@ -2302,37 +2303,55 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         val defaultLabel = lCtx().getString(R.string.nearby_center_default)
 
         if (!gpsAvailable) {
+            val lastGps = loadLastNearbyGps()
             _uiState.update {
                 it.copy(
                     step = AppStep.NEARBY_BUSES_MAP,
                     nearbyBusesRadiusM = 5000,
                     nearbyMapZoomedOut = false,
-                    nearbyCenterLat = 28.6329,
-                    nearbyCenterLon = 77.2196,
-                    nearbyCenterLabel = defaultLabel,
+                    isViewportPanMode = false,
+                    nearbyCenterLat = lastGps?.first ?: 28.6329,
+                    nearbyCenterLon = lastGps?.second ?: 77.2196,
+                    nearbyCenterLabel = if (lastGps != null) {
+                        lCtx().getString(R.string.nearby_center_last_gps)
+                    } else {
+                        defaultLabel
+                    },
                     nearbyBusesError = null,
                     selectedNearbyBus = null,
                     selectedNearbyBusDetails = null,
                 )
             }
             TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "nearby_buses"))
-            restartNearbyBusesPolling()
+            viewModelScope.launch {
+                applyNearbyLocationFallback()
+                _uiState.update {
+                    it.copy(
+                        nearbyBusesRadiusM = 5000,
+                        nearbyMapZoomedOut = false,
+                        isViewportPanMode = false,
+                        nearbyRecenterSeq = it.nearbyRecenterSeq + 1,
+                    )
+                }
+                restartNearbyBusesPolling()
+            }
             return
         }
 
-        val shouldFetchGps = st.nearbyCenterLat == null || st.nearbyCenterLabel == defaultLabel
-        val initLat = if (shouldFetchGps) st.gpsFix?.lat else st.nearbyCenterLat
-        val initLon = if (shouldFetchGps) st.gpsFix?.lon else st.nearbyCenterLon
-        val initLabel = if (shouldFetchGps) {
-            if (st.gpsFix != null) lCtx().getString(R.string.nearby_center_gps) else defaultLabel
-        } else {
-            st.nearbyCenterLabel.ifBlank { lCtx().getString(R.string.nearby_center_gps) }
+        val lastGps = loadLastNearbyGps()
+        val initLat = st.gpsFix?.lat ?: lastGps?.first
+        val initLon = st.gpsFix?.lon ?: lastGps?.second
+        val initLabel = when {
+            st.gpsFix != null -> lCtx().getString(R.string.nearby_center_gps)
+            lastGps != null -> lCtx().getString(R.string.nearby_center_last_gps)
+            else -> defaultLabel
         }
         _uiState.update {
             it.copy(
                 step = AppStep.NEARBY_BUSES_MAP,
                 nearbyBusesRadiusM = 5000,
                 nearbyMapZoomedOut = false,
+                isViewportPanMode = false,
                 nearbyCenterLat = initLat,
                 nearbyCenterLon = initLon,
                 nearbyCenterLabel = initLabel,
@@ -2342,11 +2361,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             )
         }
         TelemetryManager.trackEvent("tile_opened", mapOf("tile" to "nearby_buses"))
-        if (shouldFetchGps) {
-            fetchGpsAndLoadNearbyBuses()
-        } else {
-            restartNearbyBusesPolling()
-        }
+        fetchGpsAndLoadNearbyBuses()
     }
 
     private fun saveLastNearbyGps(lat: Double, lon: Double) {
@@ -2393,12 +2408,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             if (!LocationHelper.hasLocationPermission(ctx) || !LocationHelper.isSystemLocationEnabled(ctx)) {
+                applyNearbyLocationFallback()
                 _uiState.update {
                     it.copy(
                         isLoadingNearbyBuses = false,
-                        nearbyCenterLat = 28.6329,
-                        nearbyCenterLon = 77.2196,
-                        nearbyCenterLabel = lCtx().getString(R.string.nearby_center_default),
+                        nearbyBusesRadiusM = 5000,
+                        nearbyMapZoomedOut = false,
+                        isViewportPanMode = false,
+                        nearbyRecenterSeq = it.nearbyRecenterSeq + 1,
                     )
                 }
                 restartNearbyBusesPolling()
@@ -2413,18 +2430,20 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         gpsFix = fix,
                         nearbyBusesRadiusM = 5000,
                         nearbyMapZoomedOut = false,
+                        isViewportPanMode = false,
                         nearbyCenterLat = fix.lat,
                         nearbyCenterLon = fix.lon,
                         nearbyCenterLabel = lCtx().getString(R.string.nearby_center_gps),
                         nearbyRecenterSeq = it.nearbyRecenterSeq + 1,
                     )
                 }
-            } else if (_uiState.value.nearbyCenterLat == null) {
+            } else if (!_uiState.value.isViewportPanMode) {
                 applyNearbyLocationFallback()
                 _uiState.update {
                     it.copy(
                         nearbyBusesRadiusM = 5000,
                         nearbyMapZoomedOut = false,
+                        isViewportPanMode = false,
                         nearbyRecenterSeq = it.nearbyRecenterSeq + 1,
                     )
                 }
@@ -2438,15 +2457,20 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         centerLon: Double,
         radiusM: Int,
         isZoomedOut: Boolean,
+        userInitiated: Boolean = true,
     ) {
         val st = _uiState.value
         if (st.step != AppStep.NEARBY_BUSES_MAP) return
+        if (!userInitiated && !st.isViewportPanMode && !isZoomedOut) {
+            return
+        }
         if (isZoomedOut) {
             if (!st.nearbyMapZoomedOut || st.nearbyBuses.isNotEmpty()) {
                 nearbyBusesJob?.cancel()
                 _uiState.update {
                     it.copy(
                         nearbyMapZoomedOut = true,
+                        isViewportPanMode = it.isViewportPanMode || userInitiated,
                         nearbyBuses = emptyList(),
                         isLoadingNearbyBuses = false,
                         nearbyBusesError = null,
@@ -2472,13 +2496,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             lCtx().getString(R.string.nearby_center_panned)
         }
 
-        if (!wasZoomedOut && movedM < 200.0 && !radiusChanged) {
+        if (!wasZoomedOut && st.isViewportPanMode && movedM < 200.0 && !radiusChanged) {
             return
         }
 
         _uiState.update {
             it.copy(
                 nearbyMapZoomedOut = false,
+                isViewportPanMode = true,
                 nearbyCenterLat = centerLat,
                 nearbyCenterLon = centerLon,
                 nearbyCenterLabel = newLabel,
@@ -2746,6 +2771,30 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         }
         TelemetryManager.trackEvent("route_map_opened", mapOf("route" to bus.routeNumber, "vehicle_id" to bus.vehicleId))
         openRouteDetails(bus.routeId, targetStep = AppStep.ROUTE_MAP)
+    }
+
+    fun openScheduledAlertBusMap(routeId: String, vehicleId: String?, stopId: String?) {
+        if (routeId.isBlank()) return
+        loadMetroNetworkIfNeeded()
+        val focusedVid = vehicleId?.takeIf { it.isNotBlank() }
+        _uiState.update {
+            it.copy(
+                selectedBus = null,
+                busDetails = null,
+                busDetailsError = null,
+                focusedRouteMapVehicleId = focusedVid,
+                routeMapReturnStep = AppStep.HOME,
+            )
+        }
+        TelemetryManager.trackEvent(
+            "scheduled_alert_map_opened",
+            mapOf(
+                "route_id" to routeId,
+                "vehicle_id" to (focusedVid ?: ""),
+                "stop_id" to (stopId ?: ""),
+            ),
+        )
+        openRouteDetails(routeId, targetStep = AppStep.ROUTE_MAP)
     }
 
     fun refreshRouteMapNow() {

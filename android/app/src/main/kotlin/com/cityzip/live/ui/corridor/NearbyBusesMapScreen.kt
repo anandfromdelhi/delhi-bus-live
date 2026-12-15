@@ -115,7 +115,7 @@ fun NearbyBusesMapScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onRequestGps: () -> Unit,
-    onViewportChanged: (centerLat: Double, centerLon: Double, radiusM: Int, isZoomedOut: Boolean) -> Unit,
+    onViewportChanged: (centerLat: Double, centerLon: Double, radiusM: Int, isZoomedOut: Boolean, userInitiated: Boolean) -> Unit,
     onSelectFilter: (String) -> Unit,
     onBusClicked: (NearbyBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
@@ -204,8 +204,12 @@ fun NearbyBusesMapScreen(
     }
 
     var visibleBounds by remember { mutableStateOf<LatLngBounds?>(null) }
-    val visibleBuses = remember(filteredBuses, visibleBounds) {
-        filterNearbyBusesInBounds(filteredBuses, visibleBounds)
+    val visibleBuses = remember(filteredBuses, visibleBounds, state.isViewportPanMode) {
+        if (state.isViewportPanMode) {
+            filterNearbyBusesInBounds(filteredBuses, visibleBounds)
+        } else {
+            filteredBuses
+        }
     }
 
     val centerLat = state.nearbyCenterLat ?: state.gpsFix?.lat ?: 28.6329
@@ -229,6 +233,7 @@ fun NearbyBusesMapScreen(
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
     var loadedStyleUrl by remember { mutableStateOf<String?>(null) }
     var hasPlacedInitialCamera by remember { mutableStateOf(false) }
+    var pendingUserGesture by remember { mutableStateOf(false) }
     var lastHandledRecenterSeq by remember { mutableIntStateOf(state.nearbyRecenterSeq) }
     var lastBoundsMoveUpdateMs by remember { mutableStateOf(0L) }
 
@@ -549,6 +554,12 @@ fun NearbyBusesMapScreen(
                                 syncStyle(loadedStyle)
                             }
 
+                            map.addOnCameraMoveStartedListener { reason ->
+                                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                                    pendingUserGesture = true
+                                }
+                            }
+
                             map.addOnCameraMoveListener {
                                 val zoomNow = map.cameraPosition.zoom
                                 val nowZoomedOut = zoomNow < MIN_BUS_VISIBLE_ZOOM
@@ -564,6 +575,8 @@ fun NearbyBusesMapScreen(
 
                             map.addOnCameraIdleListener {
                                 if (!hasPlacedInitialCamera) return@addOnCameraIdleListener
+                                val userInitiated = pendingUserGesture
+                                pendingUserGesture = false
                                 val camPos = map.cameraPosition
                                 val target = camPos.target ?: return@addOnCameraIdleListener
                                 val zoomedOut = camPos.zoom < MIN_BUS_VISIBLE_ZOOM
@@ -588,6 +601,7 @@ fun NearbyBusesMapScreen(
                                     target.longitude,
                                     radiusM,
                                     zoomedOut,
+                                    userInitiated,
                                 )
                             }
 
@@ -643,6 +657,8 @@ fun NearbyBusesMapScreen(
                     Text(
                         text = if (effectiveZoomedOut) {
                             stringResource(R.string.nearby_zoom_in_to_see_buses)
+                        } else if (!state.isViewportPanMode) {
+                            stringResource(R.string.nearby_buses_count, visibleBuses.size, "5 km")
                         } else {
                             stringResource(R.string.nearby_buses_in_area, visibleBuses.size)
                         },
@@ -654,6 +670,45 @@ fun NearbyBusesMapScreen(
                             MaterialTheme.colorScheme.onSurface
                         },
                     )
+                }
+            }
+
+            if (state.isViewportPanMode) {
+                Surface(
+                    onClick = {
+                        handleGpsAction(forceFetchGps = true) {
+                            isZoomedOutLive = false
+                            val targetLat = state.gpsFix?.lat ?: centerLat
+                            val targetLon = state.gpsFix?.lon ?: centerLon
+                            mapLibreRef?.let { moveToFiveKmView(it, targetLat, targetLon, animate = true) }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MyLocation,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.nearby_recenter_5km),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
                 }
             }
 

@@ -541,10 +541,11 @@
     <string name="bubble_flash_dest_soon">अगला गंतव्य: %1$s</string>
     <string name="bubble_flash_left_sub">गंतव्य तक %1$d शेष</string>
     <string name="bubble_flash_change_sub">%1$s पर बदलें • %2$d शेष</string>
-    <string name="bubble_toggle_label">बबल</string>
+    <string name="bubble_toggle_label">फ्लोटिंग अलर्ट</string>
+    <string name="speedometer_unit_kmh">km/h</string>
     <string name="bubble_dismiss_hint">छिपाने के लिए यहाँ लाएँ</string>
-    <string name="dialog_overlay_perm_title">फ्लोटिंग अलर्ट बबल चालू करें</string>
-    <string name="dialog_overlay_perm_body">अन्य ऐप्स के ऊपर फ्लोटिंग बैज दिखाने के लिए "अन्य ऐप्स के ऊपर दिखाएँ" अनुमति दें ताकि हर स्टेशन/स्टॉप पर आपको अलर्ट मिल सके।</string>
+    <string name="dialog_overlay_perm_title">फ्लोटिंग अलर्ट की अनुमति दें</string>
+    <string name="dialog_overlay_perm_body">नेविगेशन के दौरान अन्य ऐप्स के ऊपर लाइव स्टॉप और आगमन अलर्ट दिखाने के लिए, CityZip को "अन्य ऐप्स के ऊपर दिखाएँ" अनुमति की आवश्यकता है।</string>
     <string name="btn_allow_overlay_settings">सेटिंग्स खोलें</string>
 
     <!-- Phase 4: Arrival Confirmation Prompt & Unified End Screen -->

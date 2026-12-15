@@ -141,8 +141,11 @@ class FloatingJourneyBubbleService : Service() {
 
     private fun renderState(state: FloatingBubbleState) {
         val lCtx = localizedFor()
-        badgeView?.text = state.routeBadge.ifBlank {
-            if (state.transitMode == TransitMode.METRO) "M" else "BUS"
+        if (state.transitMode == TransitMode.BUS) {
+            badgeView?.visibility = View.GONE
+        } else {
+            badgeView?.visibility = View.VISIBLE
+            badgeView?.text = state.routeBadge.ifBlank { "M" }
         }
         val compactText = if (state.stopsLeft <= 0) {
             lCtx.getString(R.string.bubble_pill_arriving, state.nextStopName)

@@ -327,6 +327,28 @@ fun JourneyTrackScreen(
                     }
 
                     Spacer(Modifier.width(6.dp))
+                    OutlinedButton(
+                        onClick = { showEndConfirmDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.btn_end_journey),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+
+                // Clean secondary quick-controls row (GPS/Cell mode + Floating alerts)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (session?.transitMode == TransitMode.BUS) {
                         val gpsPaused = session.isGpsPausedForCellOnly
                         Surface(
@@ -339,7 +361,7 @@ fun JourneyTrackScreen(
                             ),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -359,24 +381,10 @@ fun JourneyTrackScreen(
                                 )
                             }
                         }
-                        Spacer(Modifier.width(6.dp))
                     }
                     FloatingBubbleToggleChip(
                         onPreferenceChanged = onToggleFloatingBubblePref,
                     )
-                    Spacer(Modifier.width(6.dp))
-                    OutlinedButton(
-                        onClick = { showEndConfirmDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.btn_end_journey),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                 }
 
                 if (routeOptions.size > 1) {
@@ -607,40 +615,74 @@ fun JourneyTrackScreen(
                                     .fillMaxSize()
                                     .alpha(if (isLost) 0.32f else 1f),
                             )
-                            Surface(
-                                onClick = { is3dNavigation = !is3dNavigation },
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (is3dNavigation) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (is3dNavigation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                                shadowElevation = 4.dp,
+                            Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .padding(start = 16.dp, bottom = 42.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.Start,
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                if (is3dNavigation) {
+                                    val speedKmhText = estimate?.gpsSpeedMps?.let { mps ->
+                                        kotlin.math.round(mps * 3.6f).toInt().toString()
+                                    } ?: "--"
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        shadowElevation = 4.dp,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Text(
+                                                text = speedKmhText,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.speedometer_unit_kmh),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    onClick = { is3dNavigation = !is3dNavigation },
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = if (is3dNavigation) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (is3dNavigation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    ),
+                                    shadowElevation = 4.dp,
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Navigation,
-                                        contentDescription = null,
-                                        tint = if (is3dNavigation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.btn_3d_navigation),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (is3dNavigation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Navigation,
+                                            contentDescription = null,
+                                            tint = if (is3dNavigation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.btn_3d_navigation),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (is3dNavigation) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
                                 }
                             }
                             if (isLost) {

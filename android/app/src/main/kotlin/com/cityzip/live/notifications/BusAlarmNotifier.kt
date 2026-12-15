@@ -24,6 +24,9 @@ object BusAlarmNotifier {
     private const val CHANNEL_WATCH_ONGOING = "bus_watch_ongoing_v1"
     private const val CHANNEL_ID = "bus_arrivals_wakeup_v2"
     private const val CHANNEL_SCHEDULED_ALARM = "scheduled_bus_alarm_v1"
+    const val EXTRA_ALERT_ROUTE_ID = "extra_alert_route_id"
+    const val EXTRA_ALERT_VEHICLE_ID = "extra_alert_vehicle_id"
+    const val EXTRA_ALERT_STOP_ID = "extra_alert_stop_id"
 
     fun ensureChannel(context: Context) {
         val lCtx = context.localizedFor()
@@ -167,6 +170,9 @@ object BusAlarmNotifier {
         stopsAway: Int,
         etaMinutes: Int,
         nearStopName: String,
+        routeId: String = "",
+        vehicleId: String = "",
+        stopId: String = "",
     ) {
         val lCtx = context.localizedFor()
         ensureChannel(lCtx)
@@ -186,6 +192,11 @@ object BusAlarmNotifier {
             notifId,
             Intent(lCtx, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (routeId.isNotBlank()) {
+                    putExtra(EXTRA_ALERT_ROUTE_ID, routeId)
+                    putExtra(EXTRA_ALERT_VEHICLE_ID, vehicleId)
+                    putExtra(EXTRA_ALERT_STOP_ID, stopId)
+                }
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cityzip.live.feed.AppFeedManager
 import com.cityzip.live.feed.InAppUpdateHelper
+import com.cityzip.live.notifications.BusAlarmNotifier
 import com.cityzip.live.notifications.JourneyNotifier
 import com.cityzip.live.telemetry.TelemetryManager
 import com.cityzip.live.telemetry.TelemetrySyncWorker
@@ -45,7 +46,25 @@ import com.cityzip.live.ui.theme.CityZipTheme
 
 class MainActivity : ComponentActivity() {
   private var openJourneyToken by mutableStateOf(0)
+  private var openAlertMapToken by mutableStateOf(0)
+  private var pendingAlertRouteId by mutableStateOf<String?>(null)
+  private var pendingAlertVehicleId by mutableStateOf<String?>(null)
+  private var pendingAlertStopId by mutableStateOf<String?>(null)
   private lateinit var inAppUpdateHelper: InAppUpdateHelper
+
+  private fun consumeDeepLinkExtras(intent: Intent?) {
+    if (intent == null) return
+    if (intent.getBooleanExtra(JourneyNotifier.EXTRA_OPEN_JOURNEY, false)) {
+      openJourneyToken++
+    }
+    val alertRouteId = intent.getStringExtra(BusAlarmNotifier.EXTRA_ALERT_ROUTE_ID)
+    if (!alertRouteId.isNullOrBlank()) {
+      pendingAlertRouteId = alertRouteId
+      pendingAlertVehicleId = intent.getStringExtra(BusAlarmNotifier.EXTRA_ALERT_VEHICLE_ID)
+      pendingAlertStopId = intent.getStringExtra(BusAlarmNotifier.EXTRA_ALERT_STOP_ID)
+      openAlertMapToken++
+    }
+  }
 
   private val inAppUpdateLauncher = registerForActivityResult(
     ActivityResultContracts.StartIntentSenderForResult(),
@@ -56,9 +75,7 @@ class MainActivity : ComponentActivity() {
     inAppUpdateHelper = InAppUpdateHelper(this, inAppUpdateLauncher)
     AppFeedManager.ensureLoaded(applicationContext, DEFAULT_SERVER_URL)
     AppFeedManager.refreshIfStaleAsync(applicationContext, activeServerUrlOrDefault(), force = true)
-    if (intent?.getBooleanExtra(JourneyNotifier.EXTRA_OPEN_JOURNEY, false) == true) {
-      openJourneyToken++
-    }
+    consumeDeepLinkExtras(intent)
 
     enableEdgeToEdge()
     setContent {
@@ -79,6 +96,19 @@ class MainActivity : ComponentActivity() {
       LaunchedEffect(openJourneyToken) {
         if (openJourneyToken > 0) {
           corridorViewModel.resumeActiveJourney()
+        }
+      }
+      LaunchedEffect(openAlertMapToken) {
+        val routeId = pendingAlertRouteId
+        if (openAlertMapToken > 0 && !routeId.isNullOrBlank()) {
+          corridorViewModel.openScheduledAlertBusMap(
+            routeId = routeId,
+            vehicleId = pendingAlertVehicleId,
+            stopId = pendingAlertStopId,
+          )
+          pendingAlertRouteId = null
+          pendingAlertVehicleId = null
+          pendingAlertStopId = null
         }
       }
       LaunchedEffect(Unit) {
@@ -179,9 +209,7 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    if (intent.getBooleanExtra(JourneyNotifier.EXTRA_OPEN_JOURNEY, false)) {
-      openJourneyToken++
-    }
+    consumeDeepLinkExtras(intent)
   }
 
   override fun onResume() {

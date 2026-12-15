@@ -178,7 +178,8 @@ fun RouteMapScreen(
         } else {
             val focusedId = state.focusedRouteMapVehicleId
             val vehiclesToShow = if (focusedId != null) {
-                details.activeVehicles.filter { it.vehicleId == focusedId }
+                val matched = details.activeVehicles.filter { it.vehicleId == focusedId }
+                matched.ifEmpty { details.activeVehicles }
             } else {
                 details.activeVehicles
             }

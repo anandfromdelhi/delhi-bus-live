@@ -544,10 +544,11 @@
     <string name="bubble_flash_dest_soon">Destination next: %1$s</string>
     <string name="bubble_flash_left_sub">%1$d left till destination</string>
     <string name="bubble_flash_change_sub">Change to %1$s • %2$d left</string>
-    <string name="bubble_toggle_label">Bubble</string>
+    <string name="bubble_toggle_label">Floating alerts</string>
+    <string name="speedometer_unit_kmh">km/h</string>
     <string name="bubble_dismiss_hint">Drag here to hide bubble</string>
-    <string name="dialog_overlay_perm_title">Enable Floating Alert Bubble</string>
-    <string name="dialog_overlay_perm_body">Allow "Display over other apps" so CityZip can show a compact floating badge that flashes at each station or stop while you use other apps.</string>
+    <string name="dialog_overlay_perm_title">Allow Floating Alerts</string>
+    <string name="dialog_overlay_perm_body">To show live stop and arrival alerts on top of other apps while you navigate, CityZip needs permission to display over other apps.</string>
     <string name="btn_allow_overlay_settings">Allow in Settings</string>
 
     <!-- Phase 4: Arrival Confirmation Prompt & Unified End Screen -->
@@ -600,6 +601,7 @@
     <string name="nearby_zoom_in_to_see_buses">Zoom in to see buses</string>
     <string name="nearby_buses_in_area">%1$d live buses in area</string>
     <string name="nearby_center_panned">Selected Map Area</string>
+    <string name="nearby_recenter_5km">Recenter to 5 km</string>
     <string name="status_location_off_cell_blocked">Location off — turn on Location for GPS or Cell Tower tracking</string>
     <string name="btn_cell_only_mode">Cell Mode</string>
     <string name="btn_gps_active_mode">GPS On</string>

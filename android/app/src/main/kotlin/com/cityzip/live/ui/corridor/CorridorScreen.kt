@@ -841,7 +841,7 @@ fun CorridorScreen(
     onMetroRequestNearestGps: () -> Unit = {},
     onRefreshNearbyBuses: () -> Unit = {},
     onRequestNearbyGps: () -> Unit = {},
-    onNearbyViewportChanged: (Double, Double, Int, Boolean) -> Unit = { _, _, _, _ -> },
+    onNearbyViewportChanged: (Double, Double, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
     onSelectNearbyFilter: (String) -> Unit = {},
     onNearbyBusClick: (NearbyBusDto) -> Unit = {},
     onDismissNearbyBusDetails: () -> Unit = {},
