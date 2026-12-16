@@ -247,7 +247,7 @@
     <string name="settings_app">App</string>
     <string name="about_title">About App</string>
     <string name="about_sub">App description, icon &amp; purpose</string>
-    <string name="about_version">Version 1.2</string>
+    <string name="about_version">Version 1.3.0</string>
     <string name="about_developer">app developed by An@nD</string>
     <string name="about_desc_title">Description</string>
     <string name="about_desc_body">CityZip is a real-time public transit companion built for Delhi\'s bus network. Select your boarding stop and destination to see every approaching DTC, Electric, DEVI, and Cluster bus grouped cleanly by road corridor, inspect live stop-by-stop progress, and set arrival alerts before your bus reaches your stand.</string>

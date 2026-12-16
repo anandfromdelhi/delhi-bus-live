@@ -247,7 +247,7 @@
     <string name="settings_app">ऐप</string>
     <string name="about_title">ऐप के बारे में</string>
     <string name="about_sub">ऐप का विवरण, आइकन और उद्देश्य</string>
-    <string name="about_version">संस्करण 1.2</string>
+    <string name="about_version">संस्करण 1.3.0</string>
     <string name="about_developer">app developed by An@nD</string>
     <string name="about_desc_title">विवरण</string>
     <string name="about_desc_body">CityZip दिल्ली के बस नेटवर्क के लिए एक रीयल-टाइम यात्री साथी ऐप है। अपना बोर्डिंग स्टॉप और गंतव्य चुनें, रोड कॉरिडोर के हिसाब से सभी DTC, इलेक्ट्रिक, DEVI और क्लस्टर बसों को देखें, लाइव स्टॉप-दर-स्टॉप प्रगति ट्रैक करें, और अपने स्टॉप से पहले अलर्ट पाएं।</string>

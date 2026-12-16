@@ -99,6 +99,7 @@ state = AppState()
 _DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
 _CELL_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "cell_towers_dashboard.html"
 _METRO_LOCKS_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "metro_locks_dashboard.html"
+_PRIVACY_HTML_PATH = Path(__file__).resolve().parent / "privacy_policy.html"
 _IST = ZoneInfo("Asia/Kolkata")
 
 
@@ -1166,6 +1167,15 @@ async def metro_locks_dashboard(request: Request) -> Response:
         raise HTTPException(status_code=500, detail="Metro locks dashboard template missing.")
     html = await asyncio.to_thread(_METRO_LOCKS_DASHBOARD_HTML_PATH.read_text, encoding="utf-8")
     return HTMLResponse(content=html, status_code=200, headers=ADMIN_SECURITY_HEADERS)
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+@app.get("/privacy-policy", response_class=HTMLResponse)
+async def privacy_policy() -> Response:
+    if not _PRIVACY_HTML_PATH.is_file():
+        raise HTTPException(status_code=500, detail="Privacy policy template missing.")
+    html = await asyncio.to_thread(_PRIVACY_HTML_PATH.read_text, encoding="utf-8")
+    return HTMLResponse(content=html, status_code=200)
 
 
 @app.post("/admin/telemetry/login")

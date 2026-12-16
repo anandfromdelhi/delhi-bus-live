@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — CityZip</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #eab308;
+      --link: #2563eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --text: #f1f5f9;
+        --muted: #cbd5e1;
+        --border: #334155;
+        --accent: #facc15;
+        --link: #60a5fa;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 32px 28px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+    }
+    .badge {
+      display: inline-block;
+      background: #181b20;
+      color: #facc15;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      padding: 4px 10px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.85rem;
+      line-height: 1.25;
+    }
+    .effective {
+      color: var(--muted);
+      font-size: 0.95rem;
+      margin-bottom: 20px;
+    }
+    h2 {
+      margin-top: 28px;
+      margin-bottom: 10px;
+      font-size: 1.2rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+    }
+    ul {
+      padding-left: 20px;
+      margin: 10px 0;
+    }
+    li {
+      margin-bottom: 10px;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      background: rgba(148, 163, 184, 0.16);
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+    a {
+      color: var(--link);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <span class="badge">CZ • CityZip</span>
+    <h1>Privacy Policy — CityZip</h1>
+    <p class="effective"><strong>Effective Date:</strong> December 13, 2026</p>
+
+    <p>
+      CityZip ("the App") is an independent public transit companion for Delhi-NCR buses and Delhi Metro routes.
+      Your privacy is important to us, and the App is designed to collect as little data as possible.
+    </p>
+
+    <h2>1. Information We Access, Process &amp; Sync</h2>
+    <ul>
+      <li>
+        <strong>Approximate / Precise Location (Optional):</strong>
+        <ul>
+          <li>
+            When you search for nearby bus stops, nearby metro stations, view live buses near you, or fetch
+            post-journey exit-gate/feeder context (<code>/api/stops/end-context</code>), the App reads your device
+            coordinates to query our backend API (<code>https://130-210-17-147.sslip.io</code>).
+          </li>
+          <li>
+            When you explicitly start an active <strong>Live Journey</strong> (Bus or Metro via Route Navigation),
+            the App runs an Android foreground service (<code>location | dataSync | microphone</code>, with a persistent
+            ongoing notification and an in-app <strong>End</strong> control) that tracks your location while your screen
+            is locked or while using other apps to estimate stop-by-stop progress, deliver pre-arrival / interchange
+            alerts, and prompt before ending when you reach your destination.
+          </li>
+        </ul>
+      </li>
+      <li>
+        <strong>Cellular Tower Signals (Optional, During Journeys):</strong> When you grant Fine Location permission
+        and start a live Bus or Metro journey, the App reads nearby cellular serving-tower identifiers (MCC, MNC,
+        TAC/LAC, CID/NCI, radio network type, and signal strength in dBm—never your phone number, SIM serial, or IMSI)
+        to estimate route progress when GPS is unavailable (such as inside underground Metro tunnels). Aggregated,
+        anonymous cell-tower observations and centroids mapped to transit stop IDs (<code>&lt;stop_id&gt;</code> or
+        <code>metro:&lt;station_id&gt;</code>) are periodically synced to our backend
+        (<code>/api/cell-towers/upload</code>) to improve transit positioning for commuters.
+      </li>
+      <li>
+        <strong>Microphone for Metro Announcements (Optional, On-Device RAM Only):</strong> If you opt in to
+        <strong>Metro Announcement Listening</strong> after viewing the in-app disclosure and granting
+        <code>RECORD_AUDIO</code> permission during an active Metro journey, the App runs a two-stage on-device audio
+        pipeline (an acoustic speech-band pre-filter followed by a bundled offline Sherpa-ONNX Whisper-tiny speech model)
+        strictly in volatile device RAM to detect upcoming Metro stations, door-opening sides (<code>LEFT</code> /
+        <code>RIGHT</code>), interchanges, and delay announcements. <strong>Raw audio is never recorded, saved to device
+        storage, cached, or uploaded to any server.</strong> Listening stops automatically when you toggle
+        <strong>Mic</strong> off or end your Metro journey. Only anonymous, structured transit observations (Metro
+        <code>station_id</code>, line/headsign, <code>door_side</code>, optional delay flag, and recognition confidence)
+        may be uploaded (<code>/api/metro/observations/upload</code>) to improve station door-side and delay alerts.
+      </li>
+      <li>
+        <strong>Display Over Other Apps (Optional):</strong> If you enable the <strong>Floating Journey Alert
+        Bubble</strong> (<code>SYSTEM_ALERT_WINDOW</code>), the App draws a compact, draggable, dismissible pill over
+        other apps during an active Bus or Metro journey showing stops/stations remaining, ETA, next-stop arrival
+        flashes, door-side hints, and interchange warnings. No screen contents or touches from other apps are read,
+        logged, or transmitted.
+      </li>
+      <li>
+        <strong>Camera (Optional, On-Device Only):</strong> When you use the bus board or metro sign scanner, the App
+        requests Camera permission to run on-device optical character recognition (Google ML Kit). Camera frames are
+        processed strictly on your device and are never saved or uploaded.
+      </li>
+      <li>
+        <strong>Notifications &amp; Vibration (Optional):</strong> If you enable a bus arrival watch or live journey
+        alerts (<code>POST_NOTIFICATIONS</code>, <code>VIBRATE</code>), the App posts local progress notifications
+        (silent updates at regular stops, sound/vibration alerts for interchanges and final approaching stops, and an
+        arrival confirmation prompt).
+      </li>
+      <li>
+        <strong>Scheduled Bus Arrival Push Alerts (Optional, Firebase Cloud Messaging):</strong> If you schedule a
+        recurring or next-day bus arrival alert, CityZip registers an anonymous Firebase Cloud Messaging (FCM) device
+        push token paired with your local random installation UUID (<code>POST /api/push-token</code>) and your
+        selected route, stop, and time window (<code>POST /api/bus-alerts</code>). No Firebase Authentication,
+        Analytics, or Ad SDKs are used, and the push token is used solely to deliver your requested bus arrival alarms.
+      </li>
+      <li>
+        <strong>Anonymous Crash &amp; Usage Diagnostics:</strong> The App generates a random local installation UUID in
+        app preferences to report crash stack traces, non-fatal technical errors, device manufacturer/model, Android OS
+        version, and aggregated feature usage counts (without names, contacts, phone numbers, or accounts) to help
+        diagnose bugs and maintain reliability.
+      </li>
+      <li>
+        <strong>On-Device Preferences:</strong> Saved trips, frequent stops, language, theme
+        (<code>Light</code> / <code>Dark</code> / <code>System</code>), Metro map preferences (Schematic vs. 3D Delhi
+        Map), alert lead timing, and Floating Bubble / Mic opt-in toggles are stored locally in Android
+        <code>SharedPreferences</code>.
+      </li>
+    </ul>
+
+    <h2>2. Third-Party Services &amp; External App Links</h2>
+    <ul>
+      <li>
+        <strong>Map Tiles:</strong> Interactive maps are rendered using MapLibre with vector map tiles provided by
+        OpenFreeMap (based on OpenStreetMap data). Standard HTTPS requests for map tiles may expose your IP address to
+        the tile CDN.
+      </li>
+      <li>
+        <strong>In-App Announcements, Play Store Updates &amp; Sponsored Banners:</strong> On app launch, CityZip fetches
+        active transit announcements, optional promotional banners labeled <strong>Ads</strong>, and live business
+        contact text from our backend (<code>/api/app-feed</code>), and checks Google Play's In-App Updates API when
+        installed via Google Play. Sponsored banners record only anonymous, aggregate per-banner view/click totals (no
+        device identifiers or user profiles). Tapping an ad banner always displays a confirmation prompt before leaving
+        CityZip to an external website or third-party app listing.
+      </li>
+      <li>
+        <strong>Ride-Hailing &amp; Navigation Handoffs (Optional User-Initiated Actions):</strong> On the post-journey
+        End Screen, tapping <strong>Rapido</strong>, <strong>Uber</strong>, <strong>Ola</strong>, or
+        <strong>Navigate to Exit Gate</strong> checks package visibility for the selected ride-hailing app
+        (<code>com.rapido.passenger</code>, <code>com.ubercab</code>, <code>com.olacabs.customer</code> declared in
+        <code>&lt;queries&gt;</code>) or Google Maps and opens a standard deep link passing your destination / selected
+        exit-gate coordinates only when you tap that button. CityZip receives no account, payment, or trip data back
+        from those third-party apps.
+      </li>
+    </ul>
+
+    <h2>3. Information We Do Not Collect</h2>
+    <ul>
+      <li>No user accounts, logins, sign-ups, names, phone numbers, email addresses, or contacts.</li>
+      <li>No storage or server upload of microphone recordings or camera images.</li>
+      <li>No third-party advertising SDKs, Google Advertising IDs, or cross-app behavioral ad tracking.</li>
+      <li>No sale or sharing of personal data with advertisers or data brokers.</li>
+    </ul>
+
+    <h2>4. Data Retention &amp; User Controls</h2>
+    <ul>
+      <li>
+        You can deny or revoke Location, Microphone, Overlay, Camera, or Notification permissions at any time in
+        Android System Settings, or pause live Mic listening and Floating Bubbles anytime inside the App.
+      </li>
+      <li>
+        Local preferences and history stored on-device can be erased by clearing App storage or uninstalling CityZip.
+      </li>
+      <li>
+        Crowdsourced cellular centroids and Metro door-side/delay votes uploaded to the backend contain only anonymous
+        transit stop IDs and hardware-free aggregate counts, with no user or device identity attached.
+      </li>
+    </ul>
+
+    <h2>5. Data Source &amp; Disclaimer</h2>
+    <p>
+      CityZip is <strong>not</strong> affiliated with, endorsed by, or operated by Delhi Transport Corporation (DTC),
+      DIMTS, Delhi Metro Rail Corporation (DMRC), the Government of NCT of Delhi, Rapido, Uber, or Ola. Public transit
+      schedules, stops, and real-time bus positions are sourced from Delhi Open Transit Data (OTD) and open GTFS
+      datasets.
+    </p>
+
+    <h2>6. Contact</h2>
+    <p>For privacy questions, data inquiries, or deletion requests, please contact:</p>
+    <ul>
+      <li><strong>Email:</strong> <a href="mailto:mahalaxmiagencydelhi@gmail.com">mahalaxmiagencydelhi@gmail.com</a></li>
+      <li>
+        <strong>GitHub Issues:</strong>
+        <a href="https://github.com/anandfromdelhi/delhi-bus-live/issues" target="_blank" rel="noopener noreferrer">
+          https://github.com/anandfromdelhi/delhi-bus-live/issues
+        </a>
+      </li>
+    </ul>
+  </main>
+</body>
+</html>
