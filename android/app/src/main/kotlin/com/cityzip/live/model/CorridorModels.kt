@@ -680,7 +680,7 @@ data class ScheduledBusAlertDto(
 @Serializable
 data class ScheduledBusAlertsResponse(
     val alerts: List<ScheduledBusAlertDto> = emptyList(),
-    @SerialName("max_active") val maxActive: Int = 2,
+    @SerialName("max_active") val maxActive: Int = 10,
 )
 
 @Serializable

@@ -576,7 +576,7 @@ fun ScheduleBusAlertScreen(
             item {
                 if (limitReached) {
                     Text(
-                        text = stringResource(R.string.sched_limit_reached),
+                        text = stringResource(R.string.sched_limit_reached, state.scheduledAlertsMaxActive),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )

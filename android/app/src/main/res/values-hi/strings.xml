@@ -626,6 +626,6 @@
     <string name="sched_stop_after_first">पहली बस के बाद बंद</string>
     <string name="sched_save_btn">बस अलर्ट सेव करें</string>
     <string name="sched_saved_list_title">आपके शेड्यूल अलर्ट (%1$d/%2$d)</string>
-    <string name="sched_limit_reached">प्रति डिवाइस अधिकतम 2 सक्रिय अलर्ट। नीचे से किसी एक को हटाएँ या रोकें।</string>
+    <string name="sched_limit_reached">प्रति डिवाइस अधिकतम %1$d सक्रिय अलर्ट। नीचे से किसी एक को हटाएँ या रोकें।</string>
     <string name="sched_empty_list">अभी कोई शेड्यूल अलर्ट नहीं है।</string>
 </resources>

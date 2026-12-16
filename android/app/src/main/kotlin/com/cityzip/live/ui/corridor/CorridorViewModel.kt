@@ -209,7 +209,7 @@ data class CorridorUiState(
     val routeDetailsError: String? = null,
     // Scheduled Bus Arrival Push Alerts
     val scheduledAlerts: List<ScheduledBusAlertDto> = emptyList(),
-    val scheduledAlertsMaxActive: Int = 2,
+    val scheduledAlertsMaxActive: Int = 10,
     val isLoadingScheduledAlerts: Boolean = false,
     val isSavingScheduledAlert: Boolean = false,
     val scheduledAlertError: String? = null,
@@ -2169,6 +2169,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             var lastStopFetchLat = 0.0
             var lastStopFetchLon = 0.0
             var lastStopFetchMs = 0L
+            var lastStopFetchAttemptMs = 0L
 
             delay(5_000L)
             while (isActive) {
@@ -2182,7 +2183,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                         } else {
                             JourneyPositionEstimator.approxDistM(lastStopFetchLat, lastStopFetchLon, fix.lat, fix.lon)
                         }
-                        if (movedFromCache > 400.0 || (nowMs - lastStopFetchMs) > 180_000L) {
+                        val attemptCooldownOk = (nowMs - lastStopFetchAttemptMs) > 120_000L
+                        if (attemptCooldownOk && (movedFromCache > 400.0 || (nowMs - lastStopFetchMs) > 180_000L)) {
+                            lastStopFetchAttemptMs = nowMs
                             runCatching {
                                 api.nearbyStops(
                                     baseUrl = _uiState.value.serverUrl,
@@ -2190,6 +2193,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
                                     lon = fix.lon,
                                     radiusM = 1_200.0,
                                     limit = 30,
+                                    reportErrors = false,
                                 ).stops
                             }.onSuccess { stops ->
                                 cachedStops = stops

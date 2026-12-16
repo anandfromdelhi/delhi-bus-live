@@ -73,16 +73,32 @@ def test_bus_alert_validation_limit_and_matching(tmp_path: Path) -> None:
             now_ist=now_mon,
         )
 
-        # Max 2 active alerts per device
-        try:
+        # Max 10 active alerts per device
+        for extra_idx in range(8):
             repo.create_alert(
-                ScheduledAlertCreateIn("user-uuid-1234", "R962", "s2", "ALL_WEEK", 600, 630, 1, False),
+                ScheduledAlertCreateIn(
+                    "user-uuid-1234",
+                    "R962",
+                    "s4",
+                    "ALL_WEEK",
+                    600 + extra_idx * 10,
+                    630 + extra_idx * 10,
+                    1,
+                    False,
+                ),
                 idx,
                 now_ist=now_mon,
             )
-            assert False, "Expected ValueError for > 2 active alerts"
+
+        try:
+            repo.create_alert(
+                ScheduledAlertCreateIn("user-uuid-1234", "R962", "s2", "ALL_WEEK", 700, 730, 1, False),
+                idx,
+                now_ist=now_mon,
+            )
+            assert False, "Expected ValueError for > 10 active alerts"
         except ValueError as exc:
-            assert "Maximum 2" in str(exc)
+            assert "Maximum 10" in str(exc)
 
         # Evaluate on Tuesday 08:25 IST (505 min) with bus at s2 (dist 500m -> 2 stops from s4, 1 stop from s3)
         tue_0825 = datetime(2026, 12, 15, 8, 25, tzinfo=_IST)
@@ -149,7 +165,7 @@ def test_bus_alerts_http_endpoints(tmp_path: Path) -> None:
         lst = client.get("/api/bus-alerts?user_id=user-http-1234")
         assert lst.status_code == 200
         assert len(lst.json()["alerts"]) == 1
-        assert lst.json()["max_active"] == 2
+        assert lst.json()["max_active"] == 10
 
         dis = client.post(f"/api/bus-alerts/{aid}/dismiss-today", json={"user_id": "user-http-1234"})
         assert dis.status_code == 200

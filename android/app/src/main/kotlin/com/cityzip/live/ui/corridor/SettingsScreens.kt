@@ -147,7 +147,7 @@ fun SettingsScreen(
     defaultDelhiMap3dNav: Boolean = true,
     preArrivalAlertLeadSec: Int = 35,
     scheduledAlerts: List<ScheduledBusAlertDto> = emptyList(),
-    scheduledAlertsMaxActive: Int = 2,
+    scheduledAlertsMaxActive: Int = 10,
     isLoadingScheduledAlerts: Boolean = false,
     onRefreshScheduledAlerts: () -> Unit = {},
     onToggleScheduledAlert: (Long, Boolean) -> Unit = { _, _ -> },

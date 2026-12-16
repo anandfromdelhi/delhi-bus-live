@@ -630,6 +630,6 @@
     <string name="sched_stop_after_first">Stop after 1st</string>
     <string name="sched_save_btn">Save Bus Alert</string>
     <string name="sched_saved_list_title">Your Scheduled Alerts (%1$d/%2$d)</string>
-    <string name="sched_limit_reached">Max 2 active alerts per device. Delete or pause one below.</string>
+    <string name="sched_limit_reached">Max %1$d active alerts per device. Delete or pause one below.</string>
     <string name="sched_empty_list">No scheduled alerts yet.</string>
 </resources>

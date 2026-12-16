@@ -46,6 +46,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -63,10 +64,12 @@ class CityZipApiClient {
         private set
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .pingInterval(25, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(5, 30, TimeUnit.SECONDS))
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -190,6 +193,7 @@ class CityZipApiClient {
         lon: Double,
         radiusM: Double = 5000.0,
         limit: Int = 45,
+        reportErrors: Boolean = true,
     ): NearbyStopsResponse {
         val url = buildUrl(baseUrl, "api/stops/nearby") {
             addQueryParameter("lat", lat.toString())
@@ -197,7 +201,7 @@ class CityZipApiClient {
             addQueryParameter("radius_m", radiusM.toString())
             addQueryParameter("limit", limit.toString())
         }
-        return executeGet(url)
+        return executeGet(url, reportErrors = reportErrors)
     }
 
     suspend fun suggestInterchanges(
@@ -501,7 +505,10 @@ class CityZipApiClient {
             .toString()
     }
 
-    private suspend inline fun <reified T> executeGet(url: String): T = withContext(Dispatchers.IO) {
+    private suspend inline fun <reified T> executeGet(
+        url: String,
+        reportErrors: Boolean = true,
+    ): T = withContext(Dispatchers.IO) {
         val reqBuilder = Request.Builder().url(url).get()
         TelemetryManager.installIdOrNull()?.let { id ->
             reqBuilder.header("X-Install-Id", id)
@@ -513,7 +520,7 @@ class CityZipApiClient {
                 return@withContext client.newCall(req).execute().use { resp ->
                     val bodyStr = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        if (resp.code >= 500) {
+                        if (reportErrors && resp.code >= 500) {
                             TelemetryManager.recordNonFatal(
                                 errorType = "ApiHttp${resp.code}",
                                 errorMessage = "GET ${req.url.encodedPath} -> HTTP ${resp.code}: ${bodyStr.take(200)}",
@@ -528,12 +535,14 @@ class CityZipApiClient {
                     json.decodeFromString<T>(bodyStr)
                 }
             } catch (e: SerializationException) {
-                TelemetryManager.recordNonFatal(
-                    errorType = "ApiJsonParseError",
-                    errorMessage = "GET ${req.url.encodedPath}: ${e.message.orEmpty()}",
-                    throwable = e,
-                    contextMap = mapOf("path" to req.url.encodedPath),
-                )
+                if (reportErrors) {
+                    TelemetryManager.recordNonFatal(
+                        errorType = "ApiJsonParseError",
+                        errorMessage = "GET ${req.url.encodedPath}: ${e.message.orEmpty()}",
+                        throwable = e,
+                        contextMap = mapOf("path" to req.url.encodedPath),
+                    )
+                }
                 throw e
             } catch (e: SocketTimeoutException) {
                 if (attempt == 0) {
@@ -541,12 +550,14 @@ class CityZipApiClient {
                     kotlinx.coroutines.delay(400L)
                     continue
                 }
-                TelemetryManager.recordNonFatal(
-                    errorType = "ApiTimeout",
-                    errorMessage = "GET ${req.url.encodedPath} timed out",
-                    throwable = e,
-                    contextMap = mapOf("path" to req.url.encodedPath),
-                )
+                if (reportErrors) {
+                    TelemetryManager.recordNonFatal(
+                        errorType = "ApiTimeout",
+                        errorMessage = "GET ${req.url.encodedPath} timed out",
+                        throwable = e,
+                        contextMap = mapOf("path" to req.url.encodedPath),
+                    )
+                }
                 throw e
             }
         }

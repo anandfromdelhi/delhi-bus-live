@@ -39,7 +39,11 @@ from backend.app_feed import (
     AppFeedRepository,
 )
 from backend.app_feedback import AppFeedbackRepository, FeedbackRateLimitError
-from backend.bus_alerts import BusAlertRepository, ScheduledAlertCreateIn
+from backend.bus_alerts import (
+    MAX_ACTIVE_ALERTS_PER_USER,
+    BusAlertRepository,
+    ScheduledAlertCreateIn,
+)
 from backend.cell_towers import CellTowerPayload, CellTowerRepository, parse_cell_key
 from backend.config import load_settings
 from backend.fcm_sender import FcmPushSender
@@ -1751,7 +1755,7 @@ async def list_bus_alerts(user_id: str = Query(..., min_length=8, max_length=64)
         al["live_bus_count"] = len(tracker.vehicles_by_route.get(al["route_id"], [])) if tracker else 0
     return {
         "alerts": alerts,
-        "max_active": 2,
+        "max_active": MAX_ACTIVE_ALERTS_PER_USER,
     }
 
 

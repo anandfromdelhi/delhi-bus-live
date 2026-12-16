@@ -19,7 +19,7 @@ from backend.realtime import LiveVehicle
 logger = logging.getLogger(__name__)
 
 _IST = ZoneInfo("Asia/Kolkata")
-MAX_ACTIVE_ALERTS_PER_USER = 2
+MAX_ACTIVE_ALERTS_PER_USER = 10
 MAX_WINDOW_MINUTES = 60
 MIN_STOPS_BEFORE = 1
 MAX_STOPS_BEFORE = 5
@@ -487,7 +487,7 @@ class BusAlertRepository:
         now_ms = int(time.time() * 1000)
         with self._lock:
             if is_active:
-                # Verify user won't exceed max 2 active alerts
+                # Verify user won't exceed max active alerts
                 if self._is_postgres:
                     def _check_and_enable(conn: Any) -> bool:
                         with conn.cursor() as cur:
