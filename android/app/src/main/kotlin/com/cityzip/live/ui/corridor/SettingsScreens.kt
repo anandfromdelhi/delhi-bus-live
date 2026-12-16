@@ -136,7 +136,7 @@ private enum class SettingsSubScreen { MAIN, ADVERTISE_INFO, NOTIFICATION_HISTOR
 @Composable
 fun SettingsScreen(
     themeMode: AppThemeMode,
-    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     journeyAlertMode: JourneyAlertMode,
     useExpectedBusLocation: Boolean,
     defaultTrackViewMode: LiveTrackViewMode,

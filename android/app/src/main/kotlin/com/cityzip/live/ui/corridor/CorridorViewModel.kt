@@ -142,8 +142,8 @@ data class CorridorUiState(
     val errorMessage: String? = null,
     val lastUpdatedLabel: String = "",
     val lastPollWallMs: Long = 0L,
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
+    val appLanguage: AppLanguage = AppLanguage.ENGLISH,
     val journeyAlertMode: JourneyAlertMode = JourneyAlertMode.ALERT_EVERY_STOP,
     val useExpectedBusLocation: Boolean = true,
     val defaultTrackViewMode: LiveTrackViewMode = LiveTrackViewMode.ROAD,
@@ -343,13 +343,13 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun resolveThemeMode(): AppThemeMode {
-        val raw = prefs.getString(KEY_THEME_MODE, null) ?: return AppThemeMode.SYSTEM
-        return runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.SYSTEM)
+        val raw = prefs.getString(KEY_THEME_MODE, null) ?: return AppThemeMode.LIGHT
+        return runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.LIGHT)
     }
 
     private fun resolveAppLanguage(): AppLanguage {
-        val raw = prefs.getString(KEY_APP_LANGUAGE, null) ?: return AppLanguage.SYSTEM
-        return runCatching { AppLanguage.valueOf(raw) }.getOrDefault(AppLanguage.SYSTEM)
+        val raw = prefs.getString(KEY_APP_LANGUAGE, null) ?: return AppLanguage.ENGLISH
+        return runCatching { AppLanguage.valueOf(raw) }.getOrDefault(AppLanguage.ENGLISH)
     }
 
     private fun lCtx(): Context = getApplication<Application>().localizedFor(_uiState.value.appLanguage)

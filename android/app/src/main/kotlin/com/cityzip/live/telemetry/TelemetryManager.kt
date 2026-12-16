@@ -59,10 +59,10 @@ object TelemetryManager {
     private var currentScreen: String = "STARTUP"
 
     @Volatile
-    private var currentLanguage: String = "SYSTEM"
+    private var currentLanguage: String = "ENGLISH"
 
     @Volatile
-    private var currentTheme: String = "SYSTEM"
+    private var currentTheme: String = "LIGHT"
 
     @Volatile
     private var currentViewMode: String = "ROAD"
@@ -83,8 +83,8 @@ object TelemetryManager {
                 prefs.edit().putString(KEY_INSTALL_ID, created).apply()
                 created
             }
-            currentLanguage = prefs.getString(KEY_APP_LANGUAGE, "SYSTEM") ?: "SYSTEM"
-            currentTheme = prefs.getString(KEY_THEME_MODE, "SYSTEM") ?: "SYSTEM"
+            currentLanguage = prefs.getString(KEY_APP_LANGUAGE, "ENGLISH") ?: "ENGLISH"
+            currentTheme = prefs.getString(KEY_THEME_MODE, "LIGHT") ?: "LIGHT"
             currentViewMode = prefs.getString(KEY_VIEW_MODE, "ROAD") ?: "ROAD"
 
             val pkgInfo = app.packageManager.getPackageInfo(app.packageName, 0)

@@ -12,8 +12,8 @@ data class TelemetryInstallProfileDto(
     @SerialName("os_release") val osRelease: String = "",
     @SerialName("device_manufacturer") val deviceManufacturer: String = "",
     @SerialName("device_model") val deviceModel: String = "",
-    @SerialName("app_language") val appLanguage: String = "SYSTEM",
-    @SerialName("theme_mode") val themeMode: String = "SYSTEM",
+    @SerialName("app_language") val appLanguage: String = "ENGLISH",
+    @SerialName("theme_mode") val themeMode: String = "LIGHT",
     @SerialName("view_mode") val viewMode: String = "ROAD",
 )
 
@@ -22,7 +22,7 @@ data class TelemetryEventDto(
     @SerialName("client_ts_ms") val clientTsMs: Long,
     @SerialName("session_id") val sessionId: String,
     @SerialName("event_name") val eventName: String,
-    @SerialName("app_language") val appLanguage: String = "SYSTEM",
+    @SerialName("app_language") val appLanguage: String = "ENGLISH",
     val properties: Map<String, String> = emptyMap(),
 )
 

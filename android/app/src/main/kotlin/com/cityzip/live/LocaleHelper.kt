@@ -14,8 +14,8 @@ internal const val KEY_APP_LANGUAGE = "app_language_v1"
 
 internal fun resolveSavedAppLanguage(context: Context): AppLanguage {
     val prefs = context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
-    val raw = prefs.getString(KEY_APP_LANGUAGE, null) ?: return AppLanguage.SYSTEM
-    return runCatching { AppLanguage.valueOf(raw) }.getOrDefault(AppLanguage.SYSTEM)
+    val raw = prefs.getString(KEY_APP_LANGUAGE, null) ?: return AppLanguage.ENGLISH
+    return runCatching { AppLanguage.valueOf(raw) }.getOrDefault(AppLanguage.ENGLISH)
 }
 
 internal fun Context.localizedFor(language: AppLanguage = resolveSavedAppLanguage(this)): Context {
