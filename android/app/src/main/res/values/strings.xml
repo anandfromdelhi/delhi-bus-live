@@ -130,8 +130,12 @@
     <string name="alarm_active_btn">Alarm active • alerts 1 stop earlier (even locked)</string>
     <string name="alarm_set_btn">Alert me 1 stop before my stop (works if locked)</string>
     <string name="btn_map_short">Map</string>
-    <string name="btn_alert_short">Stop Alert</string>
+    <string name="btn_alert_short">Alert</string>
     <string name="btn_alert_active_short">Alert On</string>
+    <string name="bus_alert_lead_title">Alert before arrival</string>
+    <string name="bus_alert_lead_subtitle">Choose how many stops before %1$s to alert you:</string>
+    <string name="bus_alert_lead_option_one">1 stop before</string>
+    <string name="bus_alert_lead_option_many">%1$d stops before</string>
     <string name="eta_approx_min">~%1$d min</string>
     <string name="arriving_now_short">Arriving now</string>
     <string name="eta_clock_dist_fmt">%1$s • %2$s km</string>
@@ -209,6 +213,8 @@
     <string name="dialog_journey_alerts_no_stops">No upcoming stops left.</string>
     <string name="journey_dest_reached">Destination Reached!</string>
     <string name="journey_ended">Journey Ended</string>
+    <string name="journey_arrived_hero">ARRIVED</string>
+    <string name="journey_ended_hero">TRIP ENDED</string>
     <string name="metric_duration">Duration</string>
     <string name="metric_distance_tracked">Distance tracked</string>
     <string name="metric_stops_covered">Stops covered</string>
@@ -219,6 +225,11 @@
 
     <!-- Settings & About -->
     <string name="settings_title">Settings</string>
+    <string name="settings_group_nav">Navigation &amp; Live Tracking</string>
+    <string name="settings_group_alerts">Alerts &amp; Schedules</string>
+    <string name="settings_group_general">General &amp; Appearance</string>
+    <string name="settings_group_notifications">Notifications</string>
+    <string name="settings_group_about">About &amp; Partner</string>
     <string name="settings_language">Language</string>
     <string name="lang_system_title">System Default</string>
     <string name="lang_system_sub">Match your phone language</string>

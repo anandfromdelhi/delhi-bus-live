@@ -11,6 +11,7 @@ import com.cityzip.live.model.MetroSchematicStationDto
 import com.cityzip.live.ui.corridor.buildAlphabeticalSections
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -156,6 +157,36 @@ class MetroHelpersTest {
         assertTrue(pos != null)
         assertEquals(500f, pos!!.first, 1.0f)
         assertEquals(300f, pos.second, 5.0f)
+    }
+
+    @Test
+    fun metroRouteToJourneyRouteOption_doesNotMarkPassThroughInterchangeStationAsTransfer() {
+        val route = MetroJourneyRouteOptionDto(
+            routeId = "direct",
+            tag = "Fastest",
+            totalMinutes = 10,
+            stopsCount = 3,
+            interchangesCount = 0,
+            legs = listOf(
+                MetroJourneyLegDto(
+                    kind = "METRO",
+                    lineKey = "YELLOW",
+                    lineName = "Yellow Line",
+                    colorHex = "#EAB308",
+                    directionHeadsign = "Towards Gurugram",
+                    stops = listOf(
+                        MetroJourneyStopDto("8", "Kashmere Gate", 28.6679, 77.2280, x = 500.0, y = 200.0, isInterchange = true),
+                        MetroJourneyStopDto("50", "Rajiv Chowk", 28.6329, 77.2196, x = 500.0, y = 400.0, isInterchange = true),
+                        MetroJourneyStopDto("52", "Patel Chowk", 28.6229, 77.2138, x = 500.0, y = 450.0, isInterchange = false),
+                    ),
+                ),
+            ),
+        )
+        val unified = metroRouteToJourneyRouteOption(route)
+        assertEquals(3, unified.stops.size)
+        assertFalse(unified.stops[0].isInterchange)
+        assertFalse(unified.stops[1].isInterchange)
+        assertFalse(unified.stops[2].isInterchange)
     }
 
     @Test

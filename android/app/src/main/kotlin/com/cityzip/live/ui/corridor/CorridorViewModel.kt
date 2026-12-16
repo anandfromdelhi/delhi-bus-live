@@ -1167,13 +1167,14 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         restartPolling()
     }
 
-    fun toggleBusAlarm(bus: ApproachingBusDto) {
+    fun toggleBusAlarm(bus: ApproachingBusDto, leadStops: Int = 1) {
         val state = _uiState.value
         val current = state.watchedAlarm
         if (current != null && current.vehicleId == bus.vehicleId) {
             clearWatchedAlarm()
             return
         }
+        val clampedLead = leadStops.coerceIn(1, 3)
         val origin = state.corridors?.origin ?: state.selectedOriginStop
         val targetName = origin?.name ?: lCtx().getString(R.string.default_your_bus_stop)
         val alarm = WatchedBusAlarm(
@@ -1181,6 +1182,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             routeId = bus.routeId,
             routeNumber = bus.routeNumber,
             targetStopName = targetName,
+            leadStops = clampedLead,
             triggered = false,
         )
         val ctx = getApplication<Application>()
@@ -1190,9 +1192,9 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
             it.routeId == bus.routeId && it.vehicle?.vehicleId == bus.vehicleId
         }
         val eval = if (loadedDetails != null) {
-            evaluateBusDetailsForAlarm(loadedDetails, state.useExpectedBusLocation)
+            evaluateBusDetailsForAlarm(loadedDetails, state.useExpectedBusLocation, clampedLead)
         } else {
-            evaluateCorridorBusForAlarm(bus, state.useExpectedBusLocation)
+            evaluateCorridorBusForAlarm(bus, state.useExpectedBusLocation, clampedLead)
         }
 
         BusWatchBridge.startWatching(
@@ -1464,7 +1466,7 @@ class CorridorViewModel(application: Application) : AndroidViewModel(application
         val match = resp.corridors
             .flatMap { it.approachingBuses }
             .firstOrNull { it.vehicleId == alarm.vehicleId } ?: return
-        val eval = evaluateCorridorBusForAlarm(match, _uiState.value.useExpectedBusLocation)
+        val eval = evaluateCorridorBusForAlarm(match, _uiState.value.useExpectedBusLocation, alarm.leadStops)
         if (eval.shouldTrigger) {
             fireAlarmIfNeeded(alarm, match)
         }

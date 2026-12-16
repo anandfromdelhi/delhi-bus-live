@@ -96,6 +96,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -622,10 +623,16 @@ fun JourneyTrackScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 horizontalAlignment = Alignment.Start,
                             ) {
-                                if (is3dNavigation) {
-                                    val speedKmhText = estimate?.gpsSpeedMps?.let { mps ->
-                                        kotlin.math.round(mps * 3.6f).toInt().toString()
-                                    } ?: "--"
+                                val gpsSpeedMps = if (
+                                    is3dNavigation &&
+                                    estimate?.source == JourneyPositionSource.GPS
+                                ) {
+                                    estimate.gpsSpeedMps
+                                } else {
+                                    null
+                                }
+                                if (gpsSpeedMps != null) {
+                                    val speedKmhText = kotlin.math.round(gpsSpeedMps * 3.6f).toInt().toString()
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
                                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -1671,59 +1678,121 @@ fun JourneyEndScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Icon(
-                imageVector = if (summary.arrivedAtDestination) Icons.Filled.CheckCircle else Icons.Filled.Flag,
-                contentDescription = null,
-                tint = DeepGreenAccent,
-                modifier = Modifier.size(56.dp),
-            )
-            Text(
-                text = stringResource(
-                    if (summary.arrivedAtDestination) R.string.journey_dest_reached else R.string.journey_ended
-                ),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            val arrived = summary.arrivedAtDestination
+            val heroGradient = if (arrived) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        DeepGreenAccent.copy(alpha = 0.20f),
+                        Celadon.copy(alpha = 0.32f),
+                    ),
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    ),
+                )
+            }
+            val heroBorderColor = if (arrived) {
+                DeepGreenAccent.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+            val heroAccent = if (arrived) DeepGreenAccent else MaterialTheme.colorScheme.onSurfaceVariant
+
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, heroBorderColor),
+                color = Color.Transparent,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Celadon,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(heroGradient)
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = heroAccent.copy(alpha = 0.16f),
+                        modifier = Modifier.size(64.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (arrived) Icons.Filled.CheckCircle else Icons.Filled.Flag,
+                                contentDescription = null,
+                                tint = heroAccent,
+                                modifier = Modifier.size(38.dp),
+                            )
+                        }
+                    }
                     Text(
-                        text = summary.routeNumber.ifBlank {
-                            if (isMetro) "Metro" else stringResource(R.string.map_pin_bus)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = DeepInk,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        text = stringResource(
+                            if (arrived) R.string.journey_arrived_hero else R.string.journey_ended_hero
+                        ),
+                        fontSize = 36.sp,
+                        lineHeight = 40.sp,
+                        letterSpacing = 1.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (arrived) DeepGreenAccent else MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
                     )
+                    Text(
+                        text = summary.destinationName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Celadon,
+                        ) {
+                            Text(
+                                text = summary.routeNumber.ifBlank {
+                                    if (isMetro) "Metro" else stringResource(R.string.map_pin_bus)
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DeepInk,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        Text(
+                            text = summary.originName,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = summary.destinationName,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
                 }
-                Text(
-                    text = summary.originName,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = summary.destinationName,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
             }
 
             // Trip Metrics Card

@@ -767,7 +767,7 @@ fun RouteMapScreen(
                 error = null,
                 watchedAlarm = null,
                 useExpectedBusLocation = false,
-                onToggleAlarm = {},
+                onToggleAlarm = { _ -> },
                 showAlarmButton = false,
                 showEtaToStop = false,
             )

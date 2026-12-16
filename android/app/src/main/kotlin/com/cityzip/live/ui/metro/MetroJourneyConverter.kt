@@ -71,7 +71,8 @@ fun metroRouteToJourneyRouteOption(route: MetroJourneyRouteOptionDto): JourneyRo
                     doorSide = st.doorSide ?: prevAdded.doorSide,
                 )
             } else {
-                val isTransferPoint = (legIdx > 0 && stopIdxInLeg == 0) || st.isInterchange
+                // Only mark as an interchange if the route itself transfers onto a new leg here
+                val isTransferPoint = legIdx > 0 && stopIdxInLeg == 0
                 stopsOut.add(
                     JourneyStopDto(
                         stopId = prefixedId,

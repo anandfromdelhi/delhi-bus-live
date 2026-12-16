@@ -271,691 +271,574 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_advertise_section),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+            // 1. Navigation & Live Tracking
+            SettingsGroup(title = stringResource(R.string.settings_group_nav)) {
+                SettingsSegmentedRow(
+                    icon = Icons.Filled.Route,
+                    title = stringResource(R.string.settings_default_view),
+                    options = listOf(
+                        LiveTrackViewMode.ROAD to stringResource(R.string.view_road_title),
+                        LiveTrackViewMode.MAP to stringResource(R.string.view_map_title),
+                    ),
+                    selected = defaultTrackViewMode,
+                    onSelect = onSelectDefaultTrackViewMode,
                 )
-                Surface(
-                    onClick = { subScreen = SettingsSubScreen.ADVERTISE_INFO },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                SettingsSegmentedRow(
+                    icon = Icons.Filled.Timeline,
+                    title = stringResource(R.string.settings_metro_default_view_title),
+                    options = listOf(
+                        MetroJourneyViewMode.TRACK to stringResource(R.string.metro_view_track),
+                        MetroJourneyViewMode.SIMPLIFIED_MAP to stringResource(R.string.metro_view_simplified_map),
+                        MetroJourneyViewMode.DELHI_MAP to stringResource(R.string.metro_view_delhi_map),
+                    ),
+                    selected = defaultMetroViewMode,
+                    onSelect = onSelectDefaultMetroViewMode,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                SettingsSwitchRow(
+                    icon = Icons.Filled.Navigation,
+                    title = stringResource(R.string.settings_metro_3d_title),
+                    subtitle = stringResource(R.string.settings_metro_3d_sub),
+                    checked = defaultDelhiMap3dNav,
+                    onCheckedChange = onToggleDefaultDelhiMap3dNav,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                SettingsSwitchRow(
+                    icon = Icons.Filled.BubbleChart,
+                    title = stringResource(R.string.settings_floating_bubble_title),
+                    subtitle = buildString {
+                        append(stringResource(R.string.settings_floating_bubble_sub))
+                        append("\n")
+                        append(
+                            stringResource(
+                                if (canDrawOverlays) R.string.settings_overlay_perm_granted
+                                else R.string.settings_overlay_perm_missing
+                            )
+                        )
+                    },
+                    checked = floatingBubbleEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled && !Settings.canDrawOverlays(context)) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        onToggleFloatingBubble(enabled)
+                    },
+                )
+                if (floatingBubbleEnabled) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.BubbleChart,
+                        title = stringResource(R.string.settings_floating_bubble_auto_title),
+                        subtitle = stringResource(R.string.settings_floating_bubble_auto_sub),
+                        checked = autoStartBubbleOnJourney,
+                        onCheckedChange = onToggleAutoStartBubble,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                SettingsSwitchRow(
+                    icon = Icons.Filled.Mic,
+                    title = stringResource(R.string.settings_metro_mic_title),
+                    subtitle = buildString {
+                        append(stringResource(R.string.settings_metro_mic_sub))
+                        append("\n")
+                        append(
+                            stringResource(
+                                if (hasMicPerm) R.string.settings_mic_perm_granted
+                                else R.string.settings_mic_perm_missing
+                            )
+                        )
+                    },
+                    checked = metroMicListenerEnabled,
+                    onCheckedChange = onToggleMetroMicListener,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                SettingsSwitchRow(
+                    icon = Icons.Filled.DirectionsBus,
+                    title = stringResource(
+                        if (useExpectedBusLocation) R.string.bus_loc_expected_title
+                        else R.string.bus_loc_last_title
+                    ),
+                    subtitle = stringResource(
+                        if (useExpectedBusLocation) R.string.bus_loc_expected_sub
+                        else R.string.bus_loc_last_sub
+                    ),
+                    checked = useExpectedBusLocation,
+                    onCheckedChange = onToggleExpectedBusLocation,
+                )
+            }
+
+            // 2. Alerts & Schedules
+            SettingsGroup(title = stringResource(R.string.settings_group_alerts)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Campaign,
+                            imageVector = Icons.Filled.NotificationsActive,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                         )
-                        Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.settings_advertise_title),
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
+                                text = stringResource(journeyAlertMode.titleRes),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = stringResource(R.string.settings_advertise_sub),
+                                text = stringResource(journeyAlertMode.descriptionRes),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                minLines = 2,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
-                }
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_language),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        ThemeOptionRow(
-                            icon = Icons.Filled.Language,
-                            title = stringResource(R.string.lang_system_title),
-                            subtitle = stringResource(R.string.lang_system_sub),
-                            selected = appLanguage == AppLanguage.SYSTEM,
-                            onClick = { onSelectAppLanguage(AppLanguage.SYSTEM) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        ThemeOptionRow(
-                            icon = Icons.Filled.Language,
-                            title = stringResource(R.string.lang_english_title),
-                            subtitle = stringResource(R.string.lang_english_sub),
-                            selected = appLanguage == AppLanguage.ENGLISH,
-                            onClick = { onSelectAppLanguage(AppLanguage.ENGLISH) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        ThemeOptionRow(
-                            icon = Icons.Filled.Language,
-                            title = stringResource(R.string.lang_hindi_title),
-                            subtitle = stringResource(R.string.lang_hindi_sub),
-                            selected = appLanguage == AppLanguage.HINDI,
-                            onClick = { onSelectAppLanguage(AppLanguage.HINDI) },
-                        )
-                    }
-                }
-            }
+                    Slider(
+                        value = journeyAlertMode.level.toFloat(),
+                        onValueChange = { raw ->
+                            val mode = JourneyAlertMode.fromLevel(raw.roundToInt())
+                            if (mode != journeyAlertMode) {
+                                onSelectJourneyAlertMode(mode)
+                            }
+                        },
+                        valueRange = 0f..4f,
+                        steps = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_appearance),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        ThemeOptionRow(
-                            icon = Icons.Filled.SettingsBrightness,
-                            title = stringResource(R.string.theme_system_title),
-                            subtitle = stringResource(R.string.theme_system_sub),
-                            selected = themeMode == AppThemeMode.SYSTEM,
-                            onClick = { onSelectThemeMode(AppThemeMode.SYSTEM) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        ThemeOptionRow(
-                            icon = Icons.Filled.LightMode,
-                            title = stringResource(R.string.theme_light_title),
-                            subtitle = stringResource(R.string.theme_light_sub),
-                            selected = themeMode == AppThemeMode.LIGHT,
-                            onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        ThemeOptionRow(
-                            icon = Icons.Filled.DarkMode,
-                            title = stringResource(R.string.theme_dark_title),
-                            subtitle = stringResource(R.string.theme_dark_sub),
-                            selected = themeMode == AppThemeMode.DARK,
-                            onClick = { onSelectThemeMode(AppThemeMode.DARK) },
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_default_view),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        ThemeOptionRow(
-                            icon = Icons.Filled.Route,
-                            title = stringResource(R.string.view_road_title),
-                            subtitle = stringResource(R.string.view_road_sub),
-                            selected = defaultTrackViewMode == LiveTrackViewMode.ROAD,
-                            onClick = { onSelectDefaultTrackViewMode(LiveTrackViewMode.ROAD) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        ThemeOptionRow(
-                            icon = Icons.Filled.Map,
-                            title = stringResource(R.string.view_map_title),
-                            subtitle = stringResource(R.string.view_map_sub),
-                            selected = defaultTrackViewMode == LiveTrackViewMode.MAP,
-                            onClick = { onSelectDefaultTrackViewMode(LiveTrackViewMode.MAP) },
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_journey_alerts),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.NotificationsActive,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(journeyAlertMode.titleRes),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = stringResource(journeyAlertMode.descriptionRes),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    minLines = 2,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-
-                        Slider(
-                            value = journeyAlertMode.level.toFloat(),
-                            onValueChange = { raw ->
-                                val mode = JourneyAlertMode.fromLevel(raw.roundToInt())
-                                if (mode != journeyAlertMode) {
-                                    onSelectJourneyAlertMode(mode)
-                                }
-                            },
-                            valueRange = 0f..4f,
-                            steps = 3,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            JourneyAlertMode.entries.forEach { mode ->
-                                val selected = mode == journeyAlertMode
-                                Text(
-                                    text = stringResource(mode.shortLabelRes),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { onSelectJourneyAlertMode(mode) }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_nav_overlays_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        SettingsSwitchRow(
-                            icon = Icons.Filled.BubbleChart,
-                            title = stringResource(R.string.settings_floating_bubble_title),
-                            subtitle = buildString {
-                                append(stringResource(R.string.settings_floating_bubble_sub))
-                                append("\n")
-                                append(
-                                    stringResource(
-                                        if (canDrawOverlays) R.string.settings_overlay_perm_granted
-                                        else R.string.settings_overlay_perm_missing
-                                    )
-                                )
-                            },
-                            checked = floatingBubbleEnabled,
-                            onCheckedChange = { enabled ->
-                                if (enabled && !Settings.canDrawOverlays(context)) {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${context.packageName}"),
-                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        )
-                                    }
-                                }
-                                onToggleFloatingBubble(enabled)
-                            },
-                        )
-                        if (floatingBubbleEnabled) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                            SettingsSwitchRow(
-                                icon = Icons.Filled.BubbleChart,
-                                title = stringResource(R.string.settings_floating_bubble_auto_title),
-                                subtitle = stringResource(R.string.settings_floating_bubble_auto_sub),
-                                checked = autoStartBubbleOnJourney,
-                                onCheckedChange = onToggleAutoStartBubble,
-                            )
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        SettingsSwitchRow(
-                            icon = Icons.Filled.Mic,
-                            title = stringResource(R.string.settings_metro_mic_title),
-                            subtitle = buildString {
-                                append(stringResource(R.string.settings_metro_mic_sub))
-                                append("\n")
-                                append(
-                                    stringResource(
-                                        if (hasMicPerm) R.string.settings_mic_perm_granted
-                                        else R.string.settings_mic_perm_missing
-                                    )
-                                )
-                            },
-                            checked = metroMicListenerEnabled,
-                            onCheckedChange = onToggleMetroMicListener,
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        SettingsSwitchRow(
-                            icon = Icons.Filled.Navigation,
-                            title = stringResource(R.string.settings_metro_3d_title),
-                            subtitle = stringResource(R.string.settings_metro_3d_sub),
-                            checked = defaultDelhiMap3dNav,
-                            onCheckedChange = onToggleDefaultDelhiMap3dNav,
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                        JourneyAlertMode.entries.forEach { mode ->
+                            val selected = mode == journeyAlertMode
                             Text(
-                                text = stringResource(R.string.settings_pre_alert_lead_title),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_pre_alert_lead_fmt, preArrivalAlertLeadSec),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Slider(
-                                value = preArrivalAlertLeadSec.toFloat(),
-                                onValueChange = { raw ->
-                                    val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(15, 90)
-                                    if (snapped != preArrivalAlertLeadSec) {
-                                        onUpdatePreArrivalLeadSec(snapped)
-                                    }
+                                text = stringResource(mode.shortLabelRes),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                valueRange = 15f..90f,
-                                steps = 14,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onSelectJourneyAlertMode(mode) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                             )
                         }
                     }
                 }
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_pre_alert_lead_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_pre_alert_lead_fmt, preArrivalAlertLeadSec),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Slider(
+                        value = preArrivalAlertLeadSec.toFloat(),
+                        onValueChange = { raw ->
+                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(15, 90)
+                            if (snapped != preArrivalAlertLeadSec) {
+                                onUpdatePreArrivalLeadSec(snapped)
+                            }
+                        },
+                        valueRange = 15f..90f,
+                        steps = 14,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 val activeAlertCount = scheduledAlerts.count { it.isActive }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "Scheduled Bus Alerts ($activeAlertCount/$scheduledAlertsMaxActive)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     TextButton(onClick = onOpenRouteSearchForAlert) {
                         Text("Add Alert")
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (!hasNotifPerm) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "Notifications are blocked. Enable in system settings to receive bus alerts.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = {
-                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        }
-                                        runCatching { context.startActivity(intent) }
-                                    },
-                                ) {
-                                    Text("Enable")
-                                }
-                            }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        }
-                        if (isLoadingScheduledAlerts && scheduledAlerts.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                            }
-                        } else if (scheduledAlerts.isEmpty()) {
-                            Text(
-                                text = "No scheduled \"Alert for bus tomorrow\" alerts yet. Tap \"Add Alert\" to pick a bus route.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp),
-                            )
-                        } else {
-                            scheduledAlerts.forEachIndexed { idx, alert ->
-                                if (idx > 0) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                                }
-                                val sh = alert.windowStartMin / 60
-                                val sm = alert.windowStartMin % 60
-                                val eh = alert.windowEndMin / 60
-                                val em = alert.windowEndMin % 60
-                                val windowText = String.format(Locale.US, "%02d:%02d–%02d:%02d", sh, sm, eh, em)
-                                val modeText = when (alert.scheduleMode.uppercase(Locale.US)) {
-                                    "TOMORROW" -> "Tomorrow"
-                                    "WEEKDAYS" -> "Weekdays"
-                                    else -> "Every Day"
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.NotificationsActive,
-                                        contentDescription = null,
-                                        tint = if (alert.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Bus ${alert.routeNumber.ifBlank { alert.routeId }} · ${alert.stopName.ifBlank { alert.stopId }}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Text(
-                                            text = "$modeText · $windowText · ${alert.stopsBefore} stop(s) before",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Switch(
-                                        checked = alert.isActive,
-                                        onCheckedChange = { onToggleScheduledAlert(alert.id, it) },
-                                    )
-                                    IconButton(onClick = { onDeleteScheduledAlert(alert.id) }) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Delete alert",
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_metro_default_view_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        ThemeOptionRow(
-                            icon = Icons.Filled.Timeline,
-                            title = stringResource(R.string.metro_view_track),
-                            subtitle = stringResource(R.string.view_road_sub),
-                            selected = defaultMetroViewMode == MetroJourneyViewMode.TRACK,
-                            onClick = { onSelectDefaultMetroViewMode(MetroJourneyViewMode.TRACK) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        ThemeOptionRow(
-                            icon = Icons.Filled.Route,
-                            title = stringResource(R.string.metro_view_simplified_map),
-                            subtitle = stringResource(R.string.route_nav_metro_sub),
-                            selected = defaultMetroViewMode == MetroJourneyViewMode.SIMPLIFIED_MAP,
-                            onClick = { onSelectDefaultMetroViewMode(MetroJourneyViewMode.SIMPLIFIED_MAP) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        ThemeOptionRow(
-                            icon = Icons.Filled.Map,
-                            title = stringResource(R.string.metro_view_delhi_map),
-                            subtitle = stringResource(R.string.view_map_sub),
-                            selected = defaultMetroViewMode == MetroJourneyViewMode.DELHI_MAP,
-                            onClick = { onSelectDefaultMetroViewMode(MetroJourneyViewMode.DELHI_MAP) },
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_bus_location),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    onClick = { onToggleExpectedBusLocation(!useExpectedBusLocation) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                if (!hasNotifPerm) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.DirectionsBus,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                        Text(
+                            text = "Notifications are blocked. Enable in system settings to receive bus alerts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(
-                                    if (useExpectedBusLocation) R.string.bus_loc_expected_title
-                                    else R.string.bus_loc_last_title
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = stringResource(
-                                    if (useExpectedBusLocation) R.string.bus_loc_expected_sub
-                                    else R.string.bus_loc_last_sub
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        TextButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            },
+                        ) {
+                            Text("Enable")
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Switch(
-                            checked = useExpectedBusLocation,
-                            onCheckedChange = onToggleExpectedBusLocation,
-                        )
+                    }
+                }
+                if (isLoadingScheduledAlerts && scheduledAlerts.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                    }
+                } else if (scheduledAlerts.isEmpty()) {
+                    Text(
+                        text = "No scheduled alerts yet. Tap \"Add Alert\" to pick a bus route.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                    )
+                } else {
+                    scheduledAlerts.forEachIndexed { idx, alert ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        }
+                        val sh = alert.windowStartMin / 60
+                        val sm = alert.windowStartMin % 60
+                        val eh = alert.windowEndMin / 60
+                        val em = alert.windowEndMin % 60
+                        val windowText = String.format(Locale.US, "%02d:%02d–%02d:%02d", sh, sm, eh, em)
+                        val modeText = when (alert.scheduleMode.uppercase(Locale.US)) {
+                            "TOMORROW" -> "Tomorrow"
+                            "WEEKDAYS" -> "Weekdays"
+                            else -> "Every Day"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Bus ${alert.routeNumber.ifBlank { alert.routeId }} · ${alert.stopName.ifBlank { alert.stopId }}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "$modeText · $windowText · ${alert.stopsBefore} stop(s) before",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = alert.isActive,
+                                onCheckedChange = { onToggleScheduledAlert(alert.id, it) },
+                            )
+                            IconButton(onClick = { onDeleteScheduledAlert(alert.id) }) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = "Delete alert",
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_app),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+            // 3. General & Appearance
+            SettingsGroup(title = stringResource(R.string.settings_group_general)) {
+                SettingsSegmentedRow(
+                    icon = Icons.Filled.Language,
+                    title = stringResource(R.string.settings_language),
+                    options = listOf(
+                        AppLanguage.SYSTEM to stringResource(R.string.lang_system_title),
+                        AppLanguage.ENGLISH to stringResource(R.string.lang_english_title),
+                        AppLanguage.HINDI to stringResource(R.string.lang_hindi_title),
+                    ),
+                    selected = appLanguage,
+                    onSelect = onSelectAppLanguage,
                 )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                SettingsSegmentedRow(
+                    icon = Icons.Filled.SettingsBrightness,
+                    title = stringResource(R.string.settings_appearance),
+                    options = listOf(
+                        AppThemeMode.SYSTEM to stringResource(R.string.theme_system_title),
+                        AppThemeMode.LIGHT to stringResource(R.string.theme_light_title),
+                        AppThemeMode.DARK to stringResource(R.string.theme_dark_title),
+                    ),
+                    selected = themeMode,
+                    onSelect = onSelectThemeMode,
+                )
+            }
+
+            // 4. Notifications
+            SettingsGroup(title = stringResource(R.string.settings_group_notifications)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { subScreen = SettingsSubScreen.NOTIFICATION_HISTORY }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { subScreen = SettingsSubScreen.NOTIFICATION_HISTORY }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    Icon(
+                        imageVector = Icons.Filled.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_notifications_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_notifications_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (announcementHistory.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.settings_notifications_title),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_notifications_sub),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (announcementHistory.isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                ) {
-                                    Text(
-                                        text = "${announcementHistory.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Text(
+                                text = "${announcementHistory.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onOpenAbout)
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.about_title),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = stringResource(R.string.about_sub),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // 5. About & Partner (Advertise moved down)
+            SettingsGroup(title = stringResource(R.string.settings_group_about)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenAbout)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.about_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.about_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { subScreen = SettingsSubScreen.ADVERTISE_INFO }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Campaign,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_advertise_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_advertise_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroup(
+    title: String,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(content = content)
+        }
+    }
+}
+
+@Composable
+private fun <T> SettingsSegmentedRow(
+    icon: ImageVector,
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { (value, label) ->
+                val isSelected = value == selected
+                Surface(
+                    onClick = { onSelect(value) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }

@@ -95,4 +95,23 @@ class BusArrivalWatchEvaluatorTest {
         assertTrue(evaluateCorridorBusForAlarm(farBus, useExpectedLocation = true).shouldTrigger)
         assertFalse(evaluateCorridorBusForAlarm(farBus, useExpectedLocation = false).shouldTrigger)
     }
+
+    @Test
+    fun busDetailsAlarm_respectsCustomLeadStops() {
+        val threeStopsAway = BusDetailsResponse(
+            routeId = "502DOWN",
+            routeNumber = "502",
+            stops = routeStops,
+            vehicle = VehicleDetailDto(
+                vehicleId = "DL51EV1111",
+                currentStopName = "Stop 1",
+                currentStopSequence = 1,
+                distanceToOriginKm = 2.0,
+                etaMinutes = 8,
+            ),
+        )
+        assertFalse(evaluateBusDetailsForAlarm(threeStopsAway, useExpectedLocation = false, leadStops = 1).shouldTrigger)
+        assertFalse(evaluateBusDetailsForAlarm(threeStopsAway, useExpectedLocation = false, leadStops = 2).shouldTrigger)
+        assertTrue(evaluateBusDetailsForAlarm(threeStopsAway, useExpectedLocation = false, leadStops = 3).shouldTrigger)
+    }
 }

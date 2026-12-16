@@ -54,6 +54,7 @@ data class WatchedBusAlarm(
     val routeId: String,
     val routeNumber: String,
     val targetStopName: String,
+    val leadStops: Int = 1,
     val triggered: Boolean = false,
 )
 

@@ -132,6 +132,10 @@
     <string name="btn_map_short">मैप</string>
     <string name="btn_alert_short">अलर्ट</string>
     <string name="btn_alert_active_short">अलर्ट चालू</string>
+    <string name="bus_alert_lead_title">आगमन से पहले अलर्ट</string>
+    <string name="bus_alert_lead_subtitle">%1$s से कितने स्टॉप पहले अलर्ट करना है चुनें:</string>
+    <string name="bus_alert_lead_option_one">1 स्टॉप पहले</string>
+    <string name="bus_alert_lead_option_many">%1$d स्टॉप पहले</string>
     <string name="eta_approx_min">~%1$d मिनट</string>
     <string name="arriving_now_short">अभी पहुँच रही है</string>
     <string name="eta_clock_dist_fmt">%1$s • %2$s किमी</string>
@@ -209,6 +213,8 @@
     <string name="dialog_journey_alerts_no_stops">कोई आगामी स्टॉप शेष नहीं है।</string>
     <string name="journey_dest_reached">गंतव्य आ गया!</string>
     <string name="journey_ended">यात्रा समाप्त</string>
+    <string name="journey_arrived_hero">पहुँच गए</string>
+    <string name="journey_ended_hero">यात्रा समाप्त</string>
     <string name="metric_duration">अवधि</string>
     <string name="metric_distance_tracked">ट्रैक की गई दूरी</string>
     <string name="metric_stops_covered">कवर किए गए स्टॉप</string>
@@ -219,6 +225,11 @@
 
     <!-- Settings & About -->
     <string name="settings_title">सेटिंग्स</string>
+    <string name="settings_group_nav">नेविगेशन और लाइव ट्रैकिंग</string>
+    <string name="settings_group_alerts">अलर्ट और शेड्यूल</string>
+    <string name="settings_group_general">सामान्य और रूप-रंग</string>
+    <string name="settings_group_notifications">सूचनाएँ</string>
+    <string name="settings_group_about">ऐप जानकारी और पार्टनर</string>
     <string name="settings_language">भाषा (Language)</string>
     <string name="lang_system_title">सिस्टम डिफ़ॉल्ट</string>
     <string name="lang_system_sub">फ़ोन की भाषा के अनुसार</string>

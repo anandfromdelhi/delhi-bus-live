@@ -43,6 +43,7 @@ internal data class BusArrivalAlarmEvaluation(
 internal fun evaluateBusDetailsForAlarm(
     details: BusDetailsResponse,
     useExpectedLocation: Boolean,
+    leadStops: Int = 1,
 ): BusArrivalAlarmEvaluation {
     val vehicle = details.vehicle
         ?: return BusArrivalAlarmEvaluation(
@@ -85,10 +86,11 @@ internal fun evaluateBusDetailsForAlarm(
         vehicle.currentStopName
     }
 
+    val clampedLead = leadStops.coerceIn(1, 3)
     val shouldTrigger = when {
         alreadyPassedOrigin -> false
-        stopsAway != null -> stopsAway <= 1
-        else -> (distKm != null && distKm <= 0.45) || (etaMin != null && etaMin <= 2)
+        stopsAway != null -> stopsAway <= clampedLead
+        else -> (distKm != null && distKm <= (0.45 * clampedLead)) || (etaMin != null && etaMin <= (2 * clampedLead))
     }
 
     return BusArrivalAlarmEvaluation(
@@ -103,7 +105,9 @@ internal fun evaluateBusDetailsForAlarm(
 internal fun evaluateCorridorBusForAlarm(
     bus: ApproachingBusDto,
     useExpectedLocation: Boolean,
+    leadStops: Int = 1,
 ): BusArrivalAlarmEvaluation {
+    val clampedLead = leadStops.coerceIn(1, 3)
     val distKm = if (useExpectedLocation) bus.expectedDistanceKm ?: bus.distanceKm else bus.distanceKm
     val etaMin = if (useExpectedLocation) bus.expectedEtaMinutes ?: bus.etaMinutes else bus.etaMinutes
     val nearStop = if (useExpectedLocation) {
@@ -112,7 +116,7 @@ internal fun evaluateCorridorBusForAlarm(
         bus.nearStop
     }
     return BusArrivalAlarmEvaluation(
-        shouldTrigger = distKm <= 0.45 || etaMin <= 2,
+        shouldTrigger = distKm <= (0.45 * clampedLead) || etaMin <= (2 * clampedLead),
         stopsAway = null,
         nearStopName = nearStop,
         etaMinutes = etaMin,
@@ -233,7 +237,7 @@ class BusArrivalWatchService : Service() {
                         originStopId = cfg.originStopId,
                         destQuery = null,
                     )
-                    val eval = evaluateBusDetailsForAlarm(details, cfg.useExpectedLocation)
+                    val eval = evaluateBusDetailsForAlarm(details, cfg.useExpectedLocation, cfg.alarm.leadStops)
                     val lCtx = applicationContext.localizedFor()
                     if (eval.shouldTrigger) {
                         val stopHint = eval.nearStopName.ifBlank { cfg.alarm.targetStopName }

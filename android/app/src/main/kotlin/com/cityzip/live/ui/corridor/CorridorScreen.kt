@@ -421,11 +421,11 @@ fun CorridorRoute(
         onToggleMetroOverlay = viewModel::toggleMetroOverlayOnMap,
         onBusClick = viewModel::onBusClicked,
         onDismissBusDetails = viewModel::onDismissBusDetails,
-        onToggleBusAlarm = { bus ->
+        onToggleBusAlarm = { bus, leadStops ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            viewModel.toggleBusAlarm(bus)
+            viewModel.toggleBusAlarm(bus, leadStops)
         },
         onClearWatchedAlarm = viewModel::clearWatchedAlarm,
         onStartJourney = { routeIds, targetStop ->
@@ -806,7 +806,7 @@ fun CorridorScreen(
     onToggleMetroOverlay: () -> Unit = {},
     onBusClick: (ApproachingBusDto) -> Unit,
     onDismissBusDetails: () -> Unit,
-    onToggleBusAlarm: (ApproachingBusDto) -> Unit,
+    onToggleBusAlarm: (ApproachingBusDto, Int) -> Unit,
     onOpenApproachingBusMap: (ApproachingBusDto) -> Unit = {},
     onClearWatchedAlarm: () -> Unit,
     onStartJourney: (List<String>, StopDto?) -> Unit,
@@ -1307,7 +1307,7 @@ fun CorridorScreen(
                 error = state.busDetailsError,
                 watchedAlarm = state.watchedAlarm,
                 useExpectedBusLocation = state.useExpectedBusLocation,
-                onToggleAlarm = { onToggleBusAlarm(state.selectedBus) },
+                onToggleAlarm = { leadStops -> onToggleBusAlarm(state.selectedBus, leadStops) },
                 onOpenMapView = { onOpenApproachingBusMap(state.selectedBus) },
                 onScheduleTomorrowAlert = {
                     val rid = state.selectedBus.routeId
@@ -3375,7 +3375,7 @@ internal fun BusDetailsSheetContent(
     error: String?,
     watchedAlarm: WatchedBusAlarm?,
     useExpectedBusLocation: Boolean,
-    onToggleAlarm: () -> Unit,
+    onToggleAlarm: (Int) -> Unit,
     onOpenMapView: (() -> Unit)? = null,
     onScheduleTomorrowAlert: (() -> Unit)? = null,
     showAlarmButton: Boolean = true,
@@ -3399,6 +3399,7 @@ internal fun BusDetailsSheetContent(
     val acLabel = stringResource(if (isAc) R.string.ac_label else R.string.non_ac_label)
     val isWatched = watchedAlarm?.vehicleId == bus.vehicleId
     var showWhatsAppTicketDialog by remember { mutableStateOf(false) }
+    var showAlertLeadDialog by remember { mutableStateOf(false) }
 
     if (showWhatsAppTicketDialog) {
         WhatsAppTicketHelperDialog(
@@ -3467,11 +3468,72 @@ internal fun BusDetailsSheetContent(
             stops.indexOfFirst { it.isCurrentStop }
         }
     }
+    val originStopIndex = remember(stops) { stops.indexOfFirst { it.isOriginStop } }
+    val stopsAway = remember(busHereIndex, originStopIndex) {
+        if (busHereIndex >= 0 && originStopIndex >= busHereIndex) originStopIndex - busHereIndex else null
+    }
+    val isFarEnoughForAlert = remember(stopsAway, distKm, etaMin) {
+        if (stopsAway != null) stopsAway > 1 else (distKm > 0.45 && etaMin > 2)
+    }
+    val alertLeadOptions = remember(stopsAway) {
+        listOf(1, 2, 3).filter { stopsAway == null || it < stopsAway }
+    }
 
-    // Stops away between bus current stop and user's origin stand
-    val stopsAway = remember(stops, busHereIndex) {
-        val origIdx = stops.indexOfFirst { it.isOriginStop }
-        if (busHereIndex >= 0 && origIdx >= busHereIndex) origIdx - busHereIndex else null
+    if (showAlertLeadDialog) {
+        AlertDialog(
+            onDismissRequest = { showAlertLeadDialog = false },
+            title = { Text(stringResource(R.string.bus_alert_lead_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.bus_alert_lead_subtitle, originName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    alertLeadOptions.forEach { lead ->
+                        Surface(
+                            onClick = {
+                                showAlertLeadDialog = false
+                                onToggleAlarm(lead)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (lead == 1) {
+                                        stringResource(R.string.bus_alert_lead_option_one)
+                                    } else {
+                                        stringResource(R.string.bus_alert_lead_option_many, lead)
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsNone,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showAlertLeadDialog = false }) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            },
+        )
     }
 
     LazyColumn(
@@ -3708,11 +3770,15 @@ internal fun BusDetailsSheetContent(
                             }
                         }
 
-                        if (showAlarmButton) {
+                        if (showAlarmButton && (isWatched || (isFarEnoughForAlert && alertLeadOptions.isNotEmpty()))) {
                             Surface(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleAlarm()
+                                    if (isWatched) {
+                                        onToggleAlarm(1)
+                                    } else {
+                                        showAlertLeadDialog = true
+                                    }
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (isWatched) Celadon else MaterialTheme.colorScheme.surface,
@@ -4077,7 +4143,7 @@ private fun SetupScreenPreview() {
             onSelectTrackViewMode = {},
             onBusClick = {},
             onDismissBusDetails = {},
-            onToggleBusAlarm = {},
+            onToggleBusAlarm = { _, _ -> },
             onClearWatchedAlarm = {},
             onStartJourney = { _, _ -> },
             onSelectJourneyRouteOption = {},

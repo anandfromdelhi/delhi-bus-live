@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -238,17 +239,37 @@ fun DelhiJourneyMapView(
     val animatedDistAnim = remember(route.routeId) { Animatable(estimatedDistM.toFloat()) }
     LaunchedEffect(estimatedDistM, route.routeId) {
         val target = estimatedDistM.toFloat()
-        val delta = kotlin.math.abs(target - animatedDistAnim.value)
-        if (delta > 500f || delta < 0.25f) {
+        val current = animatedDistAnim.value
+        val delta = kotlin.math.abs(target - current)
+        if (delta < 0.25f || target < current - 500f || delta > 8000f) {
             animatedDistAnim.snapTo(target)
         } else {
+            val durationMs = (delta * 1.4f).toInt().coerceIn(700, 2200)
             animatedDistAnim.animateTo(
                 targetValue = target,
-                animationSpec = tween(durationMillis = 900, easing = LinearEasing),
+                animationSpec = tween(durationMillis = durationMs, easing = LinearEasing),
             )
         }
     }
     val smoothDistM = animatedDistAnim.value.toDouble()
+
+    val targetBearingDeg = remember(route, smoothDistM, currentIdx) {
+        computeForwardBearingDeg(route, smoothDistM, currentIdx).toFloat()
+    }
+    val animatedBearingAnim = remember(route.routeId) { Animatable(targetBearingDeg) }
+    LaunchedEffect(targetBearingDeg, route.routeId) {
+        val cur = animatedBearingAnim.value
+        val diff = ((targetBearingDeg - cur + 540f) % 360f) - 180f
+        if (kotlin.math.abs(diff) < 0.5f) {
+            animatedBearingAnim.snapTo(targetBearingDeg)
+        } else {
+            animatedBearingAnim.animateTo(
+                targetValue = cur + diff,
+                animationSpec = tween(durationMillis = 450, easing = LinearEasing),
+            )
+        }
+    }
+    val smoothBearingDeg = ((animatedBearingAnim.value.toDouble() % 360.0) + 360.0) % 360.0
 
     val splitLines = remember(route, smoothDistM, currentIdx) {
         splitJourneyPolyline(route, smoothDistM, currentIdx)
@@ -269,6 +290,7 @@ fun DelhiJourneyMapView(
     val latestIsDark by rememberUpdatedState(isDark)
 
     val latestIs3d by rememberUpdatedState(is3dNavigation)
+    val latestSmoothBearing by rememberUpdatedState(smoothBearingDeg)
 
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyleRef by remember { mutableStateOf<Style?>(null) }
@@ -277,7 +299,7 @@ fun DelhiJourneyMapView(
 
     fun apply3dNavCamera(map: MapLibreMap, animate: Boolean) {
         val pos = latestBusPos ?: return
-        val bearing = computeForwardBearingDeg(latestRoute, smoothDistM, latestCurrentIdx)
+        val bearing = latestSmoothBearing
         fun move3d() {
             val topPad = (mapView.height * 0.42).coerceAtLeast(180.0)
             val camPos = CameraPosition.Builder()
@@ -598,16 +620,27 @@ fun DelhiJourneyMapView(
         }
     }
 
-    LaunchedEffect(is3dNavigation, busPos, smoothDistM, mapLibreRef) {
+    LaunchedEffect(is3dNavigation, mapLibreRef) {
         val map = mapLibreRef ?: return@LaunchedEffect
         map.uiSettings.isRotateGesturesEnabled = is3dNavigation
         map.uiSettings.isTiltGesturesEnabled = is3dNavigation
-        if (is3dNavigation) {
-            apply3dNavCamera(map, animate = !was3dNavigation)
-        } else if (was3dNavigation) {
+        if (is3dNavigation && !was3dNavigation) {
+            apply3dNavCamera(map, animate = true)
+        } else if (!is3dNavigation && was3dNavigation) {
             fitJourneyCamera(map, animate = true)
         }
         was3dNavigation = is3dNavigation
+    }
+
+    LaunchedEffect(is3dNavigation, mapLibreRef) {
+        if (!is3dNavigation) return@LaunchedEffect
+        val map = mapLibreRef ?: return@LaunchedEffect
+        snapshotFlow { latestBusPos to latestSmoothBearing }
+            .collect { (pos, _) ->
+                if (pos != null && latestIs3d) {
+                    apply3dNavCamera(map, animate = false)
+                }
+            }
     }
 
     LaunchedEffect(splitLines, busPos, currentIdx, activeStyleRef, langTag) {

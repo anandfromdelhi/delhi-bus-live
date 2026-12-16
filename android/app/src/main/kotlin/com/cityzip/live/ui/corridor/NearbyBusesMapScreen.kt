@@ -789,7 +789,7 @@ fun NearbyBusesMapScreen(
                 error = state.busDetailsError,
                 watchedAlarm = null,
                 useExpectedBusLocation = state.useExpectedBusLocation,
-                onToggleAlarm = {},
+                onToggleAlarm = { _ -> },
                 showAlarmButton = false,
             )
         }
