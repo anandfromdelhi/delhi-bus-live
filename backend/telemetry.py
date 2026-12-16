@@ -135,6 +135,7 @@ class TelemetryRepository:
         self._is_postgres = self._database_url.startswith(("postgres://", "postgresql://"))
         self._sqlite_path = sqlite_path or Path("data/telemetry.db")
         self._lock = threading.Lock()
+        self._live_lock = threading.Lock()
         self._pg_conn = None
         self._sqlite_conn: sqlite3.Connection | None = None
         self._last_prune_ms = 0
@@ -375,7 +376,7 @@ class TelemetryRepository:
         if not install_id or not _INSTALL_ID_RE.match(install_id):
             return
         now_ms = int(time.time() * 1000)
-        with self._lock:
+        with self._live_lock:
             self._live_seen_ms[install_id] = now_ms
             if in_journey:
                 self._live_journeys_ms[install_id] = now_ms
@@ -460,7 +461,7 @@ class TelemetryRepository:
                 )
             )
 
-        with self._lock:
+        with self._live_lock:
             self._live_seen_ms[install_id] = now_ms
             for ev in norm_events:
                 if ev[6] == "journey_started":
@@ -468,6 +469,7 @@ class TelemetryRepository:
                 elif ev[6] == "journey_ended":
                     self._live_journeys_ms.pop(install_id, None)
 
+        with self._lock:
             if self._is_postgres:
                 def _pg_write(conn: Any) -> None:
                     with conn.cursor() as cur:
@@ -727,11 +729,12 @@ class TelemetryRepository:
         live_15m_cutoff = now_ms - _LIVE_WINDOW_15M_MS
         journey_cutoff = now_ms - _ACTIVE_JOURNEY_TTL_MS
 
-        with self._lock:
+        with self._live_lock:
             mem_5m = {k for k, ts in self._live_seen_ms.items() if ts >= live_5m_cutoff}
             mem_15m = {k for k, ts in self._live_seen_ms.items() if ts >= live_15m_cutoff}
             mem_journeys = {k for k, ts in self._live_journeys_ms.items() if ts >= journey_cutoff}
 
+        with self._lock:
             if self._is_postgres:
                 def _pg_fetch(conn: Any) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], list[tuple[Any, ...]], dict[str, bool], int]:
                     with conn.cursor() as cur:

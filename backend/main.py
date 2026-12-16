@@ -99,6 +99,8 @@ state = AppState()
 _DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
 _CELL_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "cell_towers_dashboard.html"
 _METRO_LOCKS_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "metro_locks_dashboard.html"
+_TELEMETRY_SUMMARY_CACHE_TTL_SEC = 15.0
+_telemetry_summary_cache: dict[tuple[str, int, int, int, int], tuple[float, dict[str, Any], int | None]] = {}
 _PRIVACY_HTML_PATH = Path(__file__).resolve().parent / "privacy_policy.html"
 _IST = ZoneInfo("Asia/Kolkata")
 
@@ -107,6 +109,7 @@ def _ensure_telemetry_ready() -> tuple[TelemetryRepository, str]:
     settings = load_settings()
     if state.telemetry_repo is None:
         state.telemetry_repo = TelemetryRepository(settings.database_url, settings.telemetry_db_path)
+        _telemetry_summary_cache.clear()
     state.admin_dashboard_key = settings.admin_dashboard_key
     return state.telemetry_repo, state.admin_dashboard_key
 
@@ -1225,32 +1228,74 @@ async def admin_telemetry_summary(
 ) -> JSONResponse:
     repo, admin_key = _ensure_telemetry_ready()
     require_admin_access(request, admin_key)
-    summary = await asyncio.to_thread(repo.get_dashboard_summary, range)
+
+    now_mono = time.monotonic()
+    cache_key = (
+        range,
+        id(repo),
+        id(state.cell_repo),
+        id(state.metro_obs_repo),
+        id(state.bus_alert_repo),
+    )
+    cached = _telemetry_summary_cache.get(cache_key)
+    if cached is not None and (now_mono - cached[0]) < _TELEMETRY_SUMMARY_CACHE_TTL_SEC:
+        summary = dict(cached[1])
+        db_bytes = cached[2]
+    else:
+        def _fetch_main_and_db_size() -> tuple[dict[str, Any], int | None]:
+            main_summary = repo.get_dashboard_summary(range)
+            try:
+                size_bytes = repo.get_database_size_bytes()
+            except Exception as exc:
+                logger.warning("Failed to fetch database size: %s", exc)
+                size_bytes = None
+            return main_summary, size_bytes
+
+        async def _safe_cell() -> dict[str, Any] | None:
+            try:
+                cell_repo = _ensure_cell_repo_ready()
+                return await asyncio.to_thread(cell_repo.get_dashboard_summary, 1)
+            except Exception as exc:
+                logger.warning("Failed to fetch cell tower count for telemetry summary: %s", exc)
+                return None
+
+        async def _safe_metro() -> dict[str, Any] | None:
+            try:
+                obs_repo = _ensure_metro_obs_repo_ready()
+                return await asyncio.to_thread(obs_repo.get_station_locks_summary, 1)
+            except Exception as exc:
+                logger.warning("Failed to fetch metro lock count for telemetry summary: %s", exc)
+                return None
+
+        async def _safe_alerts() -> dict[str, Any] | None:
+            try:
+                alert_repo = _ensure_bus_alert_repo_ready()
+                return await asyncio.to_thread(alert_repo.get_dashboard_stats)
+            except Exception as exc:
+                logger.warning("Failed to fetch scheduled alert stats: %s", exc)
+                return None
+
+        (summary, db_bytes), cell_summary, metro_summary, alert_stats = await asyncio.gather(
+            asyncio.to_thread(_fetch_main_and_db_size),
+            _safe_cell(),
+            _safe_metro(),
+            _safe_alerts(),
+        )
+        overview = summary.setdefault("overview", {})
+        if cell_summary is not None:
+            overview["cell_towers_total"] = cell_summary["total_towers"]
+            overview["cell_stops_covered"] = cell_summary["unique_stops_covered"]
+        if metro_summary is not None:
+            overview["metro_locks_total"] = metro_summary["total_audio_locks"]
+            overview["metro_stations_locked"] = metro_summary["unique_stations_locked"]
+        if alert_stats is not None:
+            overview["scheduled_alerts_active"] = alert_stats["active_scheduled_alerts"]
+            overview["push_devices_total"] = alert_stats["push_devices"]
+            overview["alerts_sent_today"] = alert_stats["alerts_sent_today"]
+            summary["scheduled_alerts"] = alert_stats
+        _telemetry_summary_cache[cache_key] = (now_mono, dict(summary), db_bytes)
+
     try:
-        cell_repo = _ensure_cell_repo_ready()
-        cell_summary = await asyncio.to_thread(cell_repo.get_dashboard_summary, 1)
-        summary.setdefault("overview", {})["cell_towers_total"] = cell_summary["total_towers"]
-        summary["overview"]["cell_stops_covered"] = cell_summary["unique_stops_covered"]
-    except Exception as exc:
-        logger.warning("Failed to fetch cell tower count for telemetry summary: %s", exc)
-    try:
-        obs_repo = _ensure_metro_obs_repo_ready()
-        metro_summary = await asyncio.to_thread(obs_repo.get_station_locks_summary, 1)
-        summary.setdefault("overview", {})["metro_locks_total"] = metro_summary["total_audio_locks"]
-        summary["overview"]["metro_stations_locked"] = metro_summary["unique_stations_locked"]
-    except Exception as exc:
-        logger.warning("Failed to fetch metro lock count for telemetry summary: %s", exc)
-    try:
-        alert_repo = _ensure_bus_alert_repo_ready()
-        alert_stats = await asyncio.to_thread(alert_repo.get_dashboard_stats)
-        summary.setdefault("overview", {})["scheduled_alerts_active"] = alert_stats["active_scheduled_alerts"]
-        summary["overview"]["push_devices_total"] = alert_stats["push_devices"]
-        summary["overview"]["alerts_sent_today"] = alert_stats["alerts_sent_today"]
-        summary["scheduled_alerts"] = alert_stats
-    except Exception as exc:
-        logger.warning("Failed to fetch scheduled alert stats: %s", exc)
-    try:
-        db_bytes = await asyncio.to_thread(repo.get_database_size_bytes)
         realtime_stats = None
         if state.tracker is not None:
             feed_ts = state.tracker.feed_timestamp
@@ -1508,6 +1553,7 @@ async def admin_resolve_issue(
     repo, admin_key = _ensure_telemetry_ready()
     require_admin_access(request, admin_key)
     await asyncio.to_thread(repo.set_issue_resolved, fingerprint, body.resolved)
+    _telemetry_summary_cache.clear()
     return JSONResponse({"ok": True, "fingerprint": fingerprint, "resolved": body.resolved}, headers=ADMIN_SECURITY_HEADERS)
 
 

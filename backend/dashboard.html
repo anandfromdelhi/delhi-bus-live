@@ -1428,13 +1428,44 @@
     await loadData();
   }
 
-  async function loadData() {
-    const res = await fetch(`/admin/telemetry/summary?range=${encodeURIComponent(currentRange)}`);
-    if (res.status === 401) {
-      window.location.reload();
+  async function loadData(attempt = 0) {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
+    let d;
+    try {
+      const res = await fetch(`/admin/telemetry/summary?range=${encodeURIComponent(currentRange)}`, {
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (res.status === 401) {
+        window.location.reload();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      d = await res.json();
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      if (attempt < 1) {
+        document.getElementById('metaLine').textContent = 'Server slow or unreachable — retrying...';
+        await new Promise(r => setTimeout(r, 1500));
+        return loadData(attempt + 1);
+      }
+      const msg = err && err.name === 'AbortError' ? 'Request timed out (15s)' : (err?.message || 'Network error');
+      document.getElementById('metaLine').textContent = `Server unreachable (${msg}) — click Refresh to retry`;
+      const banner = document.getElementById('serverHealthBanner');
+      if (banner) banner.className = 'health-banner critical';
+      const chip = document.getElementById('serverStatusChip');
+      if (chip) {
+        chip.className = 'status-chip status-critical';
+        chip.textContent = 'UNREACHABLE';
+      }
+      const hl = document.getElementById('serverHealthHeadline');
+      if (hl) hl.textContent = `Dashboard request failed: ${msg}`;
       return;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    const d = await res.json();
     lastData = d;
     document.getElementById('metaLine').textContent =
       `DB: ${d.backend} · Updated: ${d.generated_at_ist}`;
