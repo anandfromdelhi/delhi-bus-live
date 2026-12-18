@@ -402,10 +402,8 @@
     if (tileLayer) map.removeLayer(tileLayer);
     const url = isDarkTiles
       ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-      : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-    const attr = isDarkTiles
-      ? '&copy; OpenStreetMap &copy; CARTO'
-      : '&copy; OpenStreetMap contributors';
+      : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+    const attr = '&copy; OpenStreetMap &copy; CARTO';
     tileLayer = L.tileLayer(url, { attribution: attr, maxZoom: 19 }).addTo(map);
     document.getElementById('toggleMapThemeBtn').textContent = isDarkTiles ? 'Street Map' : 'Dark Map';
   }
