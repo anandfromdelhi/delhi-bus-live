@@ -1146,6 +1146,10 @@ async def ingest_telemetry_batch(body: TelemetryBatchRequest) -> dict:
 
 
 @app.get("/dashboard", response_class=HTMLResponse)
+@app.get("/dashboard/ads", response_class=HTMLResponse)
+@app.get("/dashboard/crashes", response_class=HTMLResponse)
+@app.get("/dashboard/server", response_class=HTMLResponse)
+@app.get("/dashboard/feedback", response_class=HTMLResponse)
 async def telemetry_dashboard(request: Request) -> Response:
     _, admin_key = _ensure_telemetry_ready()
     if not admin_key:

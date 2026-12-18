@@ -41,9 +41,101 @@
       min-height: 100vh;
     }
     .wrap {
-      max-width: 1380px;
+      display: grid;
+      grid-template-columns: 236px minmax(0, 1fr);
+      gap: 20px;
+      max-width: 1480px;
       margin: 0 auto;
       padding: 18px 18px 56px;
+      align-items: start;
+    }
+    .sidebar {
+      position: sticky;
+      top: 18px;
+      background: rgba(13, 22, 40, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+    .side-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 6px 12px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 6px;
+    }
+    .side-group {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 8px 10px 4px;
+    }
+    .side-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.86rem;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .side-link:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .side-link.active {
+      color: #06121f;
+      background: var(--accent);
+      font-weight: 700;
+    }
+    .side-badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--red-soft);
+      color: #fecaca;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .side-link.active .side-badge {
+      background: rgba(6, 18, 31, 0.18);
+      color: #06121f;
+      border-color: rgba(6, 18, 31, 0.28);
+    }
+    .main-col { min-width: 0; }
+    .page-view { display: none; }
+    .page-view.active { display: block; }
+    .toast-pop {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 60;
+      background: #0f1c33;
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      display: none;
+    }
+    @media (max-width: 960px) {
+      .wrap { grid-template-columns: 1fr; padding: 12px 12px 48px; }
+      .sidebar { position: static; flex-direction: row; flex-wrap: wrap; padding: 10px; gap: 4px; }
+      .side-brand { width: 100%; padding-bottom: 8px; margin-bottom: 4px; }
+      .side-group { display: none; }
     }
 
     /* Top Header */
@@ -579,11 +671,30 @@
 </head>
 <body>
 <div class="wrap">
-  <header>
-    <div class="brand">
+  <aside class="sidebar">
+    <div class="side-brand">
       <div class="brand-mark">CZ</div>
       <div class="title-block">
-        <h1>CityZip &middot; Private Console</h1>
+        <h1 style="font-size:1rem;">CityZip &middot; Private Console</h1>
+        <div class="subtitle">Server &amp; App Admin</div>
+      </div>
+    </div>
+    <div class="side-group">Pages</div>
+    <a class="side-link" data-nav="overview" href="/dashboard"><span>Overview</span></a>
+    <a class="side-link" data-nav="ads" href="/dashboard/ads"><span>Ads &amp; Config</span></a>
+    <a class="side-link" data-nav="crashes" href="/dashboard/crashes"><span>Crashes &amp; Bugs</span><span class="side-badge" id="navCrashBadge" style="display:none;">0</span></a>
+    <a class="side-link" data-nav="server" href="/dashboard/server"><span>Server &amp; API</span></a>
+    <a class="side-link" data-nav="feedback" href="/dashboard/feedback"><span>Feedback</span></a>
+    <div class="side-group">Maps &amp; Tools</div>
+    <a class="side-link" href="/dashboard/cell-towers"><span>Cell Towers Map</span></a>
+    <a class="side-link" href="/dashboard/metro-locks"><span>Metro Sound Locks</span></a>
+  </aside>
+
+  <main class="main-col">
+  <header>
+    <div class="brand">
+      <div class="title-block">
+        <h1 id="pageTitle">Overview</h1>
         <div class="subtitle" id="metaLine">Loading server &amp; telemetry metrics...</div>
       </div>
     </div>
@@ -593,21 +704,12 @@
         <button class="tab-btn active" data-range="7d">7 Days</button>
         <button class="tab-btn" data-range="30d">30 Days</button>
       </div>
-      <a class="btn" href="/dashboard/cell-towers">Cell Towers &amp; Map</a>
-      <a class="btn" href="/dashboard/metro-locks">Metro Sound Locks</a>
       <button class="btn" id="refreshBtn">Refresh</button>
       <button class="btn btn-danger" id="logoutBtn">Logout</button>
     </div>
   </header>
 
-  <nav class="section-nav">
-    <a class="nav-pill" href="#sec-live">Live &amp; Overview</a>
-    <a class="nav-pill" href="#sec-server">Server Usage &amp; Limits</a>
-    <a class="nav-pill" href="#sec-feed">Notifications &amp; Ads</a>
-    <a class="nav-pill" href="#sec-analytics">Users &amp; Transit Analytics</a>
-    <a class="nav-pill" href="#sec-issues">Crash &amp; Bug Scanner</a>
-  </nav>
-
+  <div class="page-view" data-page="overview">
   <!-- Live Strip -->
   <section id="sec-live" class="live-strip">
     <div class="live-pill">
@@ -640,6 +742,9 @@
     </div>
   </section>
 
+  </div>
+
+  <div class="page-view" data-page="server">
   <!-- Server Usage & Capacity Limits Section -->
   <div id="sec-server" class="section-hdr">
     <h2>Server Usage &amp; Capacity Limits</h2>
@@ -785,6 +890,9 @@
     </div>
   </section>
 
+  </div>
+
+  <div class="page-view" data-page="ads">
   <!-- Notifications, Ads & Live App Settings -->
   <div id="sec-feed" class="section-hdr">
     <h2>In-App Notifications, Ad Banners &amp; Live Config</h2>
@@ -817,17 +925,19 @@
           <option value="off">Off</option>
         </select>
       </div>
-      <div class="field">
-        <label for="cfgHomeAdmobFormat">Home Top AdMob Format</label>
-        <select id="cfgHomeAdmobFormat">
-          <option value="native">Native Advanced (Rounded Card)</option>
-          <option value="inline_adaptive">Inline Adaptive Banner</option>
-          <option value="medium_rectangle">Medium Rectangle (300x250)</option>
-        </select>
-      </div>
-      <div class="field" style="grid-column: span 2;">
-        <label for="cfgHomeAdmobUnitId">Home Top AdMob Ad Unit ID</label>
-        <input id="cfgHomeAdmobUnitId" type="text" maxlength="128" placeholder="ca-app-pub-xxxxxxxxxxxxxxxx/yyyyyyyyyy">
+      <div class="field" id="cfgHomeAdmobFields" style="grid-column: span 2; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+        <div class="field">
+          <label for="cfgHomeAdmobFormat">Home Top AdMob Format</label>
+          <select id="cfgHomeAdmobFormat">
+            <option value="native">Native Advanced (Rounded Card)</option>
+            <option value="inline_adaptive">Inline Adaptive Banner</option>
+            <option value="medium_rectangle">Medium Rectangle (300x250)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfgHomeAdmobUnitId">Home Top AdMob Ad Unit ID</label>
+          <input id="cfgHomeAdmobUnitId" type="text" maxlength="128" placeholder="ca-app-pub-xxxxxxxxxxxxxxxx/yyyyyyyyyy">
+        </div>
       </div>
       <div class="field">
         <label for="cfgBottomAdProvider">Bottom Banner Slot Provider</label>
@@ -837,17 +947,21 @@
           <option value="off">Off</option>
         </select>
       </div>
-      <div class="field">
-        <label for="cfgBottomAdmobFormat">Bottom Banner AdMob Format</label>
-        <select id="cfgBottomAdmobFormat">
-          <option value="anchored_adaptive">Anchored Adaptive Banner (Recommended)</option>
-          <option value="banner">Standard Banner (320x50)</option>
-        </select>
+      <div class="field" id="cfgBottomAdmobFields" style="grid-column: span 2; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+        <div class="field">
+          <label for="cfgBottomAdmobFormat">Bottom Banner AdMob Format</label>
+          <select id="cfgBottomAdmobFormat">
+            <option value="anchored_adaptive">Anchored Adaptive Banner (Recommended)</option>
+            <option value="banner">Standard Banner (320x50)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfgBottomAdmobUnitId">Bottom Banner AdMob Ad Unit ID</label>
+          <input id="cfgBottomAdmobUnitId" type="text" maxlength="128" placeholder="ca-app-pub-xxxxxxxxxxxxxxxx/zzzzzzzzzz">
+        </div>
       </div>
       <div class="field" style="grid-column: span 2;">
-        <label for="cfgBottomAdmobUnitId">Bottom Banner AdMob Ad Unit ID</label>
-        <input id="cfgBottomAdmobUnitId" type="text" maxlength="128" placeholder="ca-app-pub-xxxxxxxxxxxxxxxx/zzzzzzzzzz">
-        <div style="margin-top:8px;">
+        <div style="margin-top:4px;">
           <button class="btn btn-primary" id="saveAppConfigBtn" type="button">Save Live Config</button>
         </div>
       </div>
@@ -910,7 +1024,7 @@
   </section>
 
   <section class="grid-2">
-    <div class="card">
+    <div class="card" id="homeCustomAdCard">
       <h3>
         <span>Home Top Banner Ad <span class="slot-pill">1080 &times; 540 px &middot; 2:1</span></span>
         <span class="feed-toast" id="adHomeStatusMsg"></span>
@@ -950,7 +1064,7 @@
       <div id="adHomeList" style="margin-top:12px;"></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="bottomCustomAdCard">
       <h3>
         <span>Other Screens Bottom Bar Ad <span class="slot-pill">1080 &times; 150 px</span></span>
         <span class="feed-toast" id="adBottomStatusMsg"></span>
@@ -991,6 +1105,9 @@
     </div>
   </section>
 
+  </div>
+
+  <div class="page-view" data-page="overview">
   <!-- Overview KPIs -->
   <div id="sec-analytics" class="section-hdr">
     <h2>Users, Trips &amp; Transit Overview</h2>
@@ -1111,6 +1228,9 @@
     </div>
   </section>
 
+  </div>
+
+  <div class="page-view" data-page="crashes">
   <!-- Crash & Bug Scanner -->
   <section id="sec-issues" class="card" style="margin-bottom:16px;">
     <div class="section-hdr" style="margin:0 0 12px;">
@@ -1128,6 +1248,9 @@
     <div id="issuesContainer"></div>
   </section>
 
+  </div>
+
+  <div class="page-view" data-page="feedback">
   <!-- User Ideas & Complaints -->
   <section id="sec-feedback" class="card">
     <div class="section-hdr" style="margin:0 0 12px;">
@@ -1160,7 +1283,10 @@
     </div>
     <div id="feedbackContainer"></div>
   </section>
+  </div>
+  </main>
 </div>
+<div class="toast-pop" id="toastPop"></div>
 
 <script>
   let currentRange = '7d';
@@ -1408,6 +1534,12 @@
   }
 
   function renderIssues(issues) {
+    const openCount = (issues || []).filter(i => !i.resolved).length;
+    const badgeEl = document.getElementById('navCrashBadge');
+    if (badgeEl) {
+      badgeEl.textContent = String(openCount);
+      badgeEl.style.display = openCount > 0 ? 'inline-block' : 'none';
+    }
     const container = document.getElementById('issuesContainer');
     const q = issueSearchTerm.trim().toLowerCase();
     const filtered = (issues || []).filter(it => {
@@ -1695,6 +1827,7 @@
       setIfIdle('cfgBottomAdProvider', d.config?.global_bottom_ad_provider || 'custom');
       setIfIdle('cfgBottomAdmobFormat', d.config?.global_bottom_admob_format || 'anchored_adaptive');
       setIfIdle('cfgBottomAdmobUnitId', d.config?.global_bottom_admob_unit_id || '');
+      syncAdProviderVisibility();
 
       const annList = document.getElementById('annList');
       const anns = d.announcements || [];
@@ -2069,6 +2202,45 @@
     feedbackSearchTerm = e.target.value;
     loadFeedbackAdmin();
   });
+
+  function syncAdProviderVisibility() {
+    const homeProv = document.getElementById('cfgHomeAdProvider')?.value || 'custom';
+    const bottomProv = document.getElementById('cfgBottomAdProvider')?.value || 'custom';
+    const homeAdmob = document.getElementById('cfgHomeAdmobFields');
+    const bottomAdmob = document.getElementById('cfgBottomAdmobFields');
+    const homeCustom = document.getElementById('homeCustomAdCard');
+    const bottomCustom = document.getElementById('bottomCustomAdCard');
+    if (homeAdmob) homeAdmob.style.display = homeProv === 'admob' ? 'grid' : 'none';
+    if (bottomAdmob) bottomAdmob.style.display = bottomProv === 'admob' ? 'grid' : 'none';
+    if (homeCustom) homeCustom.style.opacity = homeProv === 'custom' ? '1' : '0.45';
+    if (bottomCustom) bottomCustom.style.opacity = bottomProv === 'custom' ? '1' : '0.45';
+  }
+  document.getElementById('cfgHomeAdProvider')?.addEventListener('change', syncAdProviderVisibility);
+  document.getElementById('cfgBottomAdProvider')?.addEventListener('change', syncAdProviderVisibility);
+
+  function activateRoutePage() {
+    const path = window.location.pathname.replace(/\/+$/, '');
+    const pageMap = {
+      '/dashboard': ['overview', 'Live & Transit Overview'],
+      '/dashboard/ads': ['ads', 'Ads, Notifications & Live Config'],
+      '/dashboard/crashes': ['crashes', 'Crash & Bug Scanner'],
+      '/dashboard/server': ['server', 'Server Usage & API Latency'],
+      '/dashboard/feedback': ['feedback', 'User Ideas & Complaints'],
+    };
+    const [activePage, title] = pageMap[path] || ['overview', 'Live & Transit Overview'];
+    document.querySelectorAll('.page-view').forEach(el => {
+      el.classList.toggle('active', el.dataset.page === activePage);
+    });
+    document.querySelectorAll('.side-link[data-nav]').forEach(el => {
+      el.classList.toggle('active', el.dataset.nav === activePage);
+    });
+    const titleEl = document.getElementById('pageTitle');
+    if (titleEl) titleEl.textContent = title;
+    const rangeTabs = document.getElementById('rangeTabs');
+    if (rangeTabs) rangeTabs.style.display = (activePage === 'overview' || activePage === 'crashes' || activePage === 'server') ? 'inline-flex' : 'none';
+    syncAdProviderVisibility();
+  }
+  activateRoutePage();
 
   loadData();
   loadAppFeedAdmin();
