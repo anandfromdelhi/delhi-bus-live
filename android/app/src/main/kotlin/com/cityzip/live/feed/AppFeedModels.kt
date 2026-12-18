@@ -39,6 +39,19 @@ data class AppAdSlotsDto(
 )
 
 @Serializable
+data class AppAdSlotConfigDto(
+    val provider: String = "custom",
+    @SerialName("admob_unit_id") val admobUnitId: String = "",
+    @SerialName("admob_format") val admobFormat: String = "",
+)
+
+@Serializable
+data class AppAdSlotConfigsDto(
+    @SerialName("home_top") val homeTop: AppAdSlotConfigDto = AppAdSlotConfigDto(admobFormat = "native"),
+    @SerialName("global_bottom") val globalBottom: AppAdSlotConfigDto = AppAdSlotConfigDto(admobFormat = "anchored_adaptive"),
+)
+
+@Serializable
 data class AppFeedResponseDto(
     @SerialName("generated_at_ms") val generatedAtMs: Long = 0L,
     @SerialName("min_supported_version_code") val minSupportedVersionCode: Int = 0,
@@ -46,6 +59,7 @@ data class AppFeedResponseDto(
     @SerialName("server_url") val serverUrl: String = "",
     val announcements: List<AppAnnouncementDto> = emptyList(),
     val ads: AppAdSlotsDto = AppAdSlotsDto(),
+    @SerialName("ad_configs") val adConfigs: AppAdSlotConfigsDto = AppAdSlotConfigsDto(),
 )
 
 @Serializable
@@ -69,6 +83,8 @@ data class AppFeedUiState(
     val announcementHistory: List<StoredAnnouncementRecord> = emptyList(),
     val homeTopAd: AppAdBannerDto? = null,
     val globalBottomAd: AppAdBannerDto? = null,
+    val homeTopAdConfig: AppAdSlotConfigDto = AppAdSlotConfigDto(admobFormat = "native"),
+    val globalBottomAdConfig: AppAdSlotConfigDto = AppAdSlotConfigDto(admobFormat = "anchored_adaptive"),
     val baseServerUrl: String = "",
     val lastFetchedMs: Long = 0L,
 ) {

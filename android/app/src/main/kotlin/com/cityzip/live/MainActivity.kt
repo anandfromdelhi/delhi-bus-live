@@ -20,7 +20,6 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -148,7 +147,7 @@ class MainActivity : ComponentActivity() {
         AppThemeMode.DARK -> true
       }
 
-      SideEffect {
+      LaunchedEffect(isDarkTheme) {
         enableEdgeToEdge(
           statusBarStyle = if (isDarkTheme) {
             SystemBarStyle.dark(Color.TRANSPARENT)

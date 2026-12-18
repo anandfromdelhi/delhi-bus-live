@@ -1,5 +1,4 @@
-# Disable aggressive R8 bytecode optimizations while keeping shrinking & obfuscation active.
--dontoptimize
+# R8 bytecode optimization is enabled via proguard-android-optimize.txt.
 
 # Keep attributes required for kotlinx.serialization generics, reflection, and stack traces.
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, SourceFile, LineNumberTable

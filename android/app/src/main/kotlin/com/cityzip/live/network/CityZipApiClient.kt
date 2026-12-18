@@ -517,9 +517,14 @@ class CityZipApiClient {
         var attempt = 0
         while (true) {
             try {
-                return@withContext client.newCall(req).execute().use { resp ->
+                var shouldRetryTransient = false
+                val decoded = client.newCall(req).execute().use { resp ->
                     val bodyStr = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
+                        if (attempt == 0 && resp.code in setOf(502, 503, 504)) {
+                            shouldRetryTransient = true
+                            return@use null
+                        }
                         if (reportErrors && resp.code >= 500) {
                             TelemetryManager.recordNonFatal(
                                 errorType = "ApiHttp${resp.code}",
@@ -534,6 +539,12 @@ class CityZipApiClient {
                     }
                     json.decodeFromString<T>(bodyStr)
                 }
+                if (shouldRetryTransient) {
+                    attempt += 1
+                    kotlinx.coroutines.delay(400L)
+                    continue
+                }
+                return@withContext decoded as T
             } catch (e: SerializationException) {
                 if (reportErrors) {
                     TelemetryManager.recordNonFatal(

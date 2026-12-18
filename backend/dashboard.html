@@ -808,6 +808,45 @@
       <div class="field" style="grid-column: span 2;">
         <label for="cfgServerUrl">Remote Server URL Override (optional, https:// only — blank = default)</label>
         <input id="cfgServerUrl" type="url" maxlength="256" placeholder="https://130-210-17-147.sslip.io (leave blank unless migrating)">
+      </div>
+      <div class="field">
+        <label for="cfgHomeAdProvider">Home Top Ad Slot Provider</label>
+        <select id="cfgHomeAdProvider">
+          <option value="custom">Custom Image / GIF</option>
+          <option value="admob">Google AdMob</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="cfgHomeAdmobFormat">Home Top AdMob Format</label>
+        <select id="cfgHomeAdmobFormat">
+          <option value="native">Native Advanced (Rounded Card)</option>
+          <option value="inline_adaptive">Inline Adaptive Banner</option>
+          <option value="medium_rectangle">Medium Rectangle (300x250)</option>
+        </select>
+      </div>
+      <div class="field" style="grid-column: span 2;">
+        <label for="cfgHomeAdmobUnitId">Home Top AdMob Ad Unit ID</label>
+        <input id="cfgHomeAdmobUnitId" type="text" maxlength="128" placeholder="ca-app-pub-xxxxxxxxxxxxxxxx/yyyyyyyyyy">
+      </div>
+      <div class="field">
+        <label for="cfgBottomAdProvider">Bottom Banner Slot Provider</label>
+        <select id="cfgBottomAdProvider">
+          <option value="custom">Custom Image / GIF</option>
+          <option value="admob">Google AdMob</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="cfgBottomAdmobFormat">Bottom Banner AdMob Format</label>
+        <select id="cfgBottomAdmobFormat">
+          <option value="anchored_adaptive">Anchored Adaptive Banner (Recommended)</option>
+          <option value="banner">Standard Banner (320x50)</option>
+        </select>
+      </div>
+      <div class="field" style="grid-column: span 2;">
+        <label for="cfgBottomAdmobUnitId">Bottom Banner AdMob Ad Unit ID</label>
+        <input id="cfgBottomAdmobUnitId" type="text" maxlength="128" placeholder="ca-app-pub-xxxxxxxxxxxxxxxx/zzzzzzzzzz">
         <div style="margin-top:8px;">
           <button class="btn btn-primary" id="saveAppConfigBtn" type="button">Save Live Config</button>
         </div>
@@ -1646,6 +1685,16 @@
       if (srvUrlEl && document.activeElement !== srvUrlEl) {
         srvUrlEl.value = d.config?.server_url || '';
       }
+      const setIfIdle = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && document.activeElement !== el) el.value = val;
+      };
+      setIfIdle('cfgHomeAdProvider', d.config?.home_top_ad_provider || 'custom');
+      setIfIdle('cfgHomeAdmobFormat', d.config?.home_top_admob_format || 'native');
+      setIfIdle('cfgHomeAdmobUnitId', d.config?.home_top_admob_unit_id || '');
+      setIfIdle('cfgBottomAdProvider', d.config?.global_bottom_ad_provider || 'custom');
+      setIfIdle('cfgBottomAdmobFormat', d.config?.global_bottom_admob_format || 'anchored_adaptive');
+      setIfIdle('cfgBottomAdmobUnitId', d.config?.global_bottom_admob_unit_id || '');
 
       const annList = document.getElementById('annList');
       const anns = d.announcements || [];
@@ -1692,6 +1741,12 @@
           advertise_text: document.getElementById('cfgAdvertiseText').value,
           min_supported_version_code: parseInt(document.getElementById('cfgMinVersion').value || '0', 10) || 0,
           server_url: (document.getElementById('cfgServerUrl')?.value || '').trim(),
+          home_top_ad_provider: document.getElementById('cfgHomeAdProvider')?.value || 'custom',
+          home_top_admob_format: document.getElementById('cfgHomeAdmobFormat')?.value || 'native',
+          home_top_admob_unit_id: (document.getElementById('cfgHomeAdmobUnitId')?.value || '').trim(),
+          global_bottom_ad_provider: document.getElementById('cfgBottomAdProvider')?.value || 'custom',
+          global_bottom_admob_format: document.getElementById('cfgBottomAdmobFormat')?.value || 'anchored_adaptive',
+          global_bottom_admob_unit_id: (document.getElementById('cfgBottomAdmobUnitId')?.value || '').trim(),
         })
       });
       if (res.status === 401) { window.location.reload(); return; }

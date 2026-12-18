@@ -1595,6 +1595,12 @@ class AppConfigUpdateRequest(BaseModel):
     advertise_text: str | None = Field(None, max_length=4000)
     min_supported_version_code: int | None = Field(None, ge=0, le=99999999)
     server_url: str | None = Field(None, max_length=256)
+    home_top_ad_provider: str | None = Field(None, max_length=32)
+    home_top_admob_unit_id: str | None = Field(None, max_length=128)
+    home_top_admob_format: str | None = Field(None, max_length=32)
+    global_bottom_ad_provider: str | None = Field(None, max_length=32)
+    global_bottom_admob_unit_id: str | None = Field(None, max_length=128)
+    global_bottom_admob_format: str | None = Field(None, max_length=32)
 
 
 @app.get("/api/app-feed")
@@ -1662,6 +1668,12 @@ async def admin_update_app_config(request: Request, body: AppConfigUpdateRequest
             advertise_text=body.advertise_text,
             min_supported_version_code=body.min_supported_version_code,
             server_url=body.server_url,
+            home_top_ad_provider=body.home_top_ad_provider,
+            home_top_admob_unit_id=body.home_top_admob_unit_id,
+            home_top_admob_format=body.home_top_admob_format,
+            global_bottom_ad_provider=body.global_bottom_ad_provider,
+            global_bottom_admob_unit_id=body.global_bottom_admob_unit_id,
+            global_bottom_admob_format=body.global_bottom_admob_format,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -366,6 +366,12 @@ class AppFeedRepository:
             "advertise_text": DEFAULT_ADVERTISE_TEXT,
             "min_supported_version_code": "0",
             "server_url": "",
+            "home_top_ad_provider": "custom",
+            "home_top_admob_unit_id": "",
+            "home_top_admob_format": "native",
+            "global_bottom_ad_provider": "custom",
+            "global_bottom_admob_unit_id": "",
+            "global_bottom_admob_format": "anchored_adaptive",
         }
         with self._lock:
             if self._is_postgres:
@@ -410,6 +416,12 @@ class AppFeedRepository:
         result.setdefault("advertise_text", DEFAULT_ADVERTISE_TEXT)
         result.setdefault("min_supported_version_code", "0")
         result.setdefault("server_url", "")
+        result.setdefault("home_top_ad_provider", "custom")
+        result.setdefault("home_top_admob_unit_id", "")
+        result.setdefault("home_top_admob_format", "native")
+        result.setdefault("global_bottom_ad_provider", "custom")
+        result.setdefault("global_bottom_admob_unit_id", "")
+        result.setdefault("global_bottom_admob_format", "anchored_adaptive")
         return result
 
     def get_config(self) -> dict[str, Any]:
@@ -423,6 +435,12 @@ class AppFeedRepository:
             "advertise_text": cfg.get("advertise_text", DEFAULT_ADVERTISE_TEXT) or DEFAULT_ADVERTISE_TEXT,
             "min_supported_version_code": min_ver,
             "server_url": cfg.get("server_url", "") or "",
+            "home_top_ad_provider": cfg.get("home_top_ad_provider", "custom") or "custom",
+            "home_top_admob_unit_id": cfg.get("home_top_admob_unit_id", "") or "",
+            "home_top_admob_format": cfg.get("home_top_admob_format", "native") or "native",
+            "global_bottom_ad_provider": cfg.get("global_bottom_ad_provider", "custom") or "custom",
+            "global_bottom_admob_unit_id": cfg.get("global_bottom_admob_unit_id", "") or "",
+            "global_bottom_admob_format": cfg.get("global_bottom_admob_format", "anchored_adaptive") or "anchored_adaptive",
         }
 
     def update_config(
@@ -430,6 +448,12 @@ class AppFeedRepository:
         advertise_text: str | None = None,
         min_supported_version_code: int | None = None,
         server_url: str | None = None,
+        home_top_ad_provider: str | None = None,
+        home_top_admob_unit_id: str | None = None,
+        home_top_admob_format: str | None = None,
+        global_bottom_ad_provider: str | None = None,
+        global_bottom_admob_unit_id: str | None = None,
+        global_bottom_admob_format: str | None = None,
     ) -> dict[str, Any]:
         now_ms = int(time.time() * 1000)
         updates: dict[str, str] = {}
@@ -440,6 +464,30 @@ class AppFeedRepository:
             updates["min_supported_version_code"] = str(max(0, int(min_supported_version_code)))
         if server_url is not None:
             updates["server_url"] = validate_server_url_override(server_url)
+        if home_top_ad_provider is not None:
+            val = home_top_ad_provider.strip().lower()
+            if val not in {"custom", "admob", "off"}:
+                raise ValueError("Invalid home_top_ad_provider")
+            updates["home_top_ad_provider"] = val
+        if home_top_admob_unit_id is not None:
+            updates["home_top_admob_unit_id"] = home_top_admob_unit_id.strip()[:128]
+        if home_top_admob_format is not None:
+            val = home_top_admob_format.strip().lower()
+            if val not in {"native", "inline_adaptive", "medium_rectangle"}:
+                raise ValueError("Invalid home_top_admob_format")
+            updates["home_top_admob_format"] = val
+        if global_bottom_ad_provider is not None:
+            val = global_bottom_ad_provider.strip().lower()
+            if val not in {"custom", "admob", "off"}:
+                raise ValueError("Invalid global_bottom_ad_provider")
+            updates["global_bottom_ad_provider"] = val
+        if global_bottom_admob_unit_id is not None:
+            updates["global_bottom_admob_unit_id"] = global_bottom_admob_unit_id.strip()[:128]
+        if global_bottom_admob_format is not None:
+            val = global_bottom_admob_format.strip().lower()
+            if val not in {"anchored_adaptive", "banner"}:
+                raise ValueError("Invalid global_bottom_admob_format")
+            updates["global_bottom_admob_format"] = val
 
         with self._lock:
             if self._is_postgres:
@@ -952,6 +1000,18 @@ class AppFeedRepository:
                     continue
             active_announcements.append(ann)
 
+        home_provider = (cfg.get("home_top_ad_provider", "custom") or "custom").strip().lower()
+        if home_provider not in {"custom", "admob", "off"}:
+            home_provider = "custom"
+        home_unit_id = (cfg.get("home_top_admob_unit_id", "") or "").strip()
+        home_format = (cfg.get("home_top_admob_format", "native") or "native").strip().lower()
+
+        bottom_provider = (cfg.get("global_bottom_ad_provider", "custom") or "custom").strip().lower()
+        if bottom_provider not in {"custom", "admob", "off"}:
+            bottom_provider = "custom"
+        bottom_unit_id = (cfg.get("global_bottom_admob_unit_id", "") or "").strip()
+        bottom_format = (cfg.get("global_bottom_admob_format", "anchored_adaptive") or "anchored_adaptive").strip().lower()
+
         home_top_ad: dict[str, Any] | None = None
         global_bottom_ad: dict[str, Any] | None = None
         for row in ad_rows:
@@ -960,9 +1020,9 @@ class AppFeedRepository:
                 continue
             if self.resolve_media_path(ad["media_filename"]) is None:
                 continue
-            if ad["slot"] == "home_top" and home_top_ad is None:
+            if ad["slot"] == "home_top" and home_provider == "custom" and home_top_ad is None:
                 home_top_ad = ad
-            elif ad["slot"] == "global_bottom" and global_bottom_ad is None:
+            elif ad["slot"] == "global_bottom" and bottom_provider == "custom" and global_bottom_ad is None:
                 global_bottom_ad = ad
             if home_top_ad is not None and global_bottom_ad is not None:
                 break
@@ -981,6 +1041,18 @@ class AppFeedRepository:
             "ads": {
                 "home_top": home_top_ad,
                 "global_bottom": global_bottom_ad,
+            },
+            "ad_configs": {
+                "home_top": {
+                    "provider": home_provider,
+                    "admob_unit_id": home_unit_id,
+                    "admob_format": home_format,
+                },
+                "global_bottom": {
+                    "provider": bottom_provider,
+                    "admob_unit_id": bottom_unit_id,
+                    "admob_format": bottom_format,
+                },
             },
         }
 

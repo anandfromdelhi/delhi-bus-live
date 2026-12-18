@@ -253,6 +253,8 @@ object AppFeedManager {
             announcementHistory = history,
             homeTopAd = feed?.ads?.homeTop,
             globalBottomAd = feed?.ads?.globalBottom,
+            homeTopAdConfig = feed?.adConfigs?.homeTop ?: AppAdSlotConfigDto(admobFormat = "native"),
+            globalBottomAdConfig = feed?.adConfigs?.globalBottom ?: AppAdSlotConfigDto(admobFormat = "anchored_adaptive"),
             baseServerUrl = baseServerUrl,
             lastFetchedMs = lastFetchedMs,
         )
