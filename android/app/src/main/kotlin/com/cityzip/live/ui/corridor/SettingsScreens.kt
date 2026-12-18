@@ -1108,6 +1108,12 @@ fun AboutAppScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val versionName = remember(context) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "1.3.2" }
+    }
     BackHandler(onBack = onBack)
 
     Scaffold(
@@ -1160,7 +1166,7 @@ fun AboutAppScreen(
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Text(
-                        text = stringResource(R.string.about_version),
+                        text = stringResource(R.string.about_version, versionName),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1180,6 +1186,8 @@ fun AboutAppScreen(
                 title = stringResource(R.string.about_desc_title),
                 body = stringResource(R.string.about_desc_body),
             )
+
+            AboutFeaturesCard()
 
             AboutSectionCard(
                 title = stringResource(R.string.about_purpose_title),
@@ -1234,6 +1242,77 @@ fun AboutAppScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AboutFeaturesCard() {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.about_features_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            AboutFeatureGroup(
+                icon = Icons.Filled.DirectionsBus,
+                title = stringResource(R.string.about_features_bus_title),
+                bullets = stringResource(R.string.about_features_bus_body),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            AboutFeatureGroup(
+                icon = Icons.Filled.Map,
+                title = stringResource(R.string.about_features_metro_title),
+                bullets = stringResource(R.string.about_features_metro_body),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            AboutFeatureGroup(
+                icon = Icons.Filled.NotificationsActive,
+                title = stringResource(R.string.about_features_tools_title),
+                bullets = stringResource(R.string.about_features_tools_body),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutFeatureGroup(
+    icon: ImageVector,
+    title: String,
+    bullets: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Text(
+            text = bullets,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
