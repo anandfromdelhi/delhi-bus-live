@@ -103,4 +103,24 @@ class MetroAnnouncementMatcherTest {
         assertNotNull(captured)
         assertTrue(captured!!.size >= 16_000)
     }
+
+    @Test
+    fun bpeHotwordEncoderTokenizesStationNamesIntoValidVocabTokens() {
+        val sampleVocab = listOf(
+            "<blk> 0",
+            "<unk> 2",
+            "\u2581 20",
+            "\u2581THE 4",
+            "\u2581NEXT 100",
+            "R 30", "A 31", "J 32", "I 33", "V 34",
+            "C 35", "H 36", "O 37", "W 38", "K 39",
+            "S 40", "T 41", "ION 42",
+        )
+        val encoder = BpeHotwordEncoder.fromTokensLines(sampleVocab)
+        val encoded = encoder.encodePhrases(listOf("Rajiv Chowk", "Next Station"))
+        assertEquals(
+            "\u2581 R A J I V \u2581 C H O W K\n\u2581NEXT \u2581 S T A T ION",
+            encoded,
+        )
+    }
 }

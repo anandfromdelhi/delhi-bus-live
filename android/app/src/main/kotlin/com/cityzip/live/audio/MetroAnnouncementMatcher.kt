@@ -337,3 +337,68 @@ object MetroAnnouncementMatcher {
         '्' to "", 'ृ' to "ri",
     )
 }
+
+/**
+ * Encodes English phrases (such as upcoming Metro station names) into space-separated
+ * SentencePiece BPE tokens from `tokens.txt` for Sherpa-ONNX `modified_beam_search` hotwords.
+ */
+class BpeHotwordEncoder(
+    private val vocab: Set<String>,
+) {
+    private val maxTokenLen: Int = vocab.maxOfOrNull { it.length } ?: 1
+
+    fun encodePhrase(phrase: String): String {
+        val words = phrase
+            .uppercase()
+            .replace(NON_ALPHA_REGEX, " ")
+            .trim()
+            .split(WHITESPACE_REGEX)
+            .filter { it.isNotBlank() }
+        if (words.isEmpty()) return ""
+
+        val outTokens = ArrayList<String>(words.size * 3)
+        for (word in words) {
+            val target = "\u2581$word"
+            var idx = 0
+            while (idx < target.length) {
+                val maxEnd = min(target.length, idx + maxTokenLen)
+                var matched: String? = null
+                for (end in maxEnd downTo idx + 1) {
+                    val sub = target.substring(idx, end)
+                    if (sub in vocab) {
+                        matched = sub
+                        break
+                    }
+                }
+                if (matched == null) return ""
+                outTokens.add(matched)
+                idx += matched.length
+            }
+        }
+        return outTokens.joinToString(" ")
+    }
+
+    fun encodePhrases(phrases: Iterable<String>): String {
+        return phrases
+            .map { encodePhrase(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
+    }
+
+    companion object {
+        private val NON_ALPHA_REGEX = Regex("[^A-Z ]+")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
+        fun fromTokensLines(lines: Iterable<String>): BpeHotwordEncoder {
+            val vocab = HashSet<String>()
+            for (line in lines) {
+                val tok = line.trimEnd().substringBefore(' ')
+                if (tok.isNotEmpty() && !tok.startsWith("<") && !tok.startsWith("#")) {
+                    vocab.add(tok)
+                }
+            }
+            return BpeHotwordEncoder(vocab)
+        }
+    }
+}
