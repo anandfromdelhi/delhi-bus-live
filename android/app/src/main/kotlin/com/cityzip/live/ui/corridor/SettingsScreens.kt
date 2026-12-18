@@ -561,7 +561,7 @@ fun SettingsScreen(
                         val windowText = String.format(Locale.US, "%02d:%02d–%02d:%02d", sh, sm, eh, em)
                         val modeText = when (alert.scheduleMode.uppercase(Locale.US)) {
                             "TOMORROW" -> "Tomorrow"
-                            "WEEKDAYS" -> "Weekdays"
+                            "WEEKDAYS" -> "Mon–Sat"
                             else -> "Every Day"
                         }
                         Row(

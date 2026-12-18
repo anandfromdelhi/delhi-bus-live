@@ -31,7 +31,7 @@ def compute_days_mask(schedule_mode: str, now_ist: datetime | None = None) -> tu
     """Return (days_mask, one_shot_date_ist) for a schedule mode."""
     mode = (schedule_mode or "").strip().upper()
     if mode == "WEEKDAYS":
-        return 0b0011111, ""  # Mon..Fri (bits 0..4)
+        return 0b0111111, ""  # Mon..Sat (bits 0..5)
     if mode == "ALL_WEEK":
         return 0b1111111, ""  # Mon..Sun (bits 0..6)
     if mode == "TOMORROW":
@@ -170,6 +170,9 @@ class BusAlertRepository:
                     cur.execute(
                         "CREATE INDEX IF NOT EXISTS idx_bus_alerts_active_route ON scheduled_bus_alerts(is_active, route_id)"
                     )
+                    cur.execute(
+                        "UPDATE scheduled_bus_alerts SET days_mask = 63 WHERE schedule_mode = 'WEEKDAYS' AND days_mask = 31"
+                    )
                 logger.info("BusAlertRepository connected to external PostgreSQL database.")
                 return
             except Exception as exc:
@@ -219,6 +222,9 @@ class BusAlertRepository:
         )
         self._sqlite_conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_bus_alerts_user ON scheduled_bus_alerts(user_id)"
+        )
+        self._sqlite_conn.execute(
+            "UPDATE scheduled_bus_alerts SET days_mask = 63 WHERE schedule_mode = 'WEEKDAYS' AND days_mask = 31"
         )
         self._sqlite_conn.commit()
         logger.info("BusAlertRepository using local SQLite at %s", self._sqlite_path)

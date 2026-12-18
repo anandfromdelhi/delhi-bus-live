@@ -224,14 +224,16 @@ fun OcrScannerDialog(
     var previewBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var reticleBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
-    val latinRecognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    val latinRecognizer = remember {
+        runCatching { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }.getOrNull()
+    }
     val devanagariRecognizer = remember {
-        TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
+        runCatching { TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build()) }.getOrNull()
     }
     DisposableEffect(Unit) {
         onDispose {
-            latinRecognizer.close()
-            devanagariRecognizer.close()
+            latinRecognizer?.close()
+            devanagariRecognizer?.close()
         }
     }
 
@@ -253,13 +255,18 @@ fun OcrScannerDialog(
             reticleBounds = reticleBounds,
         )
         val inputImage = InputImage.fromBitmap(cropped, 0)
-        val latinTask = latinRecognizer.process(inputImage)
-        val devanagariTask = devanagariRecognizer.process(inputImage)
+        val latinTask = latinRecognizer?.process(inputImage)
+        val devanagariTask = devanagariRecognizer?.process(inputImage)
+        val tasks = listOfNotNull(latinTask, devanagariTask)
+        if (tasks.isEmpty()) {
+            phase = ScannerPhase.NoMatch
+            return
+        }
 
-        Tasks.whenAllComplete(latinTask, devanagariTask)
+        Tasks.whenAllComplete(tasks)
             .addOnCompleteListener {
-                val latinText = if (latinTask.isSuccessful) latinTask.result.text else ""
-                val devText = if (devanagariTask.isSuccessful) devanagariTask.result.text else ""
+                val latinText = if (latinTask != null && latinTask.isSuccessful) latinTask.result.text else ""
+                val devText = if (devanagariTask != null && devanagariTask.isSuccessful) devanagariTask.result.text else ""
                 val combined = listOf(latinText, devText)
                     .filter { it.isNotBlank() }
                     .joinToString("\n")
@@ -684,8 +691,8 @@ private fun OcrCameraPreview(
     metroStations: List<MetroSchematicStationDto>,
     torchEnabled: Boolean,
     isPaused: Boolean,
-    latinRecognizer: com.google.mlkit.vision.text.TextRecognizer,
-    devanagariRecognizer: com.google.mlkit.vision.text.TextRecognizer,
+    latinRecognizer: com.google.mlkit.vision.text.TextRecognizer?,
+    devanagariRecognizer: com.google.mlkit.vision.text.TextRecognizer?,
     onPreviewViewReady: (PreviewView) -> Unit,
     onPreviewBoundsChanged: (androidx.compose.ui.geometry.Rect) -> Unit,
     onMatchesFound: (List<String>) -> Unit,
@@ -737,19 +744,23 @@ private fun OcrCameraPreview(
 
                 val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
 
-                val latinTask = latinRecognizer.process(inputImage)
+                val latinTask = latinRecognizer?.process(inputImage)
                 val devanagariTask = if (mode == OcrScanMode.METRO_STATION) {
-                    devanagariRecognizer.process(inputImage)
+                    devanagariRecognizer?.process(inputImage)
                 } else {
                     null
                 }
 
                 val tasks = listOfNotNull(latinTask, devanagariTask)
+                if (tasks.isEmpty()) {
+                    imageProxy.close()
+                    return@setAnalyzer
+                }
                 Tasks.whenAllComplete(tasks)
                     .addOnCompleteListener {
                         try {
                             if (pausedState) return@addOnCompleteListener
-                            val latinText = if (latinTask.isSuccessful) {
+                            val latinText = if (latinTask != null && latinTask.isSuccessful) {
                                 extractReticleText(latinTask.result, uprightWidth, uprightHeight)
                             } else {
                                 ""

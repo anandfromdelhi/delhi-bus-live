@@ -3,7 +3,7 @@
 ## 1. Release Bundle & Build Details
 - **AAB Path:** `android/app/build/outputs/bundle/release/app-release.aab`
 - **Package Name (`applicationId`):** `com.cityzip.live`
-- **Version:** `1.3.0` (`versionCode = 5`)
+- **Version:** `1.3.2` (`versionCode = 7`)
 - **SDK:** `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`
 - **Signing:** Signed with `key/delhi-bus-live-release.jks` via `android/keystore.properties`
 - **Optional CI Optimization:** Pass `-PreleaseMinify=true` to `./gradlew bundleRelease` on higher-RAM machines to enable R8 shrinking/obfuscation.
@@ -54,6 +54,13 @@ Available in English and हिन्दी (Hindi), with Light, Dark, and Syste
 
 DATA SOURCE & DISCLAIMER
 CityZip is an independent commuter utility and is NOT affiliated with, endorsed by, or operated by Delhi Transport Corporation (DTC), DIMTS, Delhi Metro Rail Corporation (DMRC), or the Government of NCT of Delhi. Public transit schedules and real-time vehicle feeds are sourced from Delhi Open Transit Data (OTD) and open GTFS datasets.
+```
+
+### Release Notes (`1.3.2` / `versionCode 7`)
+```text
+• Updated scheduled bus alert "Weekdays" option to cover Monday–Saturday.
+• Fixed a startup/OCR scanner crash on certain devices when ML Kit text recognition is unavailable.
+• Improved backend response caching for Metro network data.
 ```
 
 ### Release Notes (`1.3.0` / `versionCode 5`)

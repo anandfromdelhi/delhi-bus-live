@@ -630,7 +630,7 @@
     <string name="sched_select_stop">Select Bus Stop</string>
     <string name="sched_days_label">Repeat Days</string>
     <string name="sched_mode_tomorrow">Tomorrow</string>
-    <string name="sched_mode_weekdays">Weekdays</string>
+    <string name="sched_mode_weekdays">Mon–Sat</string>
     <string name="sched_mode_all_week">Every Day</string>
     <string name="sched_window_label">Time Window (Max 1 hr)</string>
     <string name="sched_start_time">Start Time</string>

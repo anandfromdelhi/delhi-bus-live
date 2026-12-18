@@ -626,7 +626,7 @@
     <string name="sched_select_stop">बस स्टॉप चुनें</string>
     <string name="sched_days_label">दिन चुनें</string>
     <string name="sched_mode_tomorrow">कल</string>
-    <string name="sched_mode_weekdays">सोम–शुक्र</string>
+    <string name="sched_mode_weekdays">सोम–शनि</string>
     <string name="sched_mode_all_week">हर दिन</string>
     <string name="sched_window_label">समय विंडो (अधिकतम 1 घंटा)</string>
     <string name="sched_start_time">शुरुआती समय</string>

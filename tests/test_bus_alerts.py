@@ -179,3 +179,31 @@ def test_bus_alerts_http_endpoints(tmp_path: Path) -> None:
         state.bus_alert_repo = prev_repo
         state.ready_event = prev_ready
         repo.close()
+
+
+def test_weekdays_includes_saturday_excludes_sunday(tmp_path: Path) -> None:
+    from backend.bus_alerts import compute_days_mask
+
+    mask, one_shot = compute_days_mask("WEEKDAYS")
+    assert mask == 0b0111111
+    assert one_shot == ""
+
+    idx = _sample_index()
+    repo = BusAlertRepository(database_url="", sqlite_path=tmp_path / "alerts_sat.db")
+    try:
+        repo.upsert_push_token("user-sat-1234", "fcm-token-sat-123456")
+        repo.create_alert(
+            ScheduledAlertCreateIn("user-sat-1234", "R962", "s4", "WEEKDAYS", 480, 540, 2, False),
+            idx,
+        )
+        # 2026-12-19 is Saturday, 2026-12-20 is Sunday
+        sat_0830 = datetime(2026, 12, 19, 8, 30, tzinfo=_IST)
+        sun_0830 = datetime(2026, 12, 20, 8, 30, tzinfo=_IST)
+        lv = LiveVehicle("DL1PC2001", "R962", "T1", 28.605, 77.200, 1400, 5, 500.0, 5.0, 6.0, False, "SH1")
+
+        sat_jobs = repo.evaluate_matches_for_snapshot(idx, {"R962": [lv]}, now_ist=sat_0830)
+        assert len(sat_jobs) == 1
+        sun_jobs = repo.evaluate_matches_for_snapshot(idx, {"R962": [lv]}, now_ist=sun_0830)
+        assert sun_jobs == []
+    finally:
+        repo.close()

@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import datetime
 import gc
 import hmac
+import json
 import logging
 import os
 from pathlib import Path
@@ -101,6 +102,7 @@ _CELL_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "cell_towers_dashb
 _METRO_LOCKS_DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "metro_locks_dashboard.html"
 _TELEMETRY_SUMMARY_CACHE_TTL_SEC = 15.0
 _telemetry_summary_cache: dict[tuple[str, int, int, int, int], tuple[float, dict[str, Any], int | None]] = {}
+_metro_network_payload_cache: dict[int, bytes] = {}
 _PRIVACY_HTML_PATH = Path(__file__).resolve().parent / "privacy_policy.html"
 _IST = ZoneInfo("Asia/Kolkata")
 
@@ -675,12 +677,22 @@ async def get_corridors(
 
 
 @app.get("/api/metro/network")
-async def get_metro_network() -> JSONResponse:
+async def get_metro_network() -> Response:
     await _require_ready()
     if state.metro_index is None:
         return JSONResponse({"lines": [], "stations": []})
-    payload = await asyncio.to_thread(state.metro_index.network_payload)
-    return JSONResponse(payload, headers={"Cache-Control": "public, max-age=86400"})
+    cache_key = id(state.metro_index)
+    cached_bytes = _metro_network_payload_cache.get(cache_key)
+    if cached_bytes is None:
+        payload = await asyncio.to_thread(state.metro_index.network_payload)
+        cached_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        _metro_network_payload_cache.clear()
+        _metro_network_payload_cache[cache_key] = cached_bytes
+    return Response(
+        content=cached_bytes,
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.get("/api/metro/stations/nearby")

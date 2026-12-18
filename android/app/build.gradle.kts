@@ -22,8 +22,8 @@ android {
     applicationId = "com.cityzip.live"
     minSdk = 26
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.3.0"
+    versionCode = 7
+    versionName = "1.3.2"
     val splitAbi = providers.gradleProperty("splitAbi").map { it.toBoolean() }.getOrElse(false)
     if (!splitAbi) {
       ndk {
@@ -63,8 +63,8 @@ android {
 
   buildTypes {
     release {
-      // Pass -PreleaseMinify=true on CI or higher-RAM machines to enable R8 shrinking/obfuscation.
-      val enableReleaseMinify = providers.gradleProperty("releaseMinify").map { it.toBoolean() }.getOrElse(false)
+      // R8 shrinking & obfuscation are enabled by default for release; pass -PreleaseMinify=false to disable.
+      val enableReleaseMinify = providers.gradleProperty("releaseMinify").map { it.toBoolean() }.getOrElse(true)
       isMinifyEnabled = enableReleaseMinify
       isShrinkResources = enableReleaseMinify
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
