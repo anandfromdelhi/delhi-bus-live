@@ -556,21 +556,29 @@ class CityZipApiClient {
         }
         val req = reqBuilder.build()
         var attempt = 0
+        val maxRetries = 2
         while (true) {
             try {
                 var shouldRetryTransient = false
                 val decoded = client.newCall(req).execute().use { resp ->
                     val bodyStr = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        if (attempt == 0 && resp.code in setOf(502, 503, 504)) {
+                        if (attempt < maxRetries && resp.code in setOf(502, 503, 504)) {
                             shouldRetryTransient = true
                             return@use null
                         }
                         if (reportErrors && resp.code >= 500) {
+                            val serverHeader = resp.headers("server").joinToString(",").take(80)
                             TelemetryManager.recordNonFatal(
                                 errorType = "ApiHttp${resp.code}",
                                 errorMessage = "GET ${req.url.encodedPath} -> HTTP ${resp.code}: ${bodyStr.take(200)}",
-                                contextMap = mapOf("path" to req.url.encodedPath, "code" to resp.code.toString()),
+                                contextMap = mapOf(
+                                    "path" to req.url.encodedPath,
+                                    "code" to resp.code.toString(),
+                                    "attempt" to (attempt + 1).toString(),
+                                    "retried" to (attempt > 0).toString(),
+                                    "server" to serverHeader.ifBlank { "none" },
+                                ),
                             )
                         }
                         throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")
@@ -581,8 +589,10 @@ class CityZipApiClient {
                     json.decodeFromString<T>(bodyStr)
                 }
                 if (shouldRetryTransient) {
+                    val baseDelayMs = if (attempt == 0) 600L else 1_500L
+                    val jitterMs = kotlin.random.Random.nextLong(0L, 250L)
                     attempt += 1
-                    kotlinx.coroutines.delay(400L)
+                    kotlinx.coroutines.delay(baseDelayMs + jitterMs)
                     continue
                 }
                 return@withContext decoded as T
@@ -597,9 +607,11 @@ class CityZipApiClient {
                 }
                 throw e
             } catch (e: SocketTimeoutException) {
-                if (attempt == 0) {
+                if (attempt < maxRetries) {
+                    val baseDelayMs = if (attempt == 0) 600L else 1_500L
+                    val jitterMs = kotlin.random.Random.nextLong(0L, 250L)
                     attempt += 1
-                    kotlinx.coroutines.delay(400L)
+                    kotlinx.coroutines.delay(baseDelayMs + jitterMs)
                     continue
                 }
                 if (reportErrors) {
@@ -607,7 +619,11 @@ class CityZipApiClient {
                         errorType = "ApiTimeout",
                         errorMessage = "GET ${req.url.encodedPath} timed out",
                         throwable = e,
-                        contextMap = mapOf("path" to req.url.encodedPath),
+                        contextMap = mapOf(
+                            "path" to req.url.encodedPath,
+                            "attempt" to (attempt + 1).toString(),
+                            "retried" to (attempt > 0).toString(),
+                        ),
                     )
                 }
                 throw e
@@ -633,10 +649,15 @@ class CityZipApiClient {
                     val bodyStr = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         if (reportErrors && resp.code >= 500) {
+                            val serverHeader = resp.headers("server").joinToString(",").take(80)
                             TelemetryManager.recordNonFatal(
                                 errorType = "ApiHttp${resp.code}",
                                 errorMessage = "POST ${req.url.encodedPath} -> HTTP ${resp.code}: ${bodyStr.take(200)}",
-                                contextMap = mapOf("path" to req.url.encodedPath, "code" to resp.code.toString()),
+                                contextMap = mapOf(
+                                    "path" to req.url.encodedPath,
+                                    "code" to resp.code.toString(),
+                                    "server" to serverHeader.ifBlank { "none" },
+                                ),
                             )
                         }
                         throw IOException("HTTP ${resp.code}: ${bodyStr.ifBlank { resp.message }}")

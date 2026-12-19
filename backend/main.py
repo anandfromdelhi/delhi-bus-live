@@ -336,6 +336,8 @@ async def lifespan(app: FastAPI):
             state.telemetry_repo.close()
         if state.app_feed_repo is not None:
             state.app_feed_repo.close()
+        if state.places_cache_repo is not None:
+            state.places_cache_repo.close()
 
 
 class _EndpointRateLimiter:
@@ -463,7 +465,7 @@ async def _track_server_metrics(request: Request, call_next: Any) -> Response:
         if (now - _last_ram_gc_ts) >= 60.0:
             _last_ram_gc_ts = now
             _adaptive_cache.clear()
-            gc.collect()
+            await asyncio.to_thread(gc.collect)
 
     state.server_metrics.begin_request()
     t0 = time.perf_counter()

@@ -16,6 +16,7 @@ android/.gradle/
 android/.kotlin/
 android/build/
 android/app/build/
+android/r8_mappings/
 android/.idea/
 android/local.properties
 android/keystore.properties

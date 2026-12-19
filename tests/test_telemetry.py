@@ -295,3 +295,42 @@ def test_cell_towers_dashboard_auth_and_payload(monkeypatch, tmp_path: Path) -> 
         assert html_resp.status_code == 200
         assert "Captured Cell Towers" in html_resp.text
         assert "delhiMap" in html_resp.text
+
+
+def test_api_error_fingerprinting_ignores_screen_and_r8_frames() -> None:
+    from backend.telemetry import compute_crash_fingerprint
+
+    fp_timeout_a = compute_crash_fingerprint(
+        "ApiTimeout",
+        "java.net.SocketTimeoutException: timeout\n\tat id.v.k(r8-map-id-abc:12)",
+        "MAIN_TRACK",
+        context={"path": "/api/corridors"},
+    )
+    fp_timeout_b = compute_crash_fingerprint(
+        "ApiTimeout",
+        "java.net.SocketTimeoutException: failed to connect\n\tat okhttp3.RealCall.execute(RealCall.kt:1)",
+        "ROUTE_MAP",
+        context={"path": "/api/corridors"},
+    )
+    fp_timeout_other_path = compute_crash_fingerprint(
+        "ApiTimeout",
+        "java.net.SocketTimeoutException: timeout\n\tat id.v.k(r8-map-id-abc:12)",
+        "MAIN_TRACK",
+        context={"path": "/api/bus-details"},
+    )
+    assert fp_timeout_a == fp_timeout_b
+    assert fp_timeout_a != fp_timeout_other_path
+
+    fp_504_a = compute_crash_fingerprint(
+        "ApiHttp504",
+        "",
+        "HOME",
+        context={"path": "/api/metro/network", "code": "504"},
+    )
+    fp_504_b = compute_crash_fingerprint(
+        "ApiHttp504",
+        "",
+        "ROUTE_DETAILS",
+        context={"path": "/api/metro/network", "code": "504"},
+    )
+    assert fp_504_a == fp_504_b

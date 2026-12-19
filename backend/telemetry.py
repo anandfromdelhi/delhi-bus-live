@@ -69,8 +69,29 @@ def _clamp_ts_ms(ts_ms: int, now_ms: int) -> int:
     return ts_ms
 
 
-def compute_crash_fingerprint(error_type: str, stack_trace: str, screen: str) -> str:
-    """Group identical crashes/bugs by exception type and top app stack frames."""
+def compute_crash_fingerprint(
+    error_type: str,
+    stack_trace: str,
+    screen: str,
+    context: dict[str, Any] | None = None,
+) -> str:
+    """Group identical crashes/bugs by exception type and top app stack frames.
+
+    For network/API errors (ApiTimeout, ApiHttp*), group deterministically by
+    error type, API path, and HTTP code so R8 obfuscation or screen changes do
+    not split identical errors into separate issues.
+    """
+    clean_err = error_type.strip()
+    if clean_err == "ApiTimeout" or clean_err.startswith("ApiHttp"):
+        ctx = context if isinstance(context, dict) else {}
+        path = str(ctx.get("path") or "").strip() or "unknown_path"
+        code = str(ctx.get("code") or "").strip()
+        parts = [clean_err, path]
+        if code:
+            parts.append(code)
+        digest_input = "|".join(parts).encode("utf-8", errors="ignore")
+        return hashlib.sha256(digest_input).hexdigest()[:16]
+
     frames: list[str] = []
     for raw_line in stack_trace.splitlines():
         line = raw_line.strip()
@@ -82,7 +103,7 @@ def compute_crash_fingerprint(error_type: str, stack_trace: str, screen: str) ->
             break
     if not frames:
         frames = [screen.strip() or "unknown_screen"]
-    digest_input = f"{error_type.strip()}|{'|'.join(frames)}".encode("utf-8", errors="ignore")
+    digest_input = f"{clean_err}|{'|'.join(frames)}".encode("utf-8", errors="ignore")
     return hashlib.sha256(digest_input).hexdigest()[:16]
 
 
@@ -434,10 +455,10 @@ class TelemetryRepository:
             cr_rel = _clean_str(cr.os_release, 32, os_release)
             cr_model = _clean_str(cr.device_model, 64, model)
             cr_lang = _clean_str(cr.app_language, 16, app_language)
-            fp = compute_crash_fingerprint(err_type, stack, screen)
+            ctx = cr.context if isinstance(cr.context, dict) else {}
+            fp = compute_crash_fingerprint(err_type, stack, screen, context=ctx)
             crumbs = [ _clean_str(c, 160) for c in cr.breadcrumbs[-25:] if _clean_str(c, 160) ]
             crumbs_json = json.dumps(crumbs, ensure_ascii=False, separators=(",", ":"))[:4096]
-            ctx = cr.context if isinstance(cr.context, dict) else {}
             ctx_json = json.dumps(ctx, ensure_ascii=False, separators=(",", ":"))[:4096]
             norm_crashes.append(
                 (

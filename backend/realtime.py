@@ -3,6 +3,7 @@
 import asyncio
 from collections import defaultdict
 from dataclasses import dataclass
+import hashlib
 import logging
 from pathlib import Path
 import time
@@ -72,6 +73,8 @@ class RealtimeTracker:
         self._history: dict[str, _VehicleHistory] = {}
         self._last_good: dict[str, tuple[LiveVehicle, float]] = {}
         self._prepared_shapes: dict[str, PreparedPolyline] = {}
+        self._last_pb_sha256: bytes | None = None
+        self._http_client: httpx.AsyncClient | None = None
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
 
@@ -104,6 +107,20 @@ class RealtimeTracker:
             except Exception as exc:
                 logger.warning("Realtime poll loop exited with error during stop: %s", exc)
             self._task = None
+        if self._http_client is not None:
+            try:
+                await self._http_client.aclose()
+            except Exception as exc:
+                logger.warning("Realtime HTTP client close warning: %s", exc)
+            self._http_client = None
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                timeout=15.0,
+                limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+            )
+        return self._http_client
 
     async def _safe_poll_once(self) -> None:
         try:
@@ -136,25 +153,25 @@ class RealtimeTracker:
         raw_bytes: bytes | None = None
         if self.settings.otd_api_key:
             last_exc: Exception | None = None
+            client = self._get_http_client()
             for attempt in range(2):
                 try:
-                    async with httpx.AsyncClient(timeout=15.0) as client:
-                        url = self.settings.otd_realtime_url
-                        if "otd.delhi.gov.in" in url:
-                            resp = await client.get(
-                                url,
-                                params={"key": self.settings.otd_api_key},
-                            )
-                        else:
-                            resp = await client.get(
-                                url,
-                                headers={"x-api-key": self.settings.otd_api_key},
-                            )
-                        resp.raise_for_status()
-                        raw_bytes = resp.content
-                        self.source_mode = "otd_live"
-                        last_exc = None
-                        break
+                    url = self.settings.otd_realtime_url
+                    if "otd.delhi.gov.in" in url:
+                        resp = await client.get(
+                            url,
+                            params={"key": self.settings.otd_api_key},
+                        )
+                    else:
+                        resp = await client.get(
+                            url,
+                            headers={"x-api-key": self.settings.otd_api_key},
+                        )
+                    resp.raise_for_status()
+                    raw_bytes = resp.content
+                    self.source_mode = "otd_live"
+                    last_exc = None
+                    break
                 except Exception as exc:
                     last_exc = exc
                     if attempt == 0:
@@ -171,12 +188,18 @@ class RealtimeTracker:
 
         if raw_bytes:
             try:
+                digest = hashlib.blake2b(raw_bytes, digest_size=16).digest()
+                if digest == self._last_pb_sha256 and self.vehicles_by_route:
+                    self.last_poll_wall_ts = time.time()
+                    self.last_error = None
+                    return
                 await self.ingest_pb_bytes_async(raw_bytes)
+                self._last_pb_sha256 = digest
                 self.last_poll_wall_ts = time.time()
                 self.last_error = None
                 if self._on_vehicles_updated is not None:
                     try:
-                        self._on_vehicles_updated()
+                        await asyncio.to_thread(self._on_vehicles_updated)
                     except Exception as cb_exc:
                         logger.warning("Alert matcher hook error: %s", cb_exc)
             except Exception as exc:

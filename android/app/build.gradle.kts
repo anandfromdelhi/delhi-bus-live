@@ -22,8 +22,8 @@ android {
     applicationId = "com.cityzip.live"
     minSdk = 26
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.3.4"
+    versionCode = 10
+    versionName = "1.3.5"
     val splitAbi = providers.gradleProperty("splitAbi").map { it.toBoolean() }.getOrElse(false)
     if (!splitAbi) {
       ndk {

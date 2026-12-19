@@ -69,12 +69,52 @@ class PlaceGeocodeCache:
     def backend(self) -> str:
         return self._backend
 
+    def _pg_dsn(self) -> str:
+        if self._database_url.startswith("postgres://"):
+            return "postgresql://" + self._database_url[len("postgres://") :]
+        return self._database_url
+
+    def _run_pg(self, fn: Any) -> Any:
+        import psycopg
+
+        for attempt in range(2):
+            if self._pg_conn is None or self._pg_conn.closed:
+                self._pg_conn = psycopg.connect(
+                    self._pg_dsn(),
+                    autocommit=True,
+                    connect_timeout=5,
+                )
+            try:
+                return fn(self._pg_conn)
+            except (psycopg.OperationalError, psycopg.InterfaceError):
+                try:
+                    if self._pg_conn is not None:
+                        self._pg_conn.close()
+                except Exception:
+                    pass
+                self._pg_conn = None
+                if attempt == 1:
+                    raise
+
+    def close(self) -> None:
+        with self._lock:
+            if self._pg_conn is not None:
+                try:
+                    self._pg_conn.close()
+                except Exception:
+                    pass
+                self._pg_conn = None
+
     def _init_storage(self) -> None:
         if self._database_url.startswith(("postgres://", "postgresql://")):
             try:
                 import psycopg
 
-                self._pg_conn = psycopg.connect(self._database_url, autocommit=True, connect_timeout=5)
+                self._pg_conn = psycopg.connect(
+                    self._pg_dsn(),
+                    autocommit=True,
+                    connect_timeout=5,
+                )
                 with self._pg_conn.cursor() as cur:
                     cur.execute(
                         """
@@ -115,14 +155,17 @@ class PlaceGeocodeCache:
         now = int(time.time())
         cutoff = now - _CACHE_TTL_SEC
         with self._lock:
-            if self._backend == "postgres" and self._pg_conn is not None:
+            if self._backend == "postgres":
                 try:
-                    with self._pg_conn.cursor() as cur:
-                        cur.execute(
-                            "SELECT results_json, updated_at FROM place_geocode_cache WHERE query_key = %s",
-                            (query_key,),
-                        )
-                        row = cur.fetchone()
+                    def _read(conn: Any) -> Any:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "SELECT results_json, updated_at FROM place_geocode_cache WHERE query_key = %s",
+                                (query_key,),
+                            )
+                            return cur.fetchone()
+
+                    row = self._run_pg(_read)
                     if row and int(row[1]) >= cutoff:
                         return json.loads(row[0])
                     return None
@@ -148,18 +191,21 @@ class PlaceGeocodeCache:
         now = int(time.time())
         payload = json.dumps(results, ensure_ascii=False)
         with self._lock:
-            if self._backend == "postgres" and self._pg_conn is not None:
+            if self._backend == "postgres":
                 try:
-                    with self._pg_conn.cursor() as cur:
-                        cur.execute(
-                            """
-                            INSERT INTO place_geocode_cache (query_key, results_json, updated_at)
-                            VALUES (%s, %s, %s)
-                            ON CONFLICT (query_key) DO UPDATE
-                            SET results_json = EXCLUDED.results_json, updated_at = EXCLUDED.updated_at
-                            """,
-                            (query_key, payload, now),
-                        )
+                    def _write(conn: Any) -> None:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                """
+                                INSERT INTO place_geocode_cache (query_key, results_json, updated_at)
+                                VALUES (%s, %s, %s)
+                                ON CONFLICT (query_key) DO UPDATE
+                                SET results_json = EXCLUDED.results_json, updated_at = EXCLUDED.updated_at
+                                """,
+                                (query_key, payload, now),
+                            )
+
+                    self._run_pg(_write)
                     return
                 except Exception as exc:
                     logger.warning("PlaceGeocodeCache Postgres write error: %s", exc)

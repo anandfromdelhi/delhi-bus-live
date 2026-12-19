@@ -243,3 +243,58 @@ def test_api_places_search_endpoint() -> None:
             state.ready_event,
             state.init_error,
         ) = prev
+
+
+def test_place_geocode_cache_reconnects_after_pg_drop(monkeypatch) -> None:
+    import json
+    import time
+    import psycopg
+
+    calls = {"connect": 0, "execute": 0}
+    now = int(time.time())
+
+    class _FakeCursor:
+        def __init__(self, conn: "_FakeConn") -> None:
+            self._conn = conn
+
+        def __enter__(self) -> "_FakeCursor":
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def execute(self, sql: str, params=None) -> None:
+            calls["execute"] += 1
+            if "SELECT results_json" in sql and self._conn.fail_once:
+                self._conn.fail_once = False
+                raise psycopg.OperationalError("terminating connection due to administrator command")
+
+        def fetchone(self):
+            return (json.dumps([{"name": "AIIMS", "lat": 28.567, "lon": 77.21}]), now)
+
+    class _FakeConn:
+        def __init__(self, fail_once: bool = False) -> None:
+            self.closed = False
+            self.fail_once = fail_once
+
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor(self)
+
+        def close(self) -> None:
+            self.closed = True
+
+    def _fake_connect(*args, **kwargs):
+        calls["connect"] += 1
+        # First connection fails on first read; second succeeds
+        return _FakeConn(fail_once=(calls["connect"] == 1))
+
+    monkeypatch.setattr(psycopg, "connect", _fake_connect)
+
+    cache = PlaceGeocodeCache(database_url="postgres://user:pass@host/db")
+    assert cache.backend == "postgres"
+    assert calls["connect"] == 1
+
+    res = cache.get("aiims")
+    assert res == [{"name": "AIIMS", "lat": 28.567, "lon": 77.21}]
+    assert calls["connect"] == 2
+    cache.close()
