@@ -166,6 +166,16 @@ data class MetroJourneyResponse(
     @SerialName("to_station") val toStation: MetroStationDetailsResponse,
     val routes: List<MetroJourneyRouteOptionDto> = emptyList(),
     @SerialName("active_delays") val activeDelays: List<MetroDelayDto> = emptyList(),
+    @SerialName("origin_label") val originLabel: String = "",
+    @SerialName("dest_label") val destLabel: String = "",
+    @SerialName("origin_walk_m") val originWalkM: Int = 0,
+    @SerialName("dest_walk_m") val destWalkM: Int = 0,
+    @SerialName("origin_entry_gate") val originEntryGate: MetroGateDto? = null,
+    @SerialName("dest_exit_gate") val destExitGate: MetroGateDto? = null,
+    @SerialName("fallback_notice") val fallbackNotice: String? = null,
+    @SerialName("connector_suggestions") val connectorSuggestions: List<MetroSuggestionDto> = emptyList(),
+    @SerialName("origin_feeders") val originFeeders: List<LastMileFeederDto> = emptyList(),
+    @SerialName("dest_feeders") val destFeeders: List<LastMileFeederDto> = emptyList(),
 )
 
 @Immutable

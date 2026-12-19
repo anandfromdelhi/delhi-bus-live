@@ -443,6 +443,40 @@ def _build_alternate_origins(
     return [item[2] for item in ranked]
 
 
+def _pick_best_opposite_side_origin(
+    index: GtfsIndex,
+    origin: StopInfo,
+    dest_stop_ids: set[str],
+    vehicles_by_route: dict[str, list[LiveVehicle]] | None = None,
+    max_dist_m: float = 350.0,
+) -> tuple[StopInfo, float, list[tuple[RoutePattern, int, int]]] | None:
+    """Find a nearby opposite-side / same-junction stop with direct routes to dest_stop_ids."""
+    from backend.gtfs_index import are_similar_stop_names
+
+    best_score: tuple[int, int, float] | None = None
+    best_result: tuple[StopInfo, float, list[tuple[RoutePattern, int, int]]] | None = None
+    for cand, d_m in index.nearby_stops(origin.lat, origin.lon, radius_m=max_dist_m, limit=14):
+        if cand.stop_id == origin.stop_id:
+            continue
+        if not are_similar_stop_names(origin.name, cand.name) and d_m > 180.0:
+            continue
+        matches = index.find_matching_routes(cand.stop_id, dest_stop_ids)
+        if not matches:
+            continue
+        live_cnt = (
+            sum(len(vehicles_by_route.get(pat.route_id, ())) for pat, _, _ in matches)
+            if vehicles_by_route is not None
+            else 0
+        )
+        # Prefer same-name match with more routes/live buses, then closest across the road
+        name_bonus = 1 if are_similar_stop_names(origin.name, cand.name) else 0
+        score = (name_bonus, len(matches) * 3 + live_cnt, -d_m)
+        if best_score is None or score > best_score:
+            best_score = score
+            best_result = (cand, d_m, matches)
+    return best_result
+
+
 def _resolve_origin_and_routes(
     index: GtfsIndex,
     dest_stop_ids: set[str],
@@ -450,47 +484,110 @@ def _resolve_origin_and_routes(
     user_lat: float | None,
     user_lon: float | None,
     nearby_radius_m: float,
-) -> tuple[StopInfo | None, float | None, list[StopView], list[tuple[RoutePattern, int, int]], str | None]:
+    vehicles_by_route: dict[str, list[LiveVehicle]] | None = None,
+    dest_dist_by_id: dict[str, float] | None = None,
+    allow_direction_autoswitch: bool = False,
+) -> tuple[
+    StopInfo | None,
+    float | None,
+    list[StopView],
+    list[tuple[RoutePattern, int, int]],
+    dict | None,
+    str | None,
+]:
     selected_origin: StopInfo | None = None
     selected_dist_m: float | None = None
     alternate_origins: list[StopView] = []
     matched_routes: list[tuple[RoutePattern, int, int]] = []
+    auto_switch: dict | None = None
 
     if origin_stop_id:
         selected_origin = index.stops.get(origin_stop_id)
         if selected_origin is None:
-            return None, None, [], [], f"Unknown origin_stop_id '{origin_stop_id}'."
+            return None, None, [], [], None, f"Unknown origin_stop_id '{origin_stop_id}'."
         base_matches = index.find_matching_routes(origin_stop_id, dest_stop_ids)
+        if not base_matches and allow_direction_autoswitch and dest_stop_ids:
+            switched = _pick_best_opposite_side_origin(
+                index,
+                selected_origin,
+                dest_stop_ids,
+                vehicles_by_route=vehicles_by_route,
+                max_dist_m=350.0,
+            )
+            if switched is not None:
+                orig_stop = selected_origin
+                alt_stop, alt_d_m, alt_matches = switched
+                selected_origin = alt_stop
+                selected_dist_m = alt_d_m
+                base_matches = alt_matches
+                auto_switch = {
+                    "original_stop_id": orig_stop.stop_id,
+                    "original_stop_name": orig_stop.name,
+                    "original_road_dir": orig_stop.road_dir,
+                    "selected_stop_id": alt_stop.stop_id,
+                    "selected_stop_name": alt_stop.name,
+                    "selected_road_dir": alt_stop.road_dir,
+                    "distance_m": round(alt_d_m),
+                    "side": "origin",
+                    "reason": (
+                        f"Switched to {alt_stop.name}"
+                        + (f" ({alt_stop.road_dir})" if alt_stop.road_dir else "")
+                        + f" ~{round(alt_d_m)}m away for direct buses toward your destination."
+                    ),
+                }
         matched_routes, absorbed_ids = _expand_sibling_origin_routes(
             index, selected_origin, dest_stop_ids, base_matches
         )
         alternate_origins = _build_alternate_origins(
             index, selected_origin, dest_stop_ids, absorbed_ids
         )
-        return selected_origin, selected_dist_m, alternate_origins, matched_routes, None
+        return selected_origin, selected_dist_m, alternate_origins, matched_routes, auto_switch, None
 
     if user_lat is not None and user_lon is not None:
         near = index.nearby_stops(user_lat, user_lon, radius_m=nearby_radius_m, limit=12)
         if not near:
-            return None, None, [], [], f"No bus stops found within {int(nearby_radius_m)}m of your GPS."
+            return None, None, [], [], None, f"No bus stops found within {int(nearby_radius_m)}m of your location."
+        # Direction-aware scoring across all nearby origin candidates (picks right road side & shortest combined walk)
+        best_rank: tuple[int, int, float] | None = None
+        best_choice: tuple[StopInfo, float, list[tuple[RoutePattern, int, int]]] | None = None
         for cand_stop, d_m in near:
             cand_routes = index.find_matching_routes(cand_stop.stop_id, dest_stop_ids)
-            if cand_routes:
-                selected_origin = cand_stop
-                selected_dist_m = d_m
-                matched_routes, absorbed_ids = _expand_sibling_origin_routes(
-                    index, selected_origin, dest_stop_ids, cand_routes
-                )
-                alternate_origins = _build_alternate_origins(
-                    index, selected_origin, dest_stop_ids, absorbed_ids
-                )
-                break
-        if selected_origin is None:
+            if not cand_routes:
+                continue
+            live_cnt = (
+                sum(len(vehicles_by_route.get(pat.route_id, ())) for pat, _, _ in cand_routes)
+                if vehicles_by_route is not None
+                else 0
+            )
+            best_dest_walk = 0.0
+            if dest_dist_by_id:
+                matched_dest_walks = [
+                    dest_dist_by_id[pat.stop_ids[d_idx]]
+                    for pat, _, d_idx in cand_routes
+                    if pat.stop_ids[d_idx] in dest_dist_by_id
+                ]
+                if matched_dest_walks:
+                    best_dest_walk = min(matched_dest_walks)
+            total_walk = d_m + best_dest_walk
+            rank = (1 if live_cnt > 0 else 0, len(cand_routes) * 2 + min(live_cnt, 5), -total_walk)
+            if best_rank is None or rank > best_rank:
+                best_rank = rank
+                best_choice = (cand_stop, d_m, cand_routes)
+
+        if best_choice is not None:
+            selected_origin, selected_dist_m, cand_routes = best_choice
+            matched_routes, absorbed_ids = _expand_sibling_origin_routes(
+                index, selected_origin, dest_stop_ids, cand_routes
+            )
+            alternate_origins = _build_alternate_origins(
+                index, selected_origin, dest_stop_ids, absorbed_ids
+            )
+        else:
             selected_origin, selected_dist_m = near[0]
             alternate_origins = [_stop_to_view(s, d_m) for s, d_m in near[1:6]]
-        return selected_origin, selected_dist_m, alternate_origins, matched_routes, None
+        return selected_origin, selected_dist_m, alternate_origins, matched_routes, None, None
 
-    return None, None, [], [], "Provide either origin_stop_id or (lat, lon)."
+    return None, None, [], [], None, "Provide either origin_stop_id or (lat, lon)."
 
 
 def _collect_route_matches(
@@ -707,6 +804,8 @@ def build_interchange_suggestions_response(
     origin_stop_id: str,
     dest_query: str = "",
     dest_stop_id: str | None = None,
+    dest_lat: float | None = None,
+    dest_lon: float | None = None,
     limit: int = 5,
 ) -> dict:
     """Suggest major intermediate transfer stops between origin_stop_id and destination."""
@@ -716,7 +815,10 @@ def build_interchange_suggestions_response(
     dest_stop_ids: set[str] = set()
     if dest_stop_id and dest_stop_id in index.stops:
         dest_stop_ids.add(dest_stop_id)
-    if dest_query.strip():
+    if dest_lat is not None and dest_lon is not None:
+        for st, _ in index.nearby_stops(dest_lat, dest_lon, radius_m=1200.0, limit=12):
+            dest_stop_ids.add(st.stop_id)
+    if not dest_stop_ids and dest_query.strip():
         dest_stop_ids |= index.resolve_destination_stop_ids(dest_query)
     if not dest_stop_ids:
         return {"error": None, "origin_stop_id": origin_stop_id, "suggestions": []}
@@ -772,16 +874,29 @@ def build_corridors_response(
     origin_stop_id: str | None = None,
     user_lat: float | None = None,
     user_lon: float | None = None,
+    dest_lat: float | None = None,
+    dest_lon: float | None = None,
     max_km: float = 5.0,
-    nearby_radius_m: float = 500.0,
+    nearby_radius_m: float = 1200.0,
     via_stop_id: str | None = None,
     metro_index: Any | None = None,
     shared_mobility_index: Any | None = None,
 ) -> dict:
     """Compute physical road corridors (each merging shared-road routes) for origin -> dest (and optional interchange)."""
-    dest_stop_ids = index.resolve_destination_stop_ids(dest_query)
+    dest_dist_by_id: dict[str, float] = {}
+    if dest_lat is not None and dest_lon is not None:
+        near_dest = index.nearby_stops(dest_lat, dest_lon, radius_m=1200.0, limit=12)
+        dest_stop_ids = {s.stop_id for s, _ in near_dest}
+        dest_dist_by_id = {s.stop_id: d_m for s, d_m in near_dest}
+    else:
+        dest_stop_ids = index.resolve_destination_stop_ids(dest_query)
+
     if not dest_stop_ids:
-        metro_dest_ids = metro_index.resolve_station_ids(dest_query) if metro_index is not None else set()
+        metro_dest_ids = (
+            {m["stop_id"] for m in metro_index.nearby_stations(dest_lat, dest_lon, radius_m=2000.0, limit=3)}
+            if (metro_index is not None and dest_lat is not None and dest_lon is not None)
+            else (metro_index.resolve_station_ids(dest_query) if metro_index is not None else set())
+        )
         if not metro_dest_ids:
             return {
                 "error": f"No destination stops found matching '{dest_query}'.",
@@ -794,15 +909,26 @@ def build_corridors_response(
                 "metro_suggestions": [],
                 "origin_feeders": [],
                 "dest_feeders": [],
+                "auto_direction_switch": None,
+                "no_direct_bus": True,
+                "fallback_notice": None,
                 "destination_query": dest_query,
                 "max_km": max_km,
                 "total_matching_routes": 0,
                 "corridors": [],
             }
 
-    selected_origin, selected_dist_m, alternate_origins, matched_routes, err = (
+    selected_origin, selected_dist_m, alternate_origins, matched_routes, auto_switch, err = (
         _resolve_origin_and_routes(
-            index, dest_stop_ids, origin_stop_id, user_lat, user_lon, nearby_radius_m
+            index,
+            dest_stop_ids,
+            origin_stop_id,
+            user_lat,
+            user_lon,
+            nearby_radius_m,
+            vehicles_by_route=vehicles_by_route,
+            dest_dist_by_id=dest_dist_by_id or None,
+            allow_direction_autoswitch=(via_stop_id is None),
         )
     )
     if err or selected_origin is None:
@@ -817,6 +943,9 @@ def build_corridors_response(
             "metro_suggestions": [],
             "origin_feeders": [],
             "dest_feeders": [],
+            "auto_direction_switch": None,
+            "no_direct_bus": True,
+            "fallback_notice": None,
             "destination_query": dest_query,
             "max_km": max_km,
             "total_matching_routes": 0,
@@ -845,7 +974,7 @@ def build_corridors_response(
                 via_target_ids.add(cand.stop_id)
 
         direct_route_ids = {m.pattern.route_id for m in direct_matches}
-        _, _, _, raw_via_matches, _ = _resolve_origin_and_routes(
+        _, _, _, raw_via_matches, _, _ = _resolve_origin_and_routes(
             index, via_target_ids, selected_origin.stop_id, None, None, nearby_radius_m
         )
         # Keep interchange leg routes that aren't already direct to final destination
@@ -886,6 +1015,8 @@ def build_corridors_response(
             vehicles_by_route=vehicles_by_route,
             origin_stop_id=selected_origin.stop_id,
             dest_query=dest_query,
+            dest_lat=dest_lat,
+            dest_lon=dest_lon,
             limit=4,
         ).get("suggestions", [])
 
@@ -896,15 +1027,18 @@ def build_corridors_response(
     metro_suggestions: list[dict] = []
     if metro_index is not None:
         near_origin = metro_index.nearby_stations(
-            selected_origin.lat, selected_origin.lon, radius_m=650.0, limit=1
+            selected_origin.lat, selected_origin.lon, radius_m=1000.0, limit=1
         )
         origin_metro = near_origin[0] if near_origin else None
 
         dest_stops = [index.stops[did] for did in dest_stop_ids if did in index.stops]
-        if dest_stops:
+        if dest_lat is not None and dest_lon is not None:
+            near_dest = metro_index.nearby_stations(dest_lat, dest_lon, radius_m=1200.0, limit=1)
+            dest_metro = near_dest[0] if near_dest else None
+        elif dest_stops:
             best_dest_metro = None
             for ds in dest_stops[:10]:
-                cands = metro_index.nearby_stations(ds.lat, ds.lon, radius_m=800.0, limit=1)
+                cands = metro_index.nearby_stations(ds.lat, ds.lon, radius_m=1000.0, limit=1)
                 if cands and (
                     best_dest_metro is None
                     or (cands[0]["distance_m"] or 1e9) < (best_dest_metro["distance_m"] or 1e9)
@@ -925,26 +1059,43 @@ def build_corridors_response(
             vehicles_by_route=vehicles_by_route,
             origin_stop_id=selected_origin.stop_id,
             dest_query=dest_query,
-            limit=3,
+            origin_lat=user_lat,
+            origin_lon=user_lon,
+            dest_lat=dest_lat,
+            dest_lon=dest_lon,
+            shared_mobility_index=shared_mobility_index,
+            limit=4,
         )
 
     origin_feeders: list[dict] = []
     dest_feeders: list[dict] = []
     if shared_mobility_index is not None:
         origin_feeders = shared_mobility_index.nearby_feeders(
-            selected_origin.lat, selected_origin.lon, radius_m=500.0, limit=4
+            selected_origin.lat, selected_origin.lon, radius_m=550.0, limit=4
         )
-        dest_ref_lat: float | None = None
-        dest_ref_lon: float | None = None
-        dest_stops = [index.stops[did] for did in dest_stop_ids if did in index.stops]
-        if dest_stops:
-            dest_ref_lat, dest_ref_lon = dest_stops[0].lat, dest_stops[0].lon
-        elif dest_metro is not None:
-            dest_ref_lat, dest_ref_lon = dest_metro["lat"], dest_metro["lon"]
+        dest_ref_lat: float | None = dest_lat
+        dest_ref_lon: float | None = dest_lon
+        if dest_ref_lat is None or dest_ref_lon is None:
+            dest_stops = [index.stops[did] for did in dest_stop_ids if did in index.stops]
+            if dest_stops:
+                dest_ref_lat, dest_ref_lon = dest_stops[0].lat, dest_stops[0].lon
+            elif dest_metro is not None:
+                dest_ref_lat, dest_ref_lon = dest_metro["lat"], dest_metro["lon"]
         if dest_ref_lat is not None and dest_ref_lon is not None:
             dest_feeders = shared_mobility_index.nearby_feeders(
                 dest_ref_lat, dest_ref_lon, radius_m=600.0, limit=4
             )
+
+    no_direct_bus = len(direct_matches) == 0
+    fallback_notice: str | None = None
+    if no_direct_bus and via_stop is None:
+        if suggested_interchanges or metro_suggestions:
+            fallback_notice = (
+                f"No direct buses available from {selected_origin.name} to {dest_query}. "
+                "Showing interchange and Bus + Metro options."
+            )
+        else:
+            fallback_notice = f"No direct buses available from {selected_origin.name} to {dest_query}."
 
     return {
         "error": None,
@@ -957,6 +1108,9 @@ def build_corridors_response(
         "metro_suggestions": metro_suggestions,
         "origin_feeders": origin_feeders,
         "dest_feeders": dest_feeders,
+        "auto_direction_switch": auto_switch,
+        "no_direct_bus": no_direct_bus,
+        "fallback_notice": fallback_notice,
         "destination_query": dest_query,
         "max_km": max_km,
         "total_matching_routes": total_routes,

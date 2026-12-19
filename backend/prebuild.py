@@ -50,6 +50,17 @@ def main() -> None:
             settings.shared_mobility_cache_path,
             len(sm_idx.routes),
         )
+    if settings.places_db_path.is_file():
+        import sqlite3
+
+        with sqlite3.connect(f"file:{settings.places_db_path}?mode=ro", uri=True) as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM places").fetchone()[0]
+        logging.info("Places FTS5 DB ready at %s: %d places", settings.places_db_path, cnt)
+    else:
+        logging.warning(
+            "Places FTS5 DB not found at %s (run scripts/build_places_db.py to generate it).",
+            settings.places_db_path,
+        )
 
 
 if __name__ == "__main__":

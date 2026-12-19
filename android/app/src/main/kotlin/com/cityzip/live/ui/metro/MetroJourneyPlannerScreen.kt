@@ -44,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cityzip.live.R
 import com.cityzip.live.model.MetroSchematicStationDto
+import com.cityzip.live.model.PlaceSearchItemDto
+import com.cityzip.live.model.SelectedPlace
 import com.cityzip.live.ui.corridor.MetroStationPickerScreen
 import com.cityzip.live.ui.corridor.TappableSelectorField
 import com.cityzip.live.ui.scanner.OcrScanMode
@@ -57,6 +59,10 @@ fun MetroJourneyPlannerScreen(
     onToQueryChanged: (String) -> Unit,
     onSelectFromStation: (MetroSchematicStationDto) -> Unit,
     onSelectToStation: (MetroSchematicStationDto) -> Unit,
+    onSelectFromPlaceItem: (PlaceSearchItemDto) -> Unit = {},
+    onSelectToPlaceItem: (PlaceSearchItemDto) -> Unit = {},
+    onSelectFromPlace: (SelectedPlace) -> Unit = {},
+    onSelectToPlace: (SelectedPlace) -> Unit = {},
     onSetActiveField: (MetroPlannerField?) -> Unit,
     onSwapStations: () -> Unit,
     onFetchNearestGps: () -> Unit,
@@ -121,6 +127,17 @@ fun MetroJourneyPlannerScreen(
                 state.selectedToStation?.stopId
             },
             isLoadingGps = if (activeField == MetroPlannerField.FROM) state.isFetchingGpsMetro else false,
+            placeSuggestions = if (activeField == MetroPlannerField.FROM) state.fromPlaceResults else state.toPlaceResults,
+            isSearchingPlaces = state.isSearchingPlaces,
+            onSelectPlaceSuggestion = { item ->
+                if (activeField == MetroPlannerField.FROM) onSelectFromPlaceItem(item)
+                else onSelectToPlaceItem(item)
+            },
+            onPickOnMap = { lat, lon, label ->
+                val place = SelectedPlace(label = label, lat = lat, lon = lon, kind = "map_pin")
+                if (activeField == MetroPlannerField.FROM) onSelectFromPlace(place)
+                else onSelectToPlace(place)
+            },
             onQueryChanged = { q ->
                 if (activeField == MetroPlannerField.FROM) onFromQueryChanged(q)
                 else onToQueryChanged(q)
@@ -136,8 +153,8 @@ fun MetroJourneyPlannerScreen(
         return
     }
 
-    val canSubmit = (state.selectedFromStation != null || state.fromQuery.isNotBlank()) &&
-        (state.selectedToStation != null || state.toQuery.isNotBlank()) &&
+    val canSubmit = (state.selectedFromStation != null || state.fromPlace != null || state.fromQuery.isNotBlank()) &&
+        (state.selectedToStation != null || state.toPlace != null || state.toQuery.isNotBlank()) &&
         !state.isPlanningJourney
 
     Scaffold(

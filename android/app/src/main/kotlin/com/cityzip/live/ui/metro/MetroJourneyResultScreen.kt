@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,12 +43,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -54,6 +58,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,6 +89,7 @@ import com.cityzip.live.model.MetroStationDetailsResponse
 import com.cityzip.live.model.TransitMode
 import com.cityzip.live.notifications.ActiveJourneySession
 import com.cityzip.live.ui.corridor.MapAttributionBadge
+import com.cityzip.live.ui.corridor.MetroSuggestionCard
 import com.cityzip.live.ui.corridor.OPENFREEMAP_DARK_STYLE
 import com.cityzip.live.ui.corridor.OPENFREEMAP_LIBERTY_STYLE
 import com.cityzip.live.ui.corridor.clampLatLngToDelhiNcr
@@ -118,6 +124,7 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MetroJourneyResultScreen(
     response: MetroJourneyResponse,
@@ -146,6 +153,7 @@ fun MetroJourneyResultScreen(
         metroSession.metroToStation?.stopId == response.toStation.stopId &&
         (activeRoute == null || metroSession.metroRoute?.routeId == activeRoute.routeId)
     var is3dNavigation by remember(defaultDelhiMap3dNav) { mutableStateOf(defaultDelhiMap3dNav) }
+    var showConnectorsSheet by remember { mutableStateOf(false) }
     var wasLiveNav by remember { mutableStateOf(isLiveNav) }
     LaunchedEffect(isLiveNav) {
         if (isLiveNav && !wasLiveNav && defaultDelhiMap3dNav) {
@@ -225,6 +233,69 @@ fun MetroJourneyResultScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.error,
                             )
+                        }
+                    }
+                }
+
+                // Landmark walk / entry & exit gate context + >1km Bus/Feeder connector notice
+                val hasLocationWalk = response.originWalkM > 0 || response.destWalkM > 0
+                if (hasLocationWalk) {
+                    val walkParts = buildList {
+                        if (response.originWalkM > 0) {
+                            val gateTxt = response.originEntryGate?.let { " (${it.gateName})" }.orEmpty()
+                            add("Board: ${response.fromStation.name}$gateTxt • ${if (response.originWalkM >= 1000) String.format("%.1f km", response.originWalkM / 1000.0) else "${response.originWalkM}m"}")
+                        }
+                        if (response.destWalkM > 0) {
+                            val gateTxt = response.destExitGate?.let { " (${it.gateName})" }.orEmpty()
+                            add("Exit: ${response.toStation.name}$gateTxt • ${if (response.destWalkM >= 1000) String.format("%.1f km", response.destWalkM / 1000.0) else "${response.destWalkM}m"}")
+                        }
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = walkParts.joinToString("  •  "),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                if (!response.fallbackNotice.isNullOrBlank()) {
+                    Surface(
+                        onClick = { if (response.connectorSuggestions.isNotEmpty()) showConnectorsSheet = true },
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = response.fallbackNotice,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (response.connectorSuggestions.isNotEmpty()) {
+                                Text(
+                                    text = "Options",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -566,6 +637,33 @@ fun MetroJourneyResultScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showConnectorsSheet && response.connectorSuggestions.isNotEmpty()) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showConnectorsSheet = false },
+            sheetState = sheetState,
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Text(
+                        text = "Bus & Feeder + Metro Options",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+                items(response.connectorSuggestions) { sugg ->
+                    MetroSuggestionCard(suggestion = sugg)
                 }
             }
         }

@@ -39,6 +39,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cityzip.live.R
+import com.cityzip.live.model.PlaceSearchItemDto
+import com.cityzip.live.model.SelectedPlace
 import com.cityzip.live.model.StopDto
 import com.cityzip.live.ui.theme.DeepGreenAccent
 import com.cityzip.live.ui.theme.DeepOrchidAccent
@@ -48,16 +50,20 @@ fun JourneyPlannerScreen(
     state: CorridorUiState,
     onOriginQueryChanged: (String) -> Unit,
     onSelectOriginStop: (StopDto) -> Unit,
+    onSelectOriginPlaceItem: (PlaceSearchItemDto) -> Unit = {},
+    onSelectOriginPlace: (SelectedPlace) -> Unit = {},
     onDestQueryChanged: (String) -> Unit,
     onSelectDestStop: (StopDto) -> Unit,
+    onSelectDestPlaceItem: (PlaceSearchItemDto) -> Unit = {},
+    onSelectDestPlace: (SelectedPlace) -> Unit = {},
     onSetActiveSetupField: (SetupField?) -> Unit,
     onFetchViaGps: () -> Unit,
     onStartJourneyWithAlerts: () -> Unit,
     onBack: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val canStart = state.selectedOriginStop != null &&
-        (state.selectedDestStop != null || state.destQuery.isNotBlank())
+    val canStart = (state.selectedOriginStop != null || state.selectedOriginPlace != null) &&
+        (state.selectedDestStop != null || state.selectedDestPlace != null || state.destQuery.isNotBlank())
 
     when (state.activeSetupField) {
         SetupField.START,
@@ -92,6 +98,15 @@ fun JourneyPlannerScreen(
                 sectionTitle = sectionTitle,
                 emptyText = emptyText,
                 isFetchingGps = state.isFetchingGps,
+                placeSuggestions = state.originPlaceResults,
+                onSelectPlaceSuggestion = { item ->
+                    onSelectOriginPlaceItem(item)
+                    onSetActiveSetupField(null)
+                },
+                onPickOnMap = { lat, lon, label ->
+                    onSelectOriginPlace(SelectedPlace(label = label, lat = lat, lon = lon, kind = "map_pin"))
+                    onSetActiveSetupField(null)
+                },
                 onQueryChanged = onOriginQueryChanged,
                 onSelectStop = { stop ->
                     onSelectOriginStop(stop)
@@ -132,6 +147,15 @@ fun JourneyPlannerScreen(
                 isLoading = isLoading,
                 sectionTitle = sectionTitle,
                 emptyText = emptyText,
+                placeSuggestions = state.destPlaceResults,
+                onSelectPlaceSuggestion = { item ->
+                    onSelectDestPlaceItem(item)
+                    onSetActiveSetupField(null)
+                },
+                onPickOnMap = { lat, lon, label ->
+                    onSelectDestPlace(SelectedPlace(label = label, lat = lat, lon = lon, kind = "map_pin"))
+                    onSetActiveSetupField(null)
+                },
                 onQueryChanged = onDestQueryChanged,
                 onSelectStop = { stop ->
                     onSelectDestStop(stop)

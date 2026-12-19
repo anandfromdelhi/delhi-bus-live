@@ -46,6 +46,77 @@ data class SavedTripPair(
     val pinned: Boolean = false,
     val viaStop: StopDto? = null,
     val extraDests: List<StopDto> = emptyList(),
+    val originLat: Double? = null,
+    val originLon: Double? = null,
+    val originKind: String? = null,
+    val destLat: Double? = null,
+    val destLon: Double? = null,
+    val destKind: String? = null,
+)
+
+@Immutable
+@Serializable
+data class SelectedPlace(
+    val label: String,
+    val subtitle: String = "",
+    val lat: Double,
+    val lon: Double,
+    val kind: String = "place",
+)
+
+@Immutable
+@Serializable
+data class PlaceTransitHintDto(
+    @SerialName("stop_id") val stopId: String,
+    val name: String,
+    @SerialName("distance_m") val distanceM: Int? = null,
+)
+
+@Immutable
+@Serializable
+data class PlaceSearchItemDto(
+    val kind: String = "place", // "bus_stop" | "metro_station" | "place"
+    @SerialName("place_id") val placeId: String = "",
+    @SerialName("stop_id") val stopId: String = "",
+    val name: String = "",
+    val subtitle: String = "",
+    val category: String = "",
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    val source: String = "",
+    @SerialName("towards_label") val towardsLabel: String = "",
+    @SerialName("road_dir") val roadDir: String = "",
+    @SerialName("stop_code") val stopCode: String = "",
+    val lines: List<MetroLineDto> = emptyList(),
+    @SerialName("station_code") val stationCode: String = "",
+    @SerialName("is_interchange") val isInterchange: Boolean = false,
+    @SerialName("matched_gate") val matchedGate: MetroGateDto? = null,
+    @SerialName("matched_area") val matchedArea: String? = null,
+    @SerialName("nearest_bus_stop") val nearestBusStop: PlaceTransitHintDto? = null,
+    @SerialName("nearest_metro_station") val nearestMetroStation: PlaceTransitHintDto? = null,
+)
+
+@Immutable
+@Serializable
+data class PlaceSearchResponse(
+    val query: String = "",
+    val mode: String = "all",
+    @SerialName("used_photon") val usedPhoton: Boolean = false,
+    val results: List<PlaceSearchItemDto> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class AutoDirectionSwitchDto(
+    @SerialName("original_stop_id") val originalStopId: String = "",
+    @SerialName("original_stop_name") val originalStopName: String = "",
+    @SerialName("original_road_dir") val originalRoadDir: String = "",
+    @SerialName("selected_stop_id") val selectedStopId: String = "",
+    @SerialName("selected_stop_name") val selectedStopName: String = "",
+    @SerialName("selected_road_dir") val selectedRoadDir: String = "",
+    @SerialName("distance_m") val distanceM: Int = 0,
+    val side: String = "origin",
+    val reason: String = "",
 )
 
 @Immutable
@@ -219,9 +290,13 @@ data class MetroLegDto(
 data class MetroSuggestionDto(
     val kind: String = "bus_metro",
     @SerialName("transfer_bus_stop") val transferBusStop: StopDto? = null,
+    @SerialName("exit_bus_stop") val exitBusStop: StopDto? = null,
     @SerialName("bus_route_numbers") val busRouteNumbers: List<String> = emptyList(),
+    @SerialName("exit_bus_route_numbers") val exitBusRouteNumbers: List<String> = emptyList(),
     @SerialName("bus_live_count") val busLiveCount: Int = 0,
+    @SerialName("exit_bus_live_count") val exitBusLiveCount: Int = 0,
     @SerialName("bus_distance_km") val busDistanceKm: Double = 0.0,
+    @SerialName("exit_bus_distance_km") val exitBusDistanceKm: Double = 0.0,
     @SerialName("walk_to_metro_m") val walkToMetroM: Int = 0,
     @SerialName("walk_from_metro_m") val walkFromMetroM: Int = 0,
     @SerialName("entry_station") val entryStation: MetroStationDto,
@@ -229,6 +304,9 @@ data class MetroSuggestionDto(
     @SerialName("metro_legs") val metroLegs: List<MetroLegDto> = emptyList(),
     @SerialName("metro_stops_count") val metroStopsCount: Int = 0,
     @SerialName("metro_minutes") val metroMinutes: Int = 0,
+    @SerialName("metro_fare_estimate") val metroFareEstimate: MetroFareDto? = null,
+    @SerialName("entry_feeders") val entryFeeders: List<LastMileFeederDto> = emptyList(),
+    @SerialName("exit_feeders") val exitFeeders: List<LastMileFeederDto> = emptyList(),
     @SerialName("total_estimated_minutes") val totalEstimatedMinutes: Int = 0,
 )
 
@@ -290,6 +368,9 @@ data class CorridorsResponse(
     @SerialName("metro_suggestions") val metroSuggestions: List<MetroSuggestionDto> = emptyList(),
     @SerialName("origin_feeders") val originFeeders: List<LastMileFeederDto> = emptyList(),
     @SerialName("dest_feeders") val destFeeders: List<LastMileFeederDto> = emptyList(),
+    @SerialName("auto_direction_switch") val autoDirectionSwitch: AutoDirectionSwitchDto? = null,
+    @SerialName("no_direct_bus") val noDirectBus: Boolean = false,
+    @SerialName("fallback_notice") val fallbackNotice: String? = null,
     @SerialName("destination_query") val destinationQuery: String = "",
     @SerialName("max_km") val maxKm: Double = 5.0,
     @SerialName("total_matching_routes") val totalMatchingRoutes: Int = 0,

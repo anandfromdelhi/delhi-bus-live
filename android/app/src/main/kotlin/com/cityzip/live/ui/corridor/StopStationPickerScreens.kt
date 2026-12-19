@@ -29,7 +29,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cityzip.live.R
 import com.cityzip.live.model.MetroSchematicStationDto
+import com.cityzip.live.model.PlaceSearchItemDto
 import com.cityzip.live.model.StopDto
 import com.cityzip.live.ui.metro.parseMetroColor
 import kotlinx.coroutines.launch
@@ -260,6 +265,10 @@ fun MetroStationPickerScreen(
     filteredStations: List<MetroSchematicStationDto>,
     selectedStationId: String? = null,
     isLoadingGps: Boolean = false,
+    placeSuggestions: List<PlaceSearchItemDto> = emptyList(),
+    isSearchingPlaces: Boolean = false,
+    onSelectPlaceSuggestion: ((PlaceSearchItemDto) -> Unit)? = null,
+    onPickOnMap: ((lat: Double, lon: Double, label: String) -> Unit)? = null,
     onQueryChanged: (String) -> Unit,
     onSelectStation: (MetroSchematicStationDto) -> Unit,
     onFetchNearestGps: (() -> Unit)? = null,
@@ -271,6 +280,18 @@ fun MetroStationPickerScreen(
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    var showMapPicker by remember { mutableStateOf(false) }
+
+    if (showMapPicker && onPickOnMap != null) {
+        MapPinPickerDialog(
+            title = "Pick location on map",
+            onConfirm = { lat, lon, label ->
+                showMapPicker = false
+                onPickOnMap(lat, lon, label)
+            },
+            onDismiss = { showMapPicker = false },
+        )
+    }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -329,19 +350,33 @@ fun MetroStationPickerScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (onFetchNearestGps != null) {
-                        IconButton(onClick = {
-                            focusManager.clearFocus()
-                            onFetchNearestGps()
-                        }) {
-                            if (isLoadingGps) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onPickOnMap != null) {
+                            IconButton(onClick = {
+                                focusManager.clearFocus()
+                                showMapPicker = true
+                            }) {
                                 Icon(
-                                    imageVector = Icons.Filled.MyLocation,
-                                    contentDescription = stringResource(R.string.metro_nearest_gps),
+                                    imageVector = Icons.Filled.Map,
+                                    contentDescription = "Pick on map",
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
+                            }
+                        }
+                        if (onFetchNearestGps != null) {
+                            IconButton(onClick = {
+                                focusManager.clearFocus()
+                                onFetchNearestGps()
+                            }) {
+                                if (isLoadingGps) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.MyLocation,
+                                        contentDescription = stringResource(R.string.metro_nearest_gps),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -349,7 +384,7 @@ fun MetroStationPickerScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = onQueryChanged,
-                    placeholder = { Text(stringResource(R.string.picker_search_station_hint)) },
+                    placeholder = { Text("Search station, area, or landmark…") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -377,7 +412,7 @@ fun MetroStationPickerScreen(
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                         .focusRequester(focusRequester),
                 )
-                if (isLoadingGps) {
+                if (isLoadingGps || isSearchingPlaces) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -389,7 +424,25 @@ fun MetroStationPickerScreen(
                 .padding(innerPadding),
         ) {
             if (query.isNotBlank()) {
-                if (filteredStations.isEmpty()) {
+                val showPlaceHits = onSelectPlaceSuggestion != null && placeSuggestions.isNotEmpty()
+                if (showPlaceHits) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 6.dp),
+                    ) {
+                        items(placeSuggestions, key = { "mpl_${it.kind}_${it.stopId}_${it.placeId}_${it.lat}" }) { item ->
+                            PlaceSearchItemRow(
+                                item = item,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    focusManager.clearFocus()
+                                    onSelectPlaceSuggestion?.invoke(item)
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        }
+                    }
+                } else if (filteredStations.isEmpty() && !isSearchingPlaces) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -551,6 +604,114 @@ private fun MetroStationPickerRow(
 }
 
 @Composable
+fun PlaceSearchItemRow(
+    item: PlaceSearchItemDto,
+    onClick: () -> Unit,
+) {
+    val badgeIcon = when (item.kind) {
+        "metro_station" -> Icons.Filled.DirectionsSubway
+        "bus_stop" -> Icons.Filled.DirectionsBus
+        else -> Icons.Filled.LocationOn
+    }
+    val badgeTint = when (item.kind) {
+        "metro_station" -> MaterialTheme.colorScheme.primary
+        "bus_stop" -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.secondary
+    }
+    val typeLabel = when (item.kind) {
+        "metro_station" -> "Metro"
+        "bus_stop" -> if (item.roadDir.isNotBlank()) "Bus (${item.roadDir})" else "Bus stop"
+        else -> item.category.replaceFirstChar { it.uppercase() }.ifBlank { "Place" }
+    }
+    val hintText = buildString {
+        if (item.matchedGate != null) {
+            append("${item.matchedGate.gateName} · ${item.matchedGate.landmark}")
+        } else if (item.subtitle.isNotBlank()) {
+            append(item.subtitle)
+        }
+        if (item.kind == "place") {
+            val parts = mutableListOf<String>()
+            item.nearestMetroStation?.let { nm ->
+                val d = nm.distanceM?.let { " (${if (it >= 1000) String.format("%.1f km", it / 1000.0) else "${it}m"})" }.orEmpty()
+                parts.add("Metro: ${nm.name}$d")
+            }
+            item.nearestBusStop?.let { nb ->
+                val d = nb.distanceM?.let { " (${if (it >= 1000) String.format("%.1f km", it / 1000.0) else "${it}m"})" }.orEmpty()
+                parts.add("Bus: ${nb.name}$d")
+            }
+            if (parts.isNotEmpty()) {
+                if (isNotEmpty()) append("\n")
+                append(parts.joinToString(" • "))
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = badgeIcon,
+            contentDescription = typeLabel,
+            tint = badgeTint,
+            modifier = Modifier.size(22.dp),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.kind == "metro_station" && item.lines.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        item.lines.take(3).forEach { ln ->
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(parseMetroColor(ln.colorHex)),
+                            )
+                        }
+                    }
+                }
+            }
+            if (hintText.isNotBlank()) {
+                Text(
+                    text = hintText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = badgeTint.copy(alpha = 0.12f),
+        ) {
+            Text(
+                text = typeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = badgeTint,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@Composable
 fun BusStopPickerScreen(
     title: String,
     query: String,
@@ -561,6 +722,9 @@ fun BusStopPickerScreen(
     emptyText: String,
     isFetchingGps: Boolean = false,
     enableAlphabetIndexWhenBlank: Boolean = true,
+    placeSuggestions: List<PlaceSearchItemDto> = emptyList(),
+    onSelectPlaceSuggestion: ((PlaceSearchItemDto) -> Unit)? = null,
+    onPickOnMap: ((lat: Double, lon: Double, label: String) -> Unit)? = null,
     onQueryChanged: (String) -> Unit,
     onSelectStop: (StopDto) -> Unit,
     onFetchViaGps: (() -> Unit)? = null,
@@ -571,6 +735,18 @@ fun BusStopPickerScreen(
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    var showMapPicker by remember { mutableStateOf(false) }
+
+    if (showMapPicker && onPickOnMap != null) {
+        MapPinPickerDialog(
+            title = "Pick location on map",
+            onConfirm = { lat, lon, label ->
+                showMapPicker = false
+                onPickOnMap(lat, lon, label)
+            },
+            onDismiss = { showMapPicker = false },
+        )
+    }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -634,19 +810,33 @@ fun BusStopPickerScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (onFetchViaGps != null) {
-                        IconButton(onClick = {
-                            focusManager.clearFocus()
-                            onFetchViaGps()
-                        }) {
-                            if (isFetchingGps) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onPickOnMap != null) {
+                            IconButton(onClick = {
+                                focusManager.clearFocus()
+                                showMapPicker = true
+                            }) {
                                 Icon(
-                                    imageVector = Icons.Filled.MyLocation,
-                                    contentDescription = stringResource(R.string.cd_nearest_gps),
+                                    imageVector = Icons.Filled.Map,
+                                    contentDescription = "Pick on map",
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
+                            }
+                        }
+                        if (onFetchViaGps != null) {
+                            IconButton(onClick = {
+                                focusManager.clearFocus()
+                                onFetchViaGps()
+                            }) {
+                                if (isFetchingGps) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.MyLocation,
+                                        contentDescription = stringResource(R.string.cd_nearest_gps),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -654,7 +844,7 @@ fun BusStopPickerScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = onQueryChanged,
-                    placeholder = { Text(stringResource(R.string.picker_search_stop_hint)) },
+                    placeholder = { Text("Search stop, area, or landmark…") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
@@ -682,7 +872,34 @@ fun BusStopPickerScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (stopsToShow.isEmpty() && !isLoading) {
+            val showPlaceList = query.isNotBlank() && onSelectPlaceSuggestion != null && placeSuggestions.isNotEmpty()
+            if (showPlaceList) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                ) {
+                    item(key = "place_hdr_title") {
+                        Text(
+                            text = "Stops, Metro & Landmarks",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    }
+                    items(placeSuggestions, key = { "bpl_${it.kind}_${it.stopId}_${it.placeId}_${it.lat}" }) { item ->
+                        PlaceSearchItemRow(
+                            item = item,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                focusManager.clearFocus()
+                                onSelectPlaceSuggestion?.invoke(item)
+                            },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    }
+                }
+            } else if (stopsToShow.isEmpty() && !isLoading) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

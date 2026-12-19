@@ -11,7 +11,10 @@ import com.cityzip.live.model.MetroSchematicResponse
 import com.cityzip.live.model.MetroSchematicStationDto
 import com.cityzip.live.model.MetroStationDetailsResponse
 import com.cityzip.live.model.MetroStationDto
+import com.cityzip.live.model.PlaceSearchItemDto
+import com.cityzip.live.model.SelectedPlace
 import com.cityzip.live.network.CityZipApiClient
+import kotlinx.coroutines.delay
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +49,11 @@ data class MetroUiState(
     val toQuery: String = "",
     val selectedFromStation: MetroSchematicStationDto? = null,
     val selectedToStation: MetroSchematicStationDto? = null,
+    val fromPlace: SelectedPlace? = null,
+    val toPlace: SelectedPlace? = null,
+    val fromPlaceResults: List<PlaceSearchItemDto> = emptyList(),
+    val toPlaceResults: List<PlaceSearchItemDto> = emptyList(),
+    val isSearchingPlaces: Boolean = false,
     val activePlannerField: MetroPlannerField? = null,
     val isFetchingGpsMetro: Boolean = false,
     val gpsNearestStation: MetroStationDto? = null,
@@ -73,6 +81,7 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
     private var schematicJob: Job? = null
     private var detailsJob: Job? = null
     private var journeyJob: Job? = null
+    private var placeSearchJob: Job? = null
 
     fun ensureSchematicLoaded(serverUrl: String) {
         if (_uiState.value.schematic != null || schematicJob?.isActive == true) return
@@ -296,6 +305,8 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 fromQuery = "",
                 selectedFromStation = null,
+                fromPlace = null,
+                fromPlaceResults = emptyList(),
                 journeyError = null,
             )
         }
@@ -306,28 +317,66 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 toQuery = "",
                 selectedToStation = null,
+                toPlace = null,
+                toPlaceResults = emptyList(),
                 journeyError = null,
             )
         }
     }
 
-    fun onFromQueryChanged(query: String) {
+    fun onFromQueryChanged(query: String, serverUrl: String = "") {
+        val trimmed = query.trim()
         _uiState.update {
             it.copy(
                 fromQuery = query,
                 selectedFromStation = if (it.selectedFromStation?.name == query) it.selectedFromStation else null,
+                fromPlace = if (it.fromPlace?.label == query) it.fromPlace else null,
                 journeyError = null,
+                isSearchingPlaces = trimmed.length >= 2 && serverUrl.isNotBlank(),
             )
+        }
+        placeSearchJob?.cancel()
+        if (trimmed.length < 2 || serverUrl.isBlank()) {
+            _uiState.update { it.copy(fromPlaceResults = emptyList(), isSearchingPlaces = false) }
+            return
+        }
+        placeSearchJob = viewModelScope.launch {
+            delay(250)
+            val res = runCatching { api.searchPlaces(serverUrl, trimmed, mode = "metro", limit = 15) }.getOrNull()
+            _uiState.update {
+                it.copy(
+                    fromPlaceResults = res?.results.orEmpty(),
+                    isSearchingPlaces = false,
+                )
+            }
         }
     }
 
-    fun onToQueryChanged(query: String) {
+    fun onToQueryChanged(query: String, serverUrl: String = "") {
+        val trimmed = query.trim()
         _uiState.update {
             it.copy(
                 toQuery = query,
                 selectedToStation = if (it.selectedToStation?.name == query) it.selectedToStation else null,
+                toPlace = if (it.toPlace?.label == query) it.toPlace else null,
                 journeyError = null,
+                isSearchingPlaces = trimmed.length >= 2 && serverUrl.isNotBlank(),
             )
+        }
+        placeSearchJob?.cancel()
+        if (trimmed.length < 2 || serverUrl.isBlank()) {
+            _uiState.update { it.copy(toPlaceResults = emptyList(), isSearchingPlaces = false) }
+            return
+        }
+        placeSearchJob = viewModelScope.launch {
+            delay(250)
+            val res = runCatching { api.searchPlaces(serverUrl, trimmed, mode = "metro", limit = 15) }.getOrNull()
+            _uiState.update {
+                it.copy(
+                    toPlaceResults = res?.results.orEmpty(),
+                    isSearchingPlaces = false,
+                )
+            }
         }
     }
 
@@ -335,6 +384,8 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 selectedFromStation = station,
+                fromPlace = null,
+                fromPlaceResults = emptyList(),
                 fromQuery = station.name,
                 activePlannerField = null,
                 journeyError = null,
@@ -346,10 +397,78 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 selectedToStation = station,
+                toPlace = null,
+                toPlaceResults = emptyList(),
                 toQuery = station.name,
                 activePlannerField = null,
                 journeyError = null,
             )
+        }
+    }
+
+    fun selectFromPlace(place: SelectedPlace) {
+        _uiState.update {
+            it.copy(
+                selectedFromStation = null,
+                fromPlace = place,
+                fromPlaceResults = emptyList(),
+                fromQuery = place.label,
+                activePlannerField = null,
+                journeyError = null,
+            )
+        }
+    }
+
+    fun selectToPlace(place: SelectedPlace) {
+        _uiState.update {
+            it.copy(
+                selectedToStation = null,
+                toPlace = place,
+                toPlaceResults = emptyList(),
+                toQuery = place.label,
+                activePlannerField = null,
+                journeyError = null,
+            )
+        }
+    }
+
+    fun selectFromPlaceItem(item: PlaceSearchItemDto) {
+        if (item.kind == "metro_station" && item.stopId.isNotBlank()) {
+            val st = _uiState.value.schematic?.stations?.firstOrNull { it.stopId == item.stopId }
+                ?: MetroSchematicStationDto(
+                    stopId = item.stopId,
+                    name = item.name,
+                    x = 500.0,
+                    y = 500.0,
+                    lat = item.lat,
+                    lon = item.lon,
+                    stationCode = item.stationCode,
+                    isInterchange = item.isInterchange,
+                    lines = item.lines,
+                )
+            selectFromStation(st)
+        } else {
+            selectFromPlace(SelectedPlace(label = item.name, subtitle = item.subtitle, lat = item.lat, lon = item.lon, kind = item.kind))
+        }
+    }
+
+    fun selectToPlaceItem(item: PlaceSearchItemDto) {
+        if (item.kind == "metro_station" && item.stopId.isNotBlank()) {
+            val st = _uiState.value.schematic?.stations?.firstOrNull { it.stopId == item.stopId }
+                ?: MetroSchematicStationDto(
+                    stopId = item.stopId,
+                    name = item.name,
+                    x = 500.0,
+                    y = 500.0,
+                    lat = item.lat,
+                    lon = item.lon,
+                    stationCode = item.stationCode,
+                    isInterchange = item.isInterchange,
+                    lines = item.lines,
+                )
+            selectToStation(st)
+        } else {
+            selectToPlace(SelectedPlace(label = item.name, subtitle = item.subtitle, lat = item.lat, lon = item.lon, kind = item.kind))
         }
     }
 
@@ -358,6 +477,8 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 selectedFromStation = it.selectedToStation,
                 selectedToStation = it.selectedFromStation,
+                fromPlace = it.toPlace,
+                toPlace = it.fromPlace,
                 fromQuery = it.toQuery,
                 toQuery = it.fromQuery,
                 journeyError = null,
@@ -424,19 +545,74 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun planRouteDirectly(
+        serverUrl: String,
+        fromStationId: String,
+        toStationId: String,
+        defaultViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
+        onSuccess: () -> Unit,
+    ) {
+        _uiState.update {
+            it.copy(
+                isPlanningJourney = true,
+                journeyError = null,
+                selectedRouteIndex = 0,
+                journeyViewMode = defaultViewMode,
+            )
+        }
+        journeyJob?.cancel()
+        journeyJob = viewModelScope.launch {
+            runCatching {
+                api.planMetroJourney(
+                    baseUrl = serverUrl,
+                    fromStationId = fromStationId,
+                    toStationId = toStationId,
+                )
+            }
+                .onSuccess { res ->
+                    _uiState.update {
+                        it.copy(
+                            journeyResponse = res,
+                            selectedRouteIndex = 0,
+                            isPlanningJourney = false,
+                            journeyError = null,
+                        )
+                    }
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isPlanningJourney = false,
+                            journeyError = err.message ?: "Unable to plan Metro route right now.",
+                        )
+                    }
+                }
+        }
+    }
+
     fun submitJourneyPlan(
         serverUrl: String,
         defaultViewMode: MetroJourneyViewMode = MetroJourneyViewMode.TRACK,
         onSuccess: () -> Unit,
     ) {
         val st = _uiState.value
-        val from = st.selectedFromStation ?: filterStationsLocally(st.fromQuery, limit = 1).firstOrNull()
-        val to = st.selectedToStation ?: filterStationsLocally(st.toQuery, limit = 1).firstOrNull()
-        if (from == null || to == null) {
-            _uiState.update { it.copy(journeyError = "Please select valid starting and destination stations.") }
+        val fromPlace = st.fromPlace
+        val toPlace = st.toPlace
+        val from = if (fromPlace == null) {
+            st.selectedFromStation ?: filterStationsLocally(st.fromQuery, limit = 1).firstOrNull()
+        } else null
+        val to = if (toPlace == null) {
+            st.selectedToStation ?: filterStationsLocally(st.toQuery, limit = 1).firstOrNull()
+        } else null
+
+        val hasFrom = from != null || fromPlace != null
+        val hasTo = to != null || toPlace != null
+        if (!hasFrom || !hasTo) {
+            _uiState.update { it.copy(journeyError = "Please select valid starting and destination stations or locations.") }
             return
         }
-        if (from.stopId == to.stopId) {
+        if (from != null && to != null && from.stopId == to.stopId) {
             _uiState.update { it.copy(journeyError = "Starting and destination stations must be different.") }
             return
         }
@@ -445,8 +621,8 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 selectedFromStation = from,
                 selectedToStation = to,
-                fromQuery = from.name,
-                toQuery = to.name,
+                fromQuery = fromPlace?.label ?: from?.name ?: it.fromQuery,
+                toQuery = toPlace?.label ?: to?.name ?: it.toQuery,
                 activePlannerField = null,
                 isPlanningJourney = true,
                 journeyError = null,
@@ -457,7 +633,19 @@ class MetroViewModel(application: Application) : AndroidViewModel(application) {
 
         journeyJob?.cancel()
         journeyJob = viewModelScope.launch {
-            runCatching { api.planMetroJourney(serverUrl, from.stopId, to.stopId) }
+            runCatching {
+                api.planMetroJourney(
+                    baseUrl = serverUrl,
+                    fromStationId = from?.stopId,
+                    toStationId = to?.stopId,
+                    fromLat = fromPlace?.lat,
+                    fromLon = fromPlace?.lon,
+                    fromLabel = fromPlace?.label.orEmpty(),
+                    toLat = toPlace?.lat,
+                    toLon = toPlace?.lon,
+                    toLabel = toPlace?.label.orEmpty(),
+                )
+            }
                 .onSuccess { res ->
                     _uiState.update {
                         it.copy(

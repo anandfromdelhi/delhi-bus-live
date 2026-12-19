@@ -388,26 +388,81 @@ class MetroIndex:
         return [_station_to_view(st, lat, lon) for _, st in hits[:limit]]
 
     def search_stations(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
-        """Case-insensitive Metro station search by name or station code."""
+        """Case-insensitive Metro station search by name, code, commercial name, area, or gate landmark."""
         q = query.strip().lower()
         if not q:
             return []
-        tokens = [t for t in q.split() if t and t != "metro"]
+        tokens = [t for t in re.split(r"[^a-z0-9]+", q) if t and t not in {"metro", "station"}]
         if not tokens:
-            tokens = [q]
-        exact: list[MetroStationInfo] = []
-        prefix: list[MetroStationInfo] = []
-        contains: list[MetroStationInfo] = []
+            tokens = [t for t in q.split() if t]
+        if not tokens:
+            return []
+        q_clean = " ".join(tokens)
+
+        ranked: list[tuple[int, str, dict[str, Any]]] = []
         for st in self._station_list:
             name_l = st.name.lower()
             code_l = st.station_code.lower()
-            if name_l == q or code_l == q:
-                exact.append(st)
-            elif name_l.startswith(q):
-                prefix.append(st)
+            comm_l = st.commercial_name.lower()
+            tier: int | None = None
+            matched_gate: dict[str, Any] | None = None
+            matched_area: str | None = None
+
+            if name_l == q or name_l == q_clean or code_l == q:
+                tier = 0
+            elif name_l.startswith(q) or name_l.startswith(q_clean):
+                tier = 1
             elif all(tok in name_l for tok in tokens):
-                contains.append(st)
-        return [_station_to_view(st) for st in (exact + prefix + contains)[:limit]]
+                tier = 2
+            elif comm_l and all(tok in comm_l for tok in tokens):
+                tier = 3
+                matched_area = st.commercial_name
+            else:
+                for area in st.nearby_areas:
+                    area_l = area.lower()
+                    if all(tok in area_l for tok in tokens):
+                        tier = 4
+                        matched_area = area
+                        break
+                if tier is None:
+                    for gate in st.gates:
+                        lm_l = gate.landmark.lower()
+                        if lm_l and all(tok in lm_l for tok in tokens):
+                            tier = 4
+                            matched_gate = {
+                                "gate_name": gate.gate_name,
+                                "landmark": gate.landmark,
+                                "lat": round(gate.lat, 6),
+                                "lon": round(gate.lon, 6),
+                            }
+                            matched_area = gate.landmark
+                            break
+
+            if tier is None:
+                continue
+
+            # Prefer matching gate landmark detail if station matched by area/name too
+            if matched_gate is None and st.gates and tier <= 3:
+                for gate in st.gates:
+                    lm_l = gate.landmark.lower()
+                    if lm_l and all(tok in lm_l for tok in tokens):
+                        matched_gate = {
+                            "gate_name": gate.gate_name,
+                            "landmark": gate.landmark,
+                            "lat": round(gate.lat, 6),
+                            "lon": round(gate.lon, 6),
+                        }
+                        break
+
+            view = _station_to_view(st)
+            if matched_gate is not None:
+                view["matched_gate"] = matched_gate
+            if matched_area is not None:
+                view["matched_area"] = matched_area
+            ranked.append((tier, name_l, view))
+
+        ranked.sort(key=lambda item: (item[0], len(item[1]), item[1]))
+        return [item[2] for item in ranked[:limit]]
 
     def resolve_station_ids(self, query: str) -> set[str]:
         """Resolve a user query to matching Metro station stop_ids."""
@@ -656,15 +711,23 @@ class MetroIndex:
         for u, v, edge_line, dt_sec in steps:
             if edge_line == "WALK":
                 continue
+            edge_dist_m = self.edge_distances.get((u, v, edge_line), 0.0)
+            if edge_dist_m <= 0.0:
+                edge_dist_m = haversine_m(
+                    self.stations[u].lat, self.stations[u].lon,
+                    self.stations[v].lat, self.stations[v].lon,
+                )
             if legs and legs[-1]["line_key"] == edge_line:
                 legs[-1]["to_station_id"] = v
                 legs[-1]["to_station_name"] = self.stations[v].name
                 legs[-1]["stops_count"] += 1
                 legs[-1]["duration_sec"] += dt_sec
+                legs[-1]["distance_m"] += edge_dist_m
             else:
                 info = _line_info(edge_line)
                 legs.append(
                     {
+                        "kind": "METRO",
                         "line_key": edge_line,
                         "line_name": info.name,
                         "color_hex": info.color_hex,
@@ -674,6 +737,7 @@ class MetroIndex:
                         "to_station_name": self.stations[v].name,
                         "stops_count": 1,
                         "duration_sec": dt_sec,
+                        "distance_m": edge_dist_m,
                     }
                 )
         if not legs:
@@ -682,10 +746,12 @@ class MetroIndex:
         total_sec = sum(leg["duration_sec"] for leg in legs) + max(0, len(legs) - 1) * _TRANSFER_PENALTY_SEC
         for leg in legs:
             leg["duration_minutes"] = max(1, round(leg.pop("duration_sec") / 60.0))
+            leg["distance_km"] = round(leg.pop("distance_m") / 1000.0, 2)
 
         return {
             "total_minutes": max(2, round(total_sec / 60.0)),
             "stops_count": sum(leg["stops_count"] for leg in legs),
+            "distance_km": round(sum(leg["distance_km"] for leg in legs), 2),
             "legs": legs,
         }
 
@@ -985,177 +1051,501 @@ class MetroIndex:
         self,
         bus_index: GtfsIndex,
         vehicles_by_route: dict[str, list[Any]],
-        origin_stop_id: str,
+        origin_stop_id: str | None = None,
         dest_query: str = "",
         dest_stop_id: str | None = None,
-        limit: int = 3,
+        origin_lat: float | None = None,
+        origin_lon: float | None = None,
+        dest_lat: float | None = None,
+        dest_lon: float | None = None,
+        shared_mobility_index: Any = None,
+        limit: int = 4,
     ) -> list[dict[str, Any]]:
-        """Suggest Walk+Metro or Bus+Metro options with nearest Metro entry & exit gates."""
-        origin = bus_index.stops.get(origin_stop_id)
-        if origin is None:
+        """Suggest Walk+Metro, Bus+Metro, Metro+Bus, and Bus+Metro+Bus options with gates & feeders."""
+        origin: StopInfo | None = bus_index.stops.get(origin_stop_id) if origin_stop_id else None
+        if origin is not None:
+            o_lat, o_lon = origin.lat, origin.lon
+        elif origin_lat is not None and origin_lon is not None:
+            o_lat, o_lon = origin_lat, origin_lon
+            near_o = bus_index.nearby_stops(o_lat, o_lon, radius_m=1200.0, limit=1)
+            origin = near_o[0][0] if near_o else None
+        else:
             return []
 
-        # 1. Determine destination reference stops / Metro stations
+        # 1. Determine destination reference stops & coordinates
         dest_bus_stops: list[StopInfo] = []
         if dest_stop_id and dest_stop_id in bus_index.stops:
             dest_bus_stops.append(bus_index.stops[dest_stop_id])
+        elif dest_lat is not None and dest_lon is not None:
+            dest_bus_stops = [
+                st for st, _ in bus_index.nearby_stops(dest_lat, dest_lon, radius_m=1200.0, limit=12)
+            ]
         elif dest_query.strip():
             dids = bus_index.resolve_destination_stop_ids(dest_query)
             dest_bus_stops = [bus_index.stops[did] for did in dids if did in bus_index.stops]
 
-        dest_metro_cands: dict[str, tuple[float, float, float]] = {}  # m_id -> (walk_m, ref_lat, ref_lon)
-        for ms_id in self.resolve_station_ids(dest_query):
-            ms = self.stations[ms_id]
-            dest_metro_cands[ms_id] = (0.0, ms.lat, ms.lon)
+        dest_ref_lat = dest_lat if dest_lat is not None else (dest_bus_stops[0].lat if dest_bus_stops else None)
+        dest_ref_lon = dest_lon if dest_lon is not None else (dest_bus_stops[0].lon if dest_bus_stops else None)
+        dest_stop_id_set = {bs.stop_id for bs in dest_bus_stops}
+
+        # Direct destination Metro stations (walkable <= 1000m)
+        dest_walk_metros: dict[str, tuple[float, float, float, StopInfo | None]] = {}
+        if dest_query.strip() and dest_lat is None and dest_lon is None:
+            for ms_id in self.resolve_station_ids(dest_query):
+                ms = self.stations[ms_id]
+                dest_walk_metros[ms_id] = (0.0, ms.lat, ms.lon, dest_bus_stops[0] if dest_bus_stops else None)
+
+        if dest_lat is not None and dest_lon is not None:
+            for ms in self._station_list:
+                d_m = haversine_m(dest_lat, dest_lon, ms.lat, ms.lon)
+                if d_m <= 1000.0:
+                    prev = dest_walk_metros.get(ms.stop_id)
+                    if prev is None or d_m < prev[0]:
+                        dest_walk_metros[ms.stop_id] = (d_m, dest_lat, dest_lon, dest_bus_stops[0] if dest_bus_stops else None)
 
         for bs in dest_bus_stops[:20]:
             for ms in self._station_list:
                 d_m = haversine_m(bs.lat, bs.lon, ms.lat, ms.lon)
                 if d_m <= 1000.0:
-                    prev_d = dest_metro_cands.get(ms.stop_id, (1e9, 0.0, 0.0))[0]
-                    if d_m < prev_d:
-                        dest_metro_cands[ms.stop_id] = (d_m, bs.lat, bs.lon)
+                    prev = dest_walk_metros.get(ms.stop_id)
+                    if prev is None or d_m < prev[0]:
+                        dest_walk_metros[ms.stop_id] = (d_m, bs.lat, bs.lon, bs)
 
-        if not dest_metro_cands:
+        # Exit Metro stations connected to destination by 1 bus leg (for metro_bus & bus_metro_bus)
+        dest_bus_exit_by_metro: dict[str, dict[str, Any]] = {}
+        if dest_stop_id_set:
+            upstream_to_routes: dict[str, set[str]] = defaultdict(set)
+            upstream_min_dist: dict[str, float] = {}
+            upstream_target_stop: dict[str, StopInfo] = {}
+            seen_rs: set[tuple[str, str]] = set()
+            for did in list(dest_stop_id_set)[:12]:
+                dstop_obj = bus_index.stops.get(did)
+                if dstop_obj is None:
+                    continue
+                for route_id, shape_id, d_idx in bus_index.stop_to_variants.get(did, []):
+                    if (route_id, shape_id) in seen_rs:
+                        continue
+                    seen_rs.add((route_id, shape_id))
+                    pat = bus_index.pattern_by_route_shape.get((route_id, shape_id))
+                    if pat is None:
+                        continue
+                    d_dist = pat.stop_dists_m[d_idx]
+                    for idx in range(0, d_idx):
+                        sid = pat.stop_ids[idx]
+                        if sid in dest_stop_id_set:
+                            continue
+                        dist_m = max(0.0, d_dist - pat.stop_dists_m[idx])
+                        if dist_m < 400.0:
+                            continue
+                        upstream_to_routes[sid].add(route_id)
+                        if sid not in upstream_min_dist or dist_m < upstream_min_dist[sid]:
+                            upstream_min_dist[sid] = dist_m
+                            upstream_target_stop[sid] = dstop_obj
+
+            for sid, route_ids in upstream_to_routes.items():
+                tstop = bus_index.stops.get(sid)
+                if tstop is None:
+                    continue
+                for ms in self._station_list:
+                    walk_m = haversine_m(tstop.lat, tstop.lon, ms.lat, ms.lon)
+                    if walk_m > 450.0:
+                        continue
+                    live_cnt = sum(len(vehicles_by_route.get(rid, ())) for rid in route_ids)
+                    score = live_cnt * 8.0 + len(route_ids) * 2.0 - walk_m / 80.0 - upstream_min_dist[sid] / 2500.0
+                    prev_best = dest_bus_exit_by_metro.get(ms.stop_id)
+                    if prev_best is None or score > prev_best["score"]:
+                        dest_bus_exit_by_metro[ms.stop_id] = {
+                            "exit_station": ms,
+                            "exit_transfer_stop": tstop,
+                            "dest_bus_stop": upstream_target_stop[sid],
+                            "walk_from_metro_m": walk_m,
+                            "bus_dist_m": upstream_min_dist[sid],
+                            "bus_route_ids": sorted(route_ids),
+                            "live_buses": live_cnt,
+                            "score": score,
+                        }
+
+        exit_options: list[dict[str, Any]] = []
+        for d_st_id, (exit_walk_m, ref_lat, ref_lon, d_bs) in sorted(
+            dest_walk_metros.items(), key=lambda kv: kv[1][0]
+        )[:3]:
+            exit_options.append(
+                {
+                    "has_bus": False,
+                    "exit_station": self.stations[d_st_id],
+                    "exit_transfer_stop": d_bs,
+                    "ref_lat": ref_lat,
+                    "ref_lon": ref_lon,
+                    "walk_from_metro_m": exit_walk_m,
+                    "bus_dist_m": 0.0,
+                    "bus_route_ids": [],
+                    "live_buses": 0,
+                }
+            )
+        for ex in sorted(dest_bus_exit_by_metro.values(), key=lambda x: -x["score"])[:3]:
+            ex_st = ex["exit_station"]
+            if ex_st.stop_id in dest_walk_metros and dest_walk_metros[ex_st.stop_id][0] <= 500.0:
+                continue
+            exit_options.append(
+                {
+                    "has_bus": True,
+                    "exit_station": ex_st,
+                    "exit_transfer_stop": ex["exit_transfer_stop"],
+                    "dest_bus_stop": ex["dest_bus_stop"],
+                    "ref_lat": ex["exit_transfer_stop"].lat,
+                    "ref_lon": ex["exit_transfer_stop"].lon,
+                    "walk_from_metro_m": ex["walk_from_metro_m"],
+                    "bus_dist_m": ex["bus_dist_m"],
+                    "bus_route_ids": ex["bus_route_ids"],
+                    "live_buses": ex["live_buses"],
+                }
+            )
+
+        if not exit_options:
             return []
 
-        # Pick top 3 closest destination Metro stations
-        target_metros = sorted(dest_metro_cands.items(), key=lambda kv: kv[1][0])[:3]
-
-        # 2. Find Metro stations reachable from origin by walking (<= 650m) OR 1 bus leg (<= 450m from stop)
-        origin_ids = bus_index.get_same_direction_origin_ids(origin_stop_id) or [origin_stop_id]
+        # 2. Entry Metro stations reachable by walking (<= 1000m) OR 1 bus leg (<= 450m from stop)
         entry_options: list[dict[str, Any]] = []
-
-        # Direct walk from origin to Metro
         for ms in self._station_list:
-            walk_m = haversine_m(origin.lat, origin.lon, ms.lat, ms.lon)
-            if walk_m <= 650.0:
+            walk_m = haversine_m(o_lat, o_lon, ms.lat, ms.lon)
+            if walk_m <= 1000.0:
                 entry_options.append(
                     {
-                        "mode": "walk_metro",
+                        "has_bus": False,
                         "entry_station": ms,
                         "transfer_stop": origin,
+                        "ref_lat": o_lat,
+                        "ref_lon": o_lon,
                         "walk_to_metro_m": walk_m,
                         "bus_dist_m": 0.0,
                         "bus_route_ids": [],
+                        "live_buses": 0,
                     }
                 )
 
-        # Bus leg from origin -> bus stop near a Metro station
-        stop_to_bus_routes: dict[str, set[str]] = defaultdict(set)
-        stop_min_bus_dist: dict[str, float] = {}
-        for oid in origin_ids:
-            for route_id, shape_id, o_idx in bus_index.stop_to_variants.get(oid, []):
-                pat = bus_index.pattern_by_route_shape.get((route_id, shape_id))
-                if pat is None:
-                    continue
-                o_dist = pat.stop_dists_m[o_idx]
-                for idx in range(o_idx + 1, len(pat.stop_ids)):
-                    sid = pat.stop_ids[idx]
-                    d_m = max(0.0, pat.stop_dists_m[idx] - o_dist)
-                    if d_m < 400.0:
+        if origin is not None:
+            origin_ids = bus_index.get_same_direction_origin_ids(origin.stop_id) or [origin.stop_id]
+            stop_to_bus_routes: dict[str, set[str]] = defaultdict(set)
+            stop_min_bus_dist: dict[str, float] = {}
+            for oid in origin_ids:
+                for route_id, shape_id, o_idx in bus_index.stop_to_variants.get(oid, []):
+                    pat = bus_index.pattern_by_route_shape.get((route_id, shape_id))
+                    if pat is None:
                         continue
-                    stop_to_bus_routes[sid].add(route_id)
-                    if sid not in stop_min_bus_dist or d_m < stop_min_bus_dist[sid]:
-                        stop_min_bus_dist[sid] = d_m
+                    o_dist = pat.stop_dists_m[o_idx]
+                    for idx in range(o_idx + 1, len(pat.stop_ids)):
+                        sid = pat.stop_ids[idx]
+                        d_m = max(0.0, pat.stop_dists_m[idx] - o_dist)
+                        if d_m < 400.0:
+                            continue
+                        stop_to_bus_routes[sid].add(route_id)
+                        if sid not in stop_min_bus_dist or d_m < stop_min_bus_dist[sid]:
+                            stop_min_bus_dist[sid] = d_m
 
-        best_bus_entry_by_metro: dict[str, dict[str, Any]] = {}
-        for sid, route_ids in stop_to_bus_routes.items():
-            tstop = bus_index.stops.get(sid)
-            if tstop is None:
-                continue
-            for ms in self._station_list:
-                walk_m = haversine_m(tstop.lat, tstop.lon, ms.lat, ms.lon)
-                if walk_m > 450.0:
+            best_bus_entry_by_metro: dict[str, dict[str, Any]] = {}
+            for sid, route_ids in stop_to_bus_routes.items():
+                tstop = bus_index.stops.get(sid)
+                if tstop is None:
                     continue
-                live_cnt = sum(len(vehicles_by_route.get(rid, ())) for rid in route_ids)
-                score = live_cnt * 8.0 + len(route_ids) * 2.0 - walk_m / 80.0 - stop_min_bus_dist[sid] / 2500.0
-                prev_best = best_bus_entry_by_metro.get(ms.stop_id)
-                if prev_best is None or score > prev_best["score"]:
-                    best_bus_entry_by_metro[ms.stop_id] = {
-                        "mode": "bus_metro",
-                        "entry_station": ms,
-                        "transfer_stop": tstop,
-                        "walk_to_metro_m": walk_m,
-                        "bus_dist_m": stop_min_bus_dist[sid],
-                        "bus_route_ids": sorted(route_ids),
-                        "live_buses": live_cnt,
-                        "score": score,
-                    }
+                for ms in self._station_list:
+                    walk_m = haversine_m(tstop.lat, tstop.lon, ms.lat, ms.lon)
+                    if walk_m > 450.0:
+                        continue
+                    live_cnt = sum(len(vehicles_by_route.get(rid, ())) for rid in route_ids)
+                    score = live_cnt * 8.0 + len(route_ids) * 2.0 - walk_m / 80.0 - stop_min_bus_dist[sid] / 2500.0
+                    prev_best = best_bus_entry_by_metro.get(ms.stop_id)
+                    if prev_best is None or score > prev_best["score"]:
+                        best_bus_entry_by_metro[ms.stop_id] = {
+                            "has_bus": True,
+                            "entry_station": ms,
+                            "transfer_stop": tstop,
+                            "ref_lat": tstop.lat,
+                            "ref_lon": tstop.lon,
+                            "walk_to_metro_m": walk_m,
+                            "bus_dist_m": stop_min_bus_dist[sid],
+                            "bus_route_ids": sorted(route_ids),
+                            "live_buses": live_cnt,
+                            "score": score,
+                        }
 
-        entry_options.extend(
-            sorted(best_bus_entry_by_metro.values(), key=lambda x: -x["score"])[:8]
-        )
+            entry_options.extend(
+                sorted(best_bus_entry_by_metro.values(), key=lambda x: -x["score"])[:6]
+            )
 
-        # 3. Pair entry options with target Metro stations via shortest_metro_path
+        if not entry_options:
+            return []
+
+        # 3. Pair entries × exits via shortest_metro_path (pruned for speed)
         candidates: list[dict[str, Any]] = []
         seen_pairs: set[tuple[str, str, str]] = set()
-        for entry in entry_options:
+        walk_entries = sorted((e for e in entry_options if not e["has_bus"]), key=lambda e: e["walk_to_metro_m"])[:3]
+        bus_entries = [e for e in entry_options if e["has_bus"]][:5]
+        pruned_entries = walk_entries + bus_entries
+
+        for entry in pruned_entries:
             e_st: MetroStationInfo = entry["entry_station"]
-            t_stop: StopInfo = entry["transfer_stop"]
-            for d_st_id, (exit_walk_m, ref_lat, ref_lon) in target_metros:
-                if e_st.stop_id == d_st_id:
+            t_stop: StopInfo | None = entry["transfer_stop"]
+            for exit_opt in exit_options:
+                d_st: MetroStationInfo = exit_opt["exit_station"]
+                if e_st.stop_id == d_st.stop_id:
                     continue
-                pair_key = (entry["mode"], e_st.stop_id, d_st_id)
+                if entry["has_bus"] and exit_opt["has_bus"]:
+                    kind = "bus_metro_bus"
+                elif entry["has_bus"]:
+                    kind = "bus_metro"
+                elif exit_opt["has_bus"]:
+                    kind = "metro_bus"
+                else:
+                    kind = "walk_metro"
+
+                pair_key = (kind, e_st.stop_id, d_st.stop_id)
                 if pair_key in seen_pairs:
                     continue
-                path = self.shortest_metro_path(e_st.stop_id, d_st_id)
+                path = self.shortest_metro_path(e_st.stop_id, d_st.stop_id)
                 if path is None:
                     continue
                 seen_pairs.add(pair_key)
 
-                d_st = self.stations[d_st_id]
-                entry_view = _station_to_view(e_st, t_stop.lat, t_stop.lon)
-                exit_view = _station_to_view(d_st, ref_lat, ref_lon)
+                entry_view = _station_to_view(e_st, entry["ref_lat"], entry["ref_lon"])
+                exit_view = _station_to_view(d_st, exit_opt["ref_lat"], exit_opt["ref_lon"])
 
-                bus_nums = list(
+                bus1_nums = list(
                     dict.fromkeys(
                         bus_index.routes[rid].display_number
                         for rid in entry["bus_route_ids"]
                         if rid in bus_index.routes
                     )
                 )
-                bus_min = round(entry["bus_dist_m"] / 300.0) if entry["bus_dist_m"] > 0 else 0
+                bus2_nums = list(
+                    dict.fromkeys(
+                        bus_index.routes[rid].display_number
+                        for rid in exit_opt["bus_route_ids"]
+                        if rid in bus_index.routes
+                    )
+                )
+                bus1_min = round(entry["bus_dist_m"] / 300.0) if entry["bus_dist_m"] > 0 else 0
+                bus2_min = round(exit_opt["bus_dist_m"] / 300.0) if exit_opt["bus_dist_m"] > 0 else 0
                 total_est_min = (
                     path["total_minutes"]
-                    + bus_min
-                    + round((entry["walk_to_metro_m"] + exit_walk_m) / 70.0)
+                    + bus1_min
+                    + bus2_min
+                    + round((entry["walk_to_metro_m"] + exit_opt["walk_from_metro_m"]) / 70.0)
                 )
-                live_cnt = entry.get("live_buses", 0)
+                live1 = entry.get("live_buses", 0)
+                live2 = exit_opt.get("live_buses", 0)
+                kind_bonus = {"walk_metro": 10.0, "bus_metro": 4.0, "metro_bus": 3.5, "bus_metro_bus": 0.0}[kind]
                 rank_score = (
                     -total_est_min
-                    + (10.0 if entry["mode"] == "walk_metro" else min(live_cnt, 5) * 2.5)
-                    - len(path["legs"]) * 3.0
+                    + kind_bonus
+                    + min(live1 + live2, 5) * 2.0
+                    - len(path["legs"]) * 2.5
                 )
 
+                fare_est = calculate_metro_journey_fare(path["legs"])
+                entry_feeders: list[dict[str, Any]] = []
+                exit_feeders: list[dict[str, Any]] = []
+                if shared_mobility_index is not None:
+                    if entry["walk_to_metro_m"] > 500.0:
+                        entry_feeders = shared_mobility_index.nearby_feeders(
+                            entry["ref_lat"], entry["ref_lon"], radius_m=550.0, limit=2
+                        )
+                    if exit_opt["walk_from_metro_m"] > 500.0 and dest_ref_lat is not None and dest_ref_lon is not None:
+                        exit_feeders = shared_mobility_index.nearby_feeders(
+                            exit_opt["ref_lat"], exit_opt["ref_lon"], radius_m=550.0, limit=2
+                        )
+
+                exit_t_stop: StopInfo | None = exit_opt.get("exit_transfer_stop")
                 candidates.append(
                     {
-                        "kind": entry["mode"],
-                        "transfer_bus_stop": {
-                            "stop_id": t_stop.stop_id,
-                            "name": t_stop.name,
-                            "lat": round(t_stop.lat, 6),
-                            "lon": round(t_stop.lon, 6),
-                        },
-                        "bus_route_numbers": bus_nums[:5],
-                        "bus_live_count": live_cnt,
+                        "kind": kind,
+                        "transfer_bus_stop": (
+                            {
+                                "stop_id": t_stop.stop_id,
+                                "name": t_stop.name,
+                                "lat": round(t_stop.lat, 6),
+                                "lon": round(t_stop.lon, 6),
+                            }
+                            if t_stop is not None
+                            else None
+                        ),
+                        "exit_bus_stop": (
+                            {
+                                "stop_id": exit_t_stop.stop_id,
+                                "name": exit_t_stop.name,
+                                "lat": round(exit_t_stop.lat, 6),
+                                "lon": round(exit_t_stop.lon, 6),
+                            }
+                            if exit_opt["has_bus"] and exit_t_stop is not None
+                            else None
+                        ),
+                        "bus_route_numbers": bus1_nums[:5],
+                        "exit_bus_route_numbers": bus2_nums[:5],
+                        "bus_live_count": live1,
+                        "exit_bus_live_count": live2,
                         "bus_distance_km": round(entry["bus_dist_m"] / 1000.0, 1),
+                        "exit_bus_distance_km": round(exit_opt["bus_dist_m"] / 1000.0, 1),
                         "walk_to_metro_m": round(entry["walk_to_metro_m"]),
-                        "walk_from_metro_m": round(exit_walk_m),
+                        "walk_from_metro_m": round(exit_opt["walk_from_metro_m"]),
                         "entry_station": entry_view,
                         "exit_station": exit_view,
                         "metro_legs": path["legs"],
                         "metro_stops_count": path["stops_count"],
                         "metro_minutes": path["total_minutes"],
+                        "metro_fare_estimate": fare_est,
+                        "entry_feeders": entry_feeders,
+                        "exit_feeders": exit_feeders,
                         "total_estimated_minutes": max(3, total_est_min),
                         "_rank": rank_score,
                     }
                 )
 
+        # Diversify: pick best from each available kind first, then fill remaining by score
         candidates.sort(key=lambda c: -c["_rank"])
+        chosen: list[dict[str, Any]] = []
+        seen_kinds: set[str] = set()
         for c in candidates:
+            if c["kind"] not in seen_kinds and len(chosen) < limit:
+                chosen.append(c)
+                seen_kinds.add(c["kind"])
+        for c in candidates:
+            if c not in chosen and len(chosen) < limit:
+                chosen.append(c)
+        chosen.sort(key=lambda c: -c["_rank"])
+        for c in chosen:
             c.pop("_rank", None)
-        return candidates[:limit]
+        return chosen[:limit]
+
+    def plan_metro_journeys_for_locations(
+        self,
+        from_station_id: str | None = None,
+        to_station_id: str | None = None,
+        from_lat: float | None = None,
+        from_lon: float | None = None,
+        from_label: str = "",
+        to_lat: float | None = None,
+        to_lon: float | None = None,
+        to_label: str = "",
+        bus_index: GtfsIndex | None = None,
+        vehicles_by_route: dict[str, list[Any]] | None = None,
+        shared_mobility_index: Any = None,
+        door_side_lookup: dict[tuple[str, str, str], dict[str, Any]] | None = None,
+        recent_delays: list[dict[str, Any]] | None = None,
+        walk_cutoff_m: float = 1000.0,
+        max_snap_m: float = 2000.0,
+    ) -> dict[str, Any] | None:
+        """Plan Metro journeys from station IDs or arbitrary (lat, lon) locations with gates & connectors."""
+        if from_station_id and from_station_id in self.stations:
+            origin_cands = [(self.stations[from_station_id], 0.0)]
+            o_lat, o_lon = self.stations[from_station_id].lat, self.stations[from_station_id].lon
+            o_label = from_label or self.stations[from_station_id].name
+        elif from_lat is not None and from_lon is not None:
+            o_lat, o_lon = from_lat, from_lon
+            o_label = from_label or "Selected origin"
+            scored = sorted(
+                ((st, haversine_m(o_lat, o_lon, st.lat, st.lon)) for st in self._station_list),
+                key=lambda item: item[1],
+            )
+            origin_cands = [(st, d) for st, d in scored if d <= max_snap_m][:3]
+            if not origin_cands and scored:
+                origin_cands = scored[:1]
+        else:
+            return None
+
+        if to_station_id and to_station_id in self.stations:
+            dest_cands = [(self.stations[to_station_id], 0.0)]
+            d_lat, d_lon = self.stations[to_station_id].lat, self.stations[to_station_id].lon
+            d_label = to_label or self.stations[to_station_id].name
+        elif to_lat is not None and to_lon is not None:
+            d_lat, d_lon = to_lat, to_lon
+            d_label = to_label or "Selected destination"
+            scored = sorted(
+                ((st, haversine_m(d_lat, d_lon, st.lat, st.lon)) for st in self._station_list),
+                key=lambda item: item[1],
+            )
+            dest_cands = [(st, d) for st, d in scored if d <= max_snap_m][:3]
+            if not dest_cands and scored:
+                dest_cands = scored[:1]
+        else:
+            return None
+
+        best_result: dict[str, Any] | None = None
+        best_score = 1e9
+        best_meta: tuple[MetroStationInfo, float, MetroStationInfo, float] | None = None
+        for o_st, o_walk_m in origin_cands:
+            for d_st, d_walk_m in dest_cands:
+                if o_st.stop_id == d_st.stop_id:
+                    continue
+                res = self.plan_metro_journeys(
+                    o_st.stop_id,
+                    d_st.stop_id,
+                    bus_index=bus_index,
+                    shared_mobility_index=shared_mobility_index,
+                    door_side_lookup=door_side_lookup,
+                    recent_delays=recent_delays,
+                )
+                if not res or not res.get("routes"):
+                    continue
+                metro_min = res["routes"][0]["total_minutes"]
+                total_score = metro_min + (o_walk_m + d_walk_m) / 75.0
+                if total_score < best_score:
+                    best_score = total_score
+                    best_result = res
+                    best_meta = (o_st, o_walk_m, d_st, d_walk_m)
+
+        if best_result is None or best_meta is None:
+            return None
+
+        o_st, o_walk_m, d_st, d_walk_m = best_meta
+        o_view = _station_to_view(o_st, o_lat, o_lon)
+        d_view = _station_to_view(d_st, d_lat, d_lon)
+
+        best_result["origin_label"] = o_label
+        best_result["dest_label"] = d_label
+        best_result["origin_walk_m"] = round(o_walk_m)
+        best_result["dest_walk_m"] = round(d_walk_m)
+        best_result["origin_entry_gate"] = o_view.get("best_gate")
+        best_result["dest_exit_gate"] = d_view.get("best_gate")
+
+        far_origin = o_walk_m > walk_cutoff_m
+        far_dest = d_walk_m > walk_cutoff_m
+        connector_suggestions: list[dict[str, Any]] = []
+        origin_feeders: list[dict[str, Any]] = []
+        dest_feeders: list[dict[str, Any]] = []
+        fallback_notice: str | None = None
+
+        if far_origin or far_dest:
+            parts: list[str] = []
+            if far_origin:
+                parts.append(f"nearest station to {o_label} is {o_walk_m / 1000.0:.1f} km away")
+            if far_dest:
+                parts.append(f"nearest station to {d_label} is {d_walk_m / 1000.0:.1f} km away")
+            fallback_notice = (
+                "No Metro station within walking distance — "
+                + " and ".join(parts)
+                + ". Showing Bus / Feeder + Metro options."
+            )
+            if bus_index is not None:
+                connector_suggestions = self.find_bus_to_metro_suggestions(
+                    bus_index=bus_index,
+                    vehicles_by_route=vehicles_by_route or {},
+                    origin_lat=o_lat,
+                    origin_lon=o_lon,
+                    dest_lat=d_lat,
+                    dest_lon=d_lon,
+                    shared_mobility_index=shared_mobility_index,
+                    limit=4,
+                )
+            if shared_mobility_index is not None:
+                if far_origin:
+                    origin_feeders = shared_mobility_index.nearby_feeders(o_lat, o_lon, radius_m=600.0, limit=3)
+                if far_dest:
+                    dest_feeders = shared_mobility_index.nearby_feeders(d_lat, d_lon, radius_m=600.0, limit=3)
+
+        best_result["fallback_notice"] = fallback_notice
+        best_result["connector_suggestions"] = connector_suggestions
+        best_result["origin_feeders"] = origin_feeders
+        best_result["dest_feeders"] = dest_feeders
+        return best_result
 
 
 def _read_pathways_accessibility(

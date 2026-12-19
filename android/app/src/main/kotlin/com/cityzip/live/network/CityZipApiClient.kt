@@ -24,6 +24,7 @@ import com.cityzip.live.model.MetroStationDetailsResponse
 import com.cityzip.live.model.MetroStationSearchResponse
 import com.cityzip.live.model.NearbyBusesResponse
 import com.cityzip.live.model.NearbyStopsResponse
+import com.cityzip.live.model.PlaceSearchResponse
 import com.cityzip.live.model.PushTokenRegisterRequest
 import com.cityzip.live.model.ReachableStopsResponse
 import com.cityzip.live.model.RouteSearchResponse
@@ -222,6 +223,22 @@ class CityZipApiClient {
         return executeGet(url)
     }
 
+    suspend fun searchPlaces(
+        baseUrl: String,
+        query: String,
+        mode: String = "all",
+        limit: Int = 15,
+        photon: Boolean = true,
+    ): PlaceSearchResponse {
+        val url = buildUrl(baseUrl, "api/places/search") {
+            addQueryParameter("q", query)
+            addQueryParameter("mode", mode)
+            addQueryParameter("limit", limit.toString())
+            addQueryParameter("photon", photon.toString())
+        }
+        return executeGet(url, reportErrors = false)
+    }
+
     suspend fun getCorridors(
         baseUrl: String,
         destQuery: String,
@@ -230,6 +247,8 @@ class CityZipApiClient {
         lon: Double?,
         maxKm: Float,
         viaStopId: String? = null,
+        destLat: Double? = null,
+        destLon: Double? = null,
     ): CorridorsResponse {
         val url = buildUrl(baseUrl, "api/corridors") {
             addQueryParameter("dest_q", destQuery)
@@ -239,6 +258,10 @@ class CityZipApiClient {
             } else if (lat != null && lon != null) {
                 addQueryParameter("lat", lat.toString())
                 addQueryParameter("lon", lon.toString())
+            }
+            if (destLat != null && destLon != null) {
+                addQueryParameter("dest_lat", destLat.toString())
+                addQueryParameter("dest_lon", destLon.toString())
             }
             if (!viaStopId.isNullOrBlank()) {
                 addQueryParameter("via_stop_id", viaStopId)
@@ -425,12 +448,30 @@ class CityZipApiClient {
 
     suspend fun planMetroJourney(
         baseUrl: String,
-        fromStationId: String,
-        toStationId: String,
+        fromStationId: String? = null,
+        toStationId: String? = null,
+        fromLat: Double? = null,
+        fromLon: Double? = null,
+        fromLabel: String = "",
+        toLat: Double? = null,
+        toLon: Double? = null,
+        toLabel: String = "",
     ): MetroJourneyResponse {
         val url = buildUrl(baseUrl, "api/metro/journey") {
-            addQueryParameter("from_station_id", fromStationId)
-            addQueryParameter("to_station_id", toStationId)
+            if (!fromStationId.isNullOrBlank()) {
+                addQueryParameter("from_station_id", fromStationId)
+            } else if (fromLat != null && fromLon != null) {
+                addQueryParameter("from_lat", fromLat.toString())
+                addQueryParameter("from_lon", fromLon.toString())
+                if (fromLabel.isNotBlank()) addQueryParameter("from_label", fromLabel)
+            }
+            if (!toStationId.isNullOrBlank()) {
+                addQueryParameter("to_station_id", toStationId)
+            } else if (toLat != null && toLon != null) {
+                addQueryParameter("to_lat", toLat.toString())
+                addQueryParameter("to_lon", toLon.toString())
+                if (toLabel.isNotBlank()) addQueryParameter("to_label", toLabel)
+            }
         }
         return executeGet(url)
     }

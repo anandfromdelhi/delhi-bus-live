@@ -42,6 +42,11 @@ class Settings:
     metro_cache_path: Path = BASE_DIR / "data" / "metro_index.pkl"
     shared_mobility_gtfs_dir: Path = BASE_DIR / "data" / "shared_mobility" / "shared_mobility_gtfs_v1"
     shared_mobility_cache_path: Path = BASE_DIR / "data" / "shared_mobility_index.pkl"
+    places_db_path: Path = BASE_DIR / "data" / "places.db"
+    places_cache_db_path: Path = BASE_DIR / "data" / "places_cache.db"
+    aliases_path: Path = BASE_DIR / "data" / "delhi_aliases.json"
+    photon_url: str = "https://photon.komoot.io/api/"
+    photon_timeout_sec: float = 1.5
     admin_dashboard_key: str = ""
     otd_realtime_url: str = DEFAULT_OTD_REALTIME_URL
 
@@ -63,6 +68,10 @@ def load_settings() -> Settings:
     metro_cache_raw = os.getenv("METRO_CACHE_PATH", "").strip()
     sm_gtfs_raw = os.getenv("SHARED_MOBILITY_GTFS_DIR", "").strip()
     sm_cache_raw = os.getenv("SHARED_MOBILITY_CACHE_PATH", "").strip()
+    places_db_raw = os.getenv("PLACES_DB_PATH", "").strip()
+    places_cache_db_raw = os.getenv("PLACES_CACHE_DB_PATH", "").strip()
+    aliases_raw = os.getenv("ALIASES_PATH", "").strip()
+    photon_url_raw = os.getenv("PHOTON_URL", "").strip()
     realtime_url_raw = os.getenv("OTD_REALTIME_URL", "").strip()
     return Settings(
         otd_api_key=os.getenv("OTD_API_KEY", "").strip(),
@@ -130,6 +139,19 @@ def load_settings() -> Settings:
             if sm_cache_raw
             else (BASE_DIR / "data" / "shared_mobility_index.pkl")
         ),
+        places_db_path=(
+            Path(places_db_raw) if places_db_raw else (BASE_DIR / "data" / "places.db")
+        ),
+        places_cache_db_path=(
+            Path(places_cache_db_raw)
+            if places_cache_db_raw
+            else (BASE_DIR / "data" / "places_cache.db")
+        ),
+        aliases_path=(
+            Path(aliases_raw) if aliases_raw else (BASE_DIR / "data" / "delhi_aliases.json")
+        ),
+        photon_url=photon_url_raw or "https://photon.komoot.io/api/",
+        photon_timeout_sec=float(os.getenv("PHOTON_TIMEOUT_SEC", "1.5")),
         admin_dashboard_key=os.getenv("ADMIN_DASHBOARD_KEY", "").strip(),
         otd_realtime_url=realtime_url_raw or DEFAULT_OTD_REALTIME_URL,
     )

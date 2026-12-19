@@ -76,6 +76,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.AlertDialog
@@ -157,7 +158,9 @@ import com.cityzip.live.model.MetroJourneyViewMode
 import com.cityzip.live.model.MetroStationDto
 import com.cityzip.live.model.MetroSuggestionDto
 import com.cityzip.live.model.NearbyBusDto
+import com.cityzip.live.model.PlaceSearchItemDto
 import com.cityzip.live.model.RouteSearchItemDto
+import com.cityzip.live.model.SelectedPlace
 import com.cityzip.live.model.RouteStopDetailDto
 import com.cityzip.live.model.SampleCorridorData
 import com.cityzip.live.model.SavedTripPair
@@ -387,6 +390,11 @@ fun CorridorRoute(
         onDismissOriginGpsResults = viewModel::dismissOriginGpsResults,
         onDestQueryChanged = viewModel::onDestQueryChanged,
         onSelectDestStop = viewModel::selectDestStop,
+        onSelectOriginPlaceItem = viewModel::selectOriginPlaceItem,
+        onSelectOriginPlace = viewModel::selectOriginPlace,
+        onSelectDestPlaceItem = viewModel::selectDestPlaceItem,
+        onSelectDestPlace = viewModel::selectDestPlace,
+        onSelectInterchangeVia = viewModel::selectInterchangeVia,
         onAddExtraDestination = viewModel::addExtraDestination,
         onRemoveExtraDestination = viewModel::removeExtraDestination,
         onGoToMainScreen = viewModel::openMainScreen,
@@ -780,6 +788,11 @@ fun CorridorScreen(
     onDismissOriginGpsResults: () -> Unit,
     onDestQueryChanged: (String, Int) -> Unit,
     onSelectDestStop: (StopDto, Int) -> Unit,
+    onSelectOriginPlaceItem: (PlaceSearchItemDto) -> Unit = {},
+    onSelectOriginPlace: (SelectedPlace) -> Unit = {},
+    onSelectDestPlaceItem: (PlaceSearchItemDto, Int) -> Unit = { _, _ -> },
+    onSelectDestPlace: (SelectedPlace, Int) -> Unit = { _, _ -> },
+    onSelectInterchangeVia: (StopDto) -> Unit = {},
     onAddExtraDestination: () -> Unit,
     onRemoveExtraDestination: (Int) -> Unit,
     onGoToMainScreen: () -> Unit,
@@ -1012,8 +1025,12 @@ fun CorridorScreen(
                 state = state,
                 onOriginQueryChanged = onOriginQueryChanged,
                 onSelectOriginStop = onSelectOriginStop,
+                onSelectOriginPlaceItem = onSelectOriginPlaceItem,
+                onSelectOriginPlace = onSelectOriginPlace,
                 onDestQueryChanged = onDestQueryChanged,
                 onSelectDestStop = onSelectDestStop,
+                onSelectDestPlaceItem = onSelectDestPlaceItem,
+                onSelectDestPlace = onSelectDestPlace,
                 onAddExtraDestination = onAddExtraDestination,
                 onRemoveExtraDestination = onRemoveExtraDestination,
                 onSetActiveSetupField = onSetActiveSetupField,
@@ -1075,8 +1092,12 @@ fun CorridorScreen(
                 state = state,
                 onOriginQueryChanged = onOriginQueryChanged,
                 onSelectOriginStop = onSelectOriginStop,
+                onSelectOriginPlaceItem = onSelectOriginPlaceItem,
+                onSelectOriginPlace = onSelectOriginPlace,
                 onDestQueryChanged = { q -> onDestQueryChanged(q, 0) },
                 onSelectDestStop = { s -> onSelectDestStop(s, 0) },
+                onSelectDestPlaceItem = { item -> onSelectDestPlaceItem(item, 0) },
+                onSelectDestPlace = { place -> onSelectDestPlace(place, 0) },
                 onSetActiveSetupField = { f -> onSetActiveSetupField(f, 0) },
                 onFetchViaGps = onFetchViaGps,
                 onStartJourneyWithAlerts = onLaunchJourneyFromPlanner,
@@ -1095,6 +1116,17 @@ fun CorridorScreen(
                 onClearWatchedAlarm = onClearWatchedAlarm,
                 onStartJourney = onStartJourney,
                 onResumeJourney = onResumeJourney,
+                onSelectInterchangeVia = onSelectInterchangeVia,
+                onOpenMetroLeg = { fromSt, toSt ->
+                    metroViewModel?.planRouteDirectly(
+                        serverUrl = state.serverUrl,
+                        fromStationId = fromSt.stopId,
+                        toStationId = toSt.stopId,
+                        defaultViewMode = state.defaultMetroViewMode,
+                    ) {
+                        onMetroOpenJourneyResult()
+                    }
+                },
             )
         }
         state.step == AppStep.JOURNEY_TRACK -> {
@@ -1182,10 +1214,14 @@ fun CorridorScreen(
             MetroJourneyPlannerScreen(
                 state = metroState,
                 filterStations = { q -> metroViewModel?.filterStationsLocally(q).orEmpty() },
-                onFromQueryChanged = { metroViewModel?.onFromQueryChanged(it) },
-                onToQueryChanged = { metroViewModel?.onToQueryChanged(it) },
+                onFromQueryChanged = { metroViewModel?.onFromQueryChanged(it, serverUrl = state.serverUrl) },
+                onToQueryChanged = { metroViewModel?.onToQueryChanged(it, serverUrl = state.serverUrl) },
                 onSelectFromStation = { metroViewModel?.selectFromStation(it) },
                 onSelectToStation = { metroViewModel?.selectToStation(it) },
+                onSelectFromPlaceItem = { metroViewModel?.selectFromPlaceItem(it) },
+                onSelectToPlaceItem = { metroViewModel?.selectToPlaceItem(it) },
+                onSelectFromPlace = { metroViewModel?.selectFromPlace(it) },
+                onSelectToPlace = { metroViewModel?.selectToPlace(it) },
                 onSetActiveField = { metroViewModel?.setActivePlannerField(it) },
                 onSwapStations = { metroViewModel?.swapPlannerStations() },
                 onFetchNearestGps = onMetroRequestNearestGps,
@@ -1437,8 +1473,12 @@ private fun RouteSetupScreen(
     state: CorridorUiState,
     onOriginQueryChanged: (String) -> Unit,
     onSelectOriginStop: (StopDto) -> Unit,
+    onSelectOriginPlaceItem: (PlaceSearchItemDto) -> Unit = {},
+    onSelectOriginPlace: (SelectedPlace) -> Unit = {},
     onDestQueryChanged: (String, Int) -> Unit,
     onSelectDestStop: (StopDto, Int) -> Unit,
+    onSelectDestPlaceItem: (PlaceSearchItemDto, Int) -> Unit = { _, _ -> },
+    onSelectDestPlace: (SelectedPlace, Int) -> Unit = { _, _ -> },
     onAddExtraDestination: () -> Unit,
     onRemoveExtraDestination: (Int) -> Unit,
     onSetActiveSetupField: (SetupField?, Int) -> Unit,
@@ -1487,6 +1527,15 @@ private fun RouteSetupScreen(
                 sectionTitle = title,
                 emptyText = emptyText,
                 isFetchingGps = state.isFetchingGps,
+                placeSuggestions = state.originPlaceResults,
+                onSelectPlaceSuggestion = { item ->
+                    onSelectOriginPlaceItem(item)
+                    onSetActiveSetupField(null, 0)
+                },
+                onPickOnMap = { lat, lon, label ->
+                    onSelectOriginPlace(SelectedPlace(label = label, lat = lat, lon = lon, kind = "map_pin"))
+                    onSetActiveSetupField(null, 0)
+                },
                 onQueryChanged = onOriginQueryChanged,
                 onSelectStop = { stop ->
                     onSelectOriginStop(stop)
@@ -1546,6 +1595,15 @@ private fun RouteSetupScreen(
                 isLoading = isLoading,
                 sectionTitle = title,
                 emptyText = emptyText,
+                placeSuggestions = state.destPlaceResults,
+                onSelectPlaceSuggestion = { item ->
+                    onSelectDestPlaceItem(item, activeDestIdx)
+                    onSetActiveSetupField(null, 0)
+                },
+                onPickOnMap = { lat, lon, label ->
+                    onSelectDestPlace(SelectedPlace(label = label, lat = lat, lon = lon, kind = "map_pin"), activeDestIdx)
+                    onSetActiveSetupField(null, 0)
+                },
                 onQueryChanged = { onDestQueryChanged(it, activeDestIdx) },
                 onSelectStop = { stop ->
                     onSelectDestStop(stop, activeDestIdx)
@@ -1565,7 +1623,7 @@ private fun RouteSetupScreen(
 
     val hasAnyDest = state.destQuery.isNotBlank() || state.extraDestinations.any { it.query.isNotBlank() }
     val canSearchBuses = hasAnyDest &&
-        (state.selectedOriginStop != null || state.gpsFix != null)
+        (state.selectedOriginStop != null || state.selectedOriginPlace != null || state.gpsFix != null)
 
     Column(
         modifier = Modifier
@@ -2116,6 +2174,8 @@ private fun MainTrackScreen(
     onClearWatchedAlarm: () -> Unit,
     onStartJourney: (List<String>, StopDto?) -> Unit,
     onResumeJourney: () -> Unit,
+    onSelectInterchangeVia: (StopDto) -> Unit = {},
+    onOpenMetroLeg: (MetroStationDto, MetroStationDto) -> Unit = { _, _ -> },
 ) {
     val originDisplay = state.corridors?.origin?.name
         ?: state.selectedOriginStop?.name
@@ -2367,6 +2427,35 @@ private fun MainTrackScreen(
 
                 // Compact Metro, Exit Gate & Last-Mile Feeder strip when available
                 val currCorridors = state.corridors
+                currCorridors?.autoDirectionSwitch?.let { sw ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SwapHoriz,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = sw.reason.ifBlank {
+                                    "Switched to ${sw.selectedStopName} (${sw.distanceM}m away) for direct buses."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
                 val originMetro = currCorridors?.originMetro
                 val destMetro = currCorridors?.destMetro
                 val firstFeeder = currCorridors?.destFeeders?.firstOrNull()
@@ -2482,6 +2571,8 @@ private fun MainTrackScreen(
                         destDisplay = destDisplay,
                         corridors = state.corridors,
                         onBackToSetup = onBackToSetup,
+                        onSelectInterchangeVia = onSelectInterchangeVia,
+                        onOpenMetroLeg = onOpenMetroLeg,
                     )
                 }
                 state.corridors != null -> {
@@ -2539,6 +2630,8 @@ private fun NoDirectBusesContent(
     destDisplay: String,
     corridors: CorridorsResponse,
     onBackToSetup: () -> Unit,
+    onSelectInterchangeVia: (StopDto) -> Unit = {},
+    onOpenMetroLeg: (MetroStationDto, MetroStationDto) -> Unit = { _, _ -> },
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2559,7 +2652,8 @@ private fun NoDirectBusesContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = stringResource(R.string.no_direct_buses, originName, destDisplay),
+                        text = corridors.fallbackNotice?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.no_direct_buses, originName, destDisplay),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
@@ -2582,7 +2676,10 @@ private fun NoDirectBusesContent(
                 )
             }
             items(corridors.metroSuggestions) { suggestion ->
-                MetroSuggestionCard(suggestion = suggestion)
+                MetroSuggestionCard(
+                    suggestion = suggestion,
+                    onClick = { onOpenMetroLeg(suggestion.entryStation, suggestion.exitStation) },
+                )
             }
         }
 
@@ -2597,6 +2694,7 @@ private fun NoDirectBusesContent(
             }
             items(corridors.suggestedInterchanges) { item ->
                 Card(
+                    onClick = { onSelectInterchangeVia(item.stop) },
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
@@ -2617,7 +2715,7 @@ private fun NoDirectBusesContent(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "${item.leg1DistanceKm} km + ${item.leg2DistanceKm} km • ${item.leg1LiveBuses + item.leg2LiveBuses} live buses",
+                            text = "${item.leg1DistanceKm} km + ${item.leg2DistanceKm} km • ${item.leg1LiveBuses + item.leg2LiveBuses} live buses  •  Tap to track Leg 1",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -2934,11 +3032,14 @@ private fun LastMileFeederCard(feeder: LastMileFeederDto) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MetroSuggestionCard(suggestion: MetroSuggestionDto) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
+internal fun MetroSuggestionCard(
+    suggestion: MetroSuggestionDto,
+    onClick: (() -> Unit)? = null,
+) {
+    val cardModifier = Modifier.fillMaxWidth()
+    val cardShape = RoundedCornerShape(16.dp)
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val content: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2958,17 +3059,38 @@ private fun MetroSuggestionCard(suggestion: MetroSuggestionDto) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(R.string.metro_est_total, suggestion.totalEstimatedMinutes),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
+                    suggestion.metroFareEstimate?.let { fare ->
+                        if (fare.standardTokenInr > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = "₹${fare.standardTokenInr}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.metro_est_total, suggestion.totalEstimatedMinutes),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
 
@@ -2977,13 +3099,14 @@ private fun MetroSuggestionCard(suggestion: MetroSuggestionDto) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val originUsesBus = suggestion.kind == "bus_metro" || suggestion.kind == "bus_metro_bus"
                 Icon(
-                    imageVector = if (suggestion.kind == "walk_metro") Icons.Filled.DirectionsWalk else Icons.Filled.DirectionsBus,
+                    imageVector = if (originUsesBus) Icons.Filled.DirectionsBus else Icons.Filled.DirectionsWalk,
                     contentDescription = null,
                     tint = DeepBlueAccent,
                     modifier = Modifier.size(16.dp),
                 )
-                val step1Text = if (suggestion.kind == "walk_metro") {
+                val step1Text = if (!originUsesBus) {
                     stringResource(
                         R.string.metro_walk_to,
                         suggestion.walkToMetroM,
@@ -3001,6 +3124,14 @@ private fun MetroSuggestionCard(suggestion: MetroSuggestionDto) {
                     text = step1Text,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            suggestion.entryFeeders.firstOrNull()?.let { f ->
+                Text(
+                    text = "Or ${f.mode} (~every ${f.headwayMinutes} min) near ${f.nearestStopName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DeepPurpleAccent,
                 )
             }
 
@@ -3041,7 +3172,35 @@ private fun MetroSuggestionCard(suggestion: MetroSuggestionDto) {
                 }
             }
 
-            // Step 3: Best Exit Gate near destination
+            // Optional Step 3: Onward Bus leg for metro_bus / bus_metro_bus
+            if (suggestion.kind == "metro_bus" || suggestion.kind == "bus_metro_bus") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DirectionsBus,
+                        contentDescription = null,
+                        tint = DeepTealAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Then bus ${suggestion.exitBusRouteNumbers.take(3).joinToString("/").ifBlank { "-" }} (${suggestion.exitBusDistanceKm} km) from ${suggestion.exitBusStop?.name ?: suggestion.exitStation.name}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            suggestion.exitFeeders.firstOrNull()?.let { f ->
+                Text(
+                    text = "Last mile: ${f.mode} (~every ${f.headwayMinutes} min) near ${f.nearestStopName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DeepPurpleAccent,
+                )
+            }
+
+            // Best Exit Gate near destination
             suggestion.exitStation.bestGate?.let { gate ->
                 val detail = if (gate.landmark.isNotBlank()) {
                     "${gate.landmark} • ${gate.distanceM?.toInt() ?: 0} m"
@@ -3066,6 +3225,24 @@ private fun MetroSuggestionCard(suggestion: MetroSuggestionDto) {
                     )
                 }
             }
+        }
+    }
+    if (onClick != null) {
+        Card(
+            onClick = onClick,
+            modifier = cardModifier,
+            shape = cardShape,
+            border = cardBorder,
+        ) {
+            content()
+        }
+    } else {
+        Card(
+            modifier = cardModifier,
+            shape = cardShape,
+            border = cardBorder,
+        ) {
+            content()
         }
     }
 }

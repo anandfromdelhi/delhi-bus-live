@@ -59,6 +59,7 @@ from backend.corridors import (
 from backend.gtfs_index import GtfsIndex, load_or_build_gtfs_index
 from backend.metro_index import MetroIndex, _clean_area_label, load_or_build_metro_index
 from backend.metro_observations import MetroObservationPayload, MetroObservationRepository
+from backend.places_index import PlaceGeocodeCache, PlacesIndex
 from backend.realtime import RealtimeTracker
 from backend.server_metrics import ServerMetricsCollector
 from backend.shared_mobility import SharedMobilityIndex, load_or_build_shared_mobility_index
@@ -80,6 +81,8 @@ class AppState:
     index: GtfsIndex | None = None
     metro_index: MetroIndex | None = None
     shared_mobility_index: SharedMobilityIndex | None = None
+    places_index: PlacesIndex | None = None
+    places_cache_repo: PlaceGeocodeCache | None = None
     tracker: RealtimeTracker | None = None
     cell_repo: CellTowerRepository | None = None
     metro_obs_repo: MetroObservationRepository | None = None
@@ -234,9 +237,33 @@ async def _initialize_app() -> None:
                 )
         except Exception as sm_exc:
             logger.warning("Shared mobility initialization failed (%s); continuing without feeders.", sm_exc)
+        places_cache_repo = None
+        places_index = None
+        try:
+            places_cache_repo = await asyncio.to_thread(
+                PlaceGeocodeCache, settings.database_url, settings.places_cache_db_path
+            )
+            places_index = await asyncio.to_thread(
+                PlacesIndex,
+                settings.places_db_path,
+                settings.aliases_path,
+                places_cache_repo,
+                settings.photon_url,
+                settings.photon_timeout_sec,
+            )
+            logger.info(
+                "Places index ready: %d OSM places, %d aliases, cache=%s",
+                places_index.places_count,
+                places_index.aliases_count,
+                places_cache_repo.backend,
+            )
+        except Exception as p_exc:
+            logger.warning("Places index initialization failed (%s); falling back to stop/station search.", p_exc)
         state.index = index
         state.metro_index = metro_index
         state.shared_mobility_index = shared_mobility_index
+        state.places_cache_repo = places_cache_repo
+        state.places_index = places_index
         state.tracker = tracker
         state.cell_repo = cell_repo
         state.metro_obs_repo = metro_obs_repo
@@ -487,6 +514,8 @@ def health() -> dict:
         "patterns_count": len(state.index.patterns),
         "metro_stations_count": len(state.metro_index.stations) if state.metro_index is not None else 0,
         "feeder_routes_count": len(state.shared_mobility_index.routes) if state.shared_mobility_index is not None else 0,
+        "places_count": state.places_index.places_count if state.places_index is not None else 0,
+        "aliases_count": state.places_index.aliases_count if state.places_index is not None else 0,
         "realtime": {
             "source_mode": state.tracker.source_mode,
             "raw_entities": state.tracker.total_raw_entities,
@@ -498,6 +527,37 @@ def health() -> dict:
             "feed_ok": state.tracker.last_error is None,
         },
     }
+
+
+@app.get("/api/places/search")
+async def search_places(
+    q: str = Query(..., min_length=1, description="Stop, station, area, or landmark query"),
+    mode: str = Query("all", description="Ranking/filter mode: all | bus | metro"),
+    limit: int = Query(15, ge=1, le=30),
+    photon: bool = Query(True, description="Allow cached Tier 3 Photon fallback when local hits are sparse"),
+) -> dict:
+    index, _ = await _require_ready()
+    places_idx = state.places_index
+    if places_idx is None:
+        settings = load_settings()
+        places_idx = PlacesIndex(
+            places_db_path=settings.places_db_path,
+            aliases_path=settings.aliases_path,
+            cache_repo=state.places_cache_repo,
+            photon_url=settings.photon_url,
+            photon_timeout_sec=settings.photon_timeout_sec,
+        )
+        state.places_index = places_idx
+    return await asyncio.to_thread(
+        places_idx.search,
+        query=q,
+        bus_index=index,
+        metro_index=state.metro_index,
+        shared_mobility_index=state.shared_mobility_index,
+        mode=mode,
+        limit=limit,
+        enable_photon=photon,
+    )
 
 
 @app.get("/api/stops/search")
@@ -627,10 +687,12 @@ async def suggest_interchanges(
 
 @app.get("/api/corridors")
 async def get_corridors(
-    dest_q: str = Query(..., min_length=1, description="Destination stop name or query"),
+    dest_q: str = Query(..., min_length=1, description="Destination stop name, area, or landmark query"),
     origin_stop_id: str | None = Query(None, description="Explicit starting stop_id"),
     lat: float | None = Query(None, ge=-90.0, le=90.0),
     lon: float | None = Query(None, ge=-180.0, le=180.0),
+    dest_lat: float | None = Query(None, ge=-90.0, le=90.0),
+    dest_lon: float | None = Query(None, ge=-180.0, le=180.0),
     max_km: float = Query(5.0, ge=0.5, le=20.0),
     via_stop_id: str | None = Query(None, description="Optional intermediate interchange stop_id"),
     x_install_id: str | None = Header(default=None),
@@ -650,6 +712,8 @@ async def get_corridors(
         origin_stop_id or "",
         round(lat, 3) if lat is not None else None,
         round(lon, 3) if lon is not None else None,
+        round(dest_lat, 3) if dest_lat is not None else None,
+        round(dest_lon, 3) if dest_lon is not None else None,
         round(max_km, 1),
         via_stop_id or "",
     )
@@ -663,6 +727,8 @@ async def get_corridors(
             origin_stop_id=origin_stop_id,
             user_lat=lat,
             user_lon=lon,
+            dest_lat=dest_lat,
+            dest_lon=dest_lon,
             max_km=max_km,
             via_stop_id=via_stop_id,
             metro_index=state.metro_index,
@@ -750,22 +816,43 @@ async def get_metro_station_details(stop_id: str) -> JSONResponse:
 
 @app.get("/api/metro/journey")
 async def plan_metro_journey(
-    from_station_id: str = Query(..., min_length=1),
-    to_station_id: str = Query(..., min_length=1),
+    from_station_id: str | None = Query(None),
+    to_station_id: str | None = Query(None),
+    from_lat: float | None = Query(None, ge=-90.0, le=90.0),
+    from_lon: float | None = Query(None, ge=-180.0, le=180.0),
+    from_label: str = Query(""),
+    to_lat: float | None = Query(None, ge=-90.0, le=90.0),
+    to_lon: float | None = Query(None, ge=-180.0, le=180.0),
+    to_label: str = Query(""),
 ) -> JSONResponse:
     await _require_ready()
     if state.metro_index is None:
         raise HTTPException(status_code=503, detail="Metro index unavailable")
-    if from_station_id == to_station_id:
+    has_origin = bool(from_station_id) or (from_lat is not None and from_lon is not None)
+    has_dest = bool(to_station_id) or (to_lat is not None and to_lon is not None)
+    if not has_origin or not has_dest:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide station_id or (lat, lon) for both origin and destination.",
+        )
+    if from_station_id and to_station_id and from_station_id == to_station_id:
         raise HTTPException(status_code=400, detail="Origin and destination stations must differ")
 
     def _build() -> dict[str, Any] | None:
         door_lookup = state.metro_obs_repo.get_door_side_lookup() if state.metro_obs_repo else None
         recent_delays = state.metro_obs_repo.get_recent_delays() if state.metro_obs_repo else None
-        return state.metro_index.plan_metro_journeys(
-            from_station_id,
-            to_station_id,
+        vehicles = state.tracker.vehicles_by_route if state.tracker is not None else {}
+        return state.metro_index.plan_metro_journeys_for_locations(
+            from_station_id=from_station_id,
+            to_station_id=to_station_id,
+            from_lat=from_lat,
+            from_lon=from_lon,
+            from_label=from_label,
+            to_lat=to_lat,
+            to_lon=to_lon,
+            to_label=to_label,
             bus_index=state.index,
+            vehicles_by_route=vehicles,
             shared_mobility_index=state.shared_mobility_index,
             door_side_lookup=door_lookup,
             recent_delays=recent_delays,
@@ -773,7 +860,7 @@ async def plan_metro_journey(
 
     result = await asyncio.to_thread(_build)
     if result is None:
-        raise HTTPException(status_code=404, detail="No Metro route found between these stations")
+        raise HTTPException(status_code=404, detail="No Metro route found between these locations")
     return JSONResponse(result, headers={"Cache-Control": "public, max-age=120"})
 
 
